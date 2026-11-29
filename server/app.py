@@ -124,27 +124,78 @@ def _log_entry(request_id: str, status: str, garment_id, reason, latency_seconds
 WHITE_KEYWORDS = ("浅", "白", "亮")
 DARK_KEYWORDS = ("深", "黑", "暗")
 RED_KEYWORDS = ("红", "粉")
+OUTERWEAR_KEYWORDS = ("外套", "夹克", "卫衣", "冷", "风", "通勤", "秋", "冬")
 TAG_RULES = (("white", WHITE_KEYWORDS), ("dark", DARK_KEYWORDS), ("red", RED_KEYWORDS))
 
 
-def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | None, str]:
-    """Deterministic demo behaviour.  Candidates only come from available garments."""
+def _row_slot(row) -> str:
+    try:
+        return row["slot"] or "inner_top"
+    except (KeyError, IndexError):
+        return "inner_top"
+
+
+def _row_layer(row) -> int:
+    try:
+        val = row["layer"]
+        return int(val) if val is not None else 1
+    except (KeyError, IndexError):
+        return 1
+
+
+def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | None, str, list[str]]:
+    """Deterministic demo behaviour.  Supports single-slot and multi-slot layered outfits."""
     candidates = [row for row in garments if row["available"]]
     if not candidates:
-        return "no_match", None, "当前版本没有可用衣物"
+        return "no_match", None, "当前版本没有可用衣物", []
 
     def has_tag(row, tag: str) -> bool:
         return tag in json.loads(row["tags"])
 
+    slots_present = {_row_slot(row) for row in candidates}
+    if len(slots_present) <= 1:
+        for tag, keywords in TAG_RULES:
+            if any(keyword in preference for keyword in keywords):
+                matched = [row for row in candidates if has_tag(row, tag)]
+                if matched:
+                    gid = matched[0]["asset_id"]
+                    return "ok", gid, f"推荐 {matched[0]['display_name']}：符合场合与偏好（demo 模拟）", [gid]
+                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
+        chosen = candidates[0]
+        gid = chosen["asset_id"]
+        return "ok", gid, f"推荐 {chosen['display_name']}：符合场合与偏好（demo 模拟）", [gid]
+
+    # Multi-slot layered outfit composition (inner_top + bottom + optional outerwear)
+    combined_query = f"{scene} {preference}"
     for tag, keywords in TAG_RULES:
         if any(keyword in preference for keyword in keywords):
-            matched = [row for row in candidates if has_tag(row, tag)]
-            if matched:
-                return "ok", matched[0]["asset_id"], f"推荐 {matched[0]['display_name']}：符合场合与偏好（demo 模拟）"
-            return "no_match", None, f"没有符合「{preference}」的可用衣物"
+            if not any(has_tag(row, tag) for row in candidates):
+                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
 
-    chosen = candidates[0]
-    return "ok", chosen["asset_id"], f"推荐 {chosen['display_name']}：符合场合与偏好（demo 模拟）"
+    def pick_for_slot(slot_name: str, prefer_tags: list[str]):
+        pool = [r for r in candidates if _row_slot(r) == slot_name]
+        if not pool:
+            return None
+        for pt in prefer_tags:
+            hit = [r for r in pool if has_tag(r, pt)]
+            if hit:
+                return hit[0]
+        return pool[0]
+
+    prefer_tags = [tag for tag, kws in TAG_RULES if any(kw in combined_query for kw in kws)]
+    inner = pick_for_slot("inner_top", prefer_tags)
+    bottom = pick_for_slot("bottom", prefer_tags)
+    need_outer = any(kw in combined_query for kw in OUTERWEAR_KEYWORDS)
+    outer = pick_for_slot("outerwear", prefer_tags) if need_outer else None
+
+    chosen_rows = [r for r in (inner, bottom, outer) if r is not None]
+    if not chosen_rows:
+        chosen_rows = [candidates[0]]
+    chosen_rows.sort(key=lambda r: (_row_layer(r), r["asset_id"]))
+    outfit_ids = [r["asset_id"] for r in chosen_rows]
+    primary = outer or inner or chosen_rows[0]
+    names = " + ".join(r["display_name"] or r["asset_id"] for r in chosen_rows)
+    return "ok", primary["asset_id"], f"推荐分层搭配：{names}（demo 模拟）", outfit_ids
 
 
 # ---------------- app factory ----------------
@@ -219,6 +270,9 @@ def create_app(
                         "display_name": row["display_name"],
                         "tags": json.loads(row["tags"]),
                         "available": bool(row["available"]),
+                        "slot": row["slot"],
+                        "layer": row["layer"],
+                        "covers_slots": json.loads(row["covers_slots"]),
                         "asset_url": (
                             f"/v1/assets/{person_id}/{version['catalog_version']}/{row['asset_id']}"
                         ),
@@ -279,6 +333,9 @@ def create_app(
                     "asset_id": row["asset_id"],
                     "display_name": row["display_name"],
                     "tags": json.loads(row["tags"]),
+                    "slot": row["slot"],
+                    "layer": row["layer"],
+                    "covers_slots": json.loads(row["covers_slots"]),
                 }
                 for row in garments
                 if row["available"]
@@ -286,7 +343,7 @@ def create_app(
 
             mode = os.environ.get("OOTD_AI_MODE", "mock").lower()
             if mode == "mock":
-                status, garment_id, reason = mock_recommend(
+                status, garment_id, reason, outfit_garment_ids = mock_recommend(
                     body.scene, body.preference, garments
                 )
                 response_mode = "mock"
@@ -328,6 +385,9 @@ def create_app(
                 except RecommenderError as exc:
                     raise HTTPException(503, str(exc))
                 status, garment_id, reason = call.status, call.garment_id, call.reason
+                outfit_garment_ids = getattr(call, "outfit_garment_ids", None) or (
+                    [garment_id] if garment_id else []
+                )
                 response_mode = "ai"
                 append_call_log(
                     _log_entry(
@@ -344,6 +404,7 @@ def create_app(
                 "catalog_version": body.catalog_version,
                 "status": status,
                 "garment_id": garment_id,
+                "outfit_garment_ids": outfit_garment_ids,
                 "reason": reason,
                 "mode": response_mode,
             }

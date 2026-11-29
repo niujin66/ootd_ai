@@ -50,7 +50,10 @@ class LocalAssetRepository(private val context: Context) {
                 GarmentOption(
                     assetId = garment.assetId,
                     label = garment.displayName ?: garment.assetId,
-                    path = assetPath(garment)
+                    path = assetPath(garment),
+                    slot = garment.slot,
+                    layer = garment.layer,
+                    coversSlots = garment.coversSlots
                 )
             }
         )

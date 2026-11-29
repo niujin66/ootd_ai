@@ -216,6 +216,14 @@ class CatalogParserTest {
         assertNull(RecommendationGuard.rejectReason(result(null), emptySet()))
     }
 
+    @Test
+    fun `CatalogApi 默认请求头带 ngrok 跳过警告与鉴权`() {
+        val headers = CatalogApi("https://example.ngrok-free.dev", "tok").defaultHeaders()
+        assertEquals("application/json", headers["Accept"])
+        assertEquals("true", headers["ngrok-skip-browser-warning"])
+        assertEquals("Bearer tok", headers["Authorization"])
+    }
+
     private fun assertRejected(block: () -> Unit) {
         var threw = false
         try {

@@ -18,16 +18,21 @@ class CatalogApi(
     private val token: String
 ) {
 
+    internal fun defaultHeaders(): Map<String, String> = buildMap {
+        put("Accept", "application/json")
+        put("ngrok-skip-browser-warning", "true")
+        if (token.isNotBlank()) {
+            put("Authorization", "Bearer $token")
+        }
+    }
+
     private fun open(path: String, method: String, connectTimeout: Int = 8000): HttpURLConnection {
         val url = URL(if (path.startsWith("http")) path else baseUrl.trimEnd('/') + path)
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = connectTimeout
         conn.readTimeout = 20000
-        conn.setRequestProperty("Accept", "application/json")
-        if (token.isNotBlank()) {
-            conn.setRequestProperty("Authorization", "Bearer $token")
-        }
+        defaultHeaders().forEach { (k, v) -> conn.setRequestProperty(k, v) }
         return conn
     }
 
