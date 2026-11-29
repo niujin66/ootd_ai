@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -456,17 +460,55 @@ private fun TryOnContent(
                 modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
             ) { Text("返回", fontSize = 13.sp) }
 
-            // 顶部：当前资源来源（避开状态栏）
-            Text(
-                text = "${assets.sourceLabel} · ${assets.catalogVersion} · ${assets.poseId}",
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
+            // 顶部右侧：资源来源 + 调试菜单。「拉取目录」这类入口原来是底部第三个按钮，
+            // 衣服一多就被挤没了，现在收进右上角。
+            var menuExpanded by remember { mutableStateOf(false) }
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 44.dp, end = 12.dp)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+                    .padding(top = 44.dp, end = 12.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = "${assets.sourceLabel} · ${assets.catalogVersion} · ${assets.poseId}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Box {
+                    OutlinedButton(
+                        onClick = { menuExpanded = true },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.45f))
+                    ) { Text("⋯", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (syncing) "同步中…" else "拉取目录") },
+                            enabled = !syncing,
+                            onClick = {
+                                menuExpanded = false
+                                onSyncRemote()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("返回首页") },
+                            onClick = {
+                                menuExpanded = false
+                                onBack()
+                            }
+                        )
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -603,15 +645,17 @@ private fun TryOnContent(
 
                 Spacer(Modifier.height(8.dp))
 
-                Row(
+                // 3 件及以上衣物走横向滚动：每件固定宽度，不再按数量均分把文字挤断。
+                // 「拉取目录」是调试入口，已收进右上角菜单。
+                LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    garments.forEach { g ->
+                    items(garments) { g ->
                         val isCurrent = g.assetId == appliedGarmentId
                         val buttonModifier = Modifier
-                            .weight(1f)
+                            .width(132.dp)
                             .heightIn(min = 46.dp)
                         if (isCurrent) {
                             Button(
@@ -643,18 +687,6 @@ private fun TryOnContent(
                                 fontSize = 12.sp, textAlign = TextAlign.Center) }
                         }
                     }
-                    OutlinedButton(
-                        onClick = if (syncing) ({}) else onSyncRemote,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color.White.copy(alpha = 0.92f)),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .heightIn(min = 46.dp)
-                    ) { Text(if (syncing) "同步中…" else "拉取目录", maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            fontSize = 12.sp, textAlign = TextAlign.Center) }
                 }
             }
         }

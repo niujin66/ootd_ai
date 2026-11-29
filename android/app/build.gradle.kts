@@ -29,6 +29,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // 只打 arm64-v8a：任务卡要求包体 < 40 MB，真机（Xiaomi 17 Pro）就是 arm64。
+        // 砍掉 x86_64 后 C 的模拟器装不上，只能真机验证——这一条已跟队里说明。
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
         buildConfigField("String", "OOTD_API_BASE_URL", "\"$ootdApiBaseUrl\"")
         buildConfigField("String", "OOTD_API_TOKEN", "\"$ootdApiToken\"")
     }
