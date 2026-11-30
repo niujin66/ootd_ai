@@ -25,6 +25,8 @@ class CatalogApi(
         conn.connectTimeout = connectTimeout
         conn.readTimeout = 20000
         conn.setRequestProperty("Accept", "application/json")
+        // ngrok 免费版会在入口拦截非浏览器请求，必须带这个头才能拿到真实响应
+        conn.setRequestProperty("ngrok-skip-browser-warning", "1")
         if (token.isNotBlank()) {
             conn.setRequestProperty("Authorization", "Bearer $token")
         }

@@ -70,6 +70,8 @@ class CaptureGuideApi(
                 doInput = true
                 doOutput = true
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                // ngrok 免费版会在入口拦截非浏览器请求，必须带这个头才能拿到真实响应
+                setRequestProperty("ngrok-skip-browser-warning", "1")
             }
             try {
                 conn.outputStream.use { out ->
