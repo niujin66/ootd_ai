@@ -24,7 +24,13 @@ import numpy as np
 from PIL import Image, ImageDraw
 import trimesh
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+THIS_DIR = Path(__file__).resolve().parent
+if str(THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(THIS_DIR))
+
+from multiview_texture_baker import bake_multiview_onto_atlas  # noqa: E402
+
+REPO_ROOT = THIS_DIR.parent
 DEFAULT_SMPLX_NPZ = Path(r"D:\软创文件\3d模型测试\SMPLX_NEUTRAL_2020.npz")
 DEFAULT_OUT_DIR = REPO_ROOT / "outputs" / "fullbody-layered-v1"
 
@@ -425,15 +431,13 @@ def enforce_min_clearance(
     return out
 
 
-def build_front_back_uv_mesh(
+def compute_front_back_uv_topology(
     verts: np.ndarray,
     faces: np.ndarray,
-    material: trimesh.visual.material.PBRMaterial,
     x_half: float = 0.65,
     y_max: float = 1.75,
-) -> trimesh.Trimesh:
-    """Split triangles cleanly into Front vs Back halves (duplicating seam verts so no triangle
-    crosses the UV atlas boundary), yielding crisp Front [0.02..0.48] & Back [0.52..0.98] UV."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Split triangles into Front vs Back UV halves (duplicating seam verts) -> (ov, ouv, of, vn)."""
     p0, p1, p2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
     fn = np.cross(p1 - p0, p2 - p0)
     tri_z = (p0[:, 2] + p1[:, 2] + p2[:, 2]) / 3.0
@@ -468,6 +472,18 @@ def build_front_back_uv_mesh(
     ouv = np.array(out_uv, dtype=np.float64)
     of = np.array(out_f, dtype=np.int64)
     vn = compute_smooth_normals_welded(ov, of)
+    return ov, ouv, of, vn
+
+
+def build_front_back_uv_mesh(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    material: trimesh.visual.material.PBRMaterial,
+    x_half: float = 0.65,
+    y_max: float = 1.75,
+) -> trimesh.Trimesh:
+    """Split triangles cleanly into Front vs Back halves, yielding crisp Front [0.02..0.48] & Back [0.52..0.98] UV."""
+    ov, ouv, of, vn = compute_front_back_uv_topology(verts, faces, x_half=x_half, y_max=y_max)
     mesh = trimesh.Trimesh(vertices=ov, faces=of, process=False)
     mesh.visual = trimesh.visual.TextureVisuals(uv=ouv, material=material)
     mesh._cache["vertex_normals"] = vn
@@ -482,6 +498,7 @@ def generate_unified_body_texture(
     height_m: float,
     tex_size: int = 2048,
     multiview_dir: Path | None = None,
+    baked_views_out: list[str] | None = None,
 ) -> Image.Image:
     """Paint a unified, cohesive 2048x2048 full-body PBR texture (head/neck/torso/limbs/briefs/shoes)
     directly in the exact Front+Back UV atlas space so head & body share 100% one visual layer."""
@@ -587,8 +604,22 @@ def generate_unified_body_texture(
     img[lip_line] = np.array([118.0, 68.0, 64.0])
 
     if multiview_dir is not None and multiview_dir.is_dir():
-        # Hook reserved for full-body multi-view photo baking onto this exact 2048x2048 UV atlas
-        pass
+        ov, ouv, of, vn = compute_front_back_uv_topology(verts, faces, x_half=x_half, y_max=height_m)
+        img, baked_views = bake_multiview_onto_atlas(
+            base_atlas=img,
+            uv_verts=ov,
+            uv_coords=ouv,
+            uv_faces=of,
+            uv_normals=vn,
+            raw_verts=verts,
+            raw_faces=faces,
+            joints=joints,
+            weights=weights,
+            height_m=height_m,
+            multiview_dir=multiview_dir,
+        )
+        if baked_views_out is not None:
+            baked_views_out.extend(baked_views)
 
     return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
 
@@ -880,9 +911,15 @@ def main() -> None:
     weights = smplx_data["weights"]
 
     print("3) Generating unified 2048x2048 full-body PBR texture & exporting person-001.glb...")
+    baked_views: list[str] = []
     body_tex = generate_unified_body_texture(
-        body_verts, body_faces, joints, weights, height_m, tex_size=2048, multiview_dir=args.multiview_dir
+        body_verts, body_faces, joints, weights, height_m, tex_size=2048,
+        multiview_dir=args.multiview_dir, baked_views_out=baked_views,
     )
+    if baked_views:
+        print(f"   Baked multi-view photos ({len(baked_views)} views): {', '.join(baked_views)}")
+    elif args.multiview_dir is not None:
+        print(f"   Warning: no valid views found under {args.multiview_dir}; kept unified baseline texture.")
     body_mat = trimesh.visual.material.PBRMaterial(
         name="person_unified_mat",
         baseColorTexture=body_tex,
@@ -1019,7 +1056,7 @@ def main() -> None:
             "asset_type": "person",
             "asset_id": "person-001",
             "relative_file": "person-001.glb",
-            "source": "smplx-measurements",
+            "source": "smplx-measurements+multiview-bake" if baked_views else "smplx-measurements",
             "slot": "body",
             "layer": 0,
             "covers_slots": [],
@@ -1101,7 +1138,16 @@ def main() -> None:
         d_hash.update(sha.encode("ascii"))
         val_records.append({"asset_id": a["asset_id"], "relative_file": a["relative_file"], "size_bytes": len(raw), "sha256": sha})
     (out_dir / "validation-report.json").write_text(
-        json.dumps({"catalog_version": "fullbody-layered-01", "content_digest": d_hash.hexdigest(), "assets": val_records}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {
+                "catalog_version": "fullbody-layered-01",
+                "content_digest": d_hash.hexdigest(),
+                "baked_views": baked_views,
+                "assets": val_records,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
         encoding="utf-8",
     )
 
