@@ -28,7 +28,11 @@ THIS_DIR = Path(__file__).resolve().parent
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
-from multiview_texture_baker import bake_multiview_onto_atlas  # noqa: E402
+from multiview_texture_baker import (  # noqa: E402
+    bake_flatlay_garment_texture,
+    bake_multiview_onto_atlas,
+    resolve_garment_photos,
+)
 
 REPO_ROOT = THIS_DIR.parent
 DEFAULT_SMPLX_NPZ = Path(r"D:\软创文件\3d模型测试\SMPLX_NEUTRAL_2020.npz")
@@ -688,6 +692,8 @@ def build_garment_from_body(
     min_l1_clearance_m: float = 0.0050,
     x_half: float = 0.65,
     y_max: float = 1.75,
+    garment_photos: tuple[Path | None, Path | None] = (None, None),
+    baked_flag_out: list[bool] | None = None,
 ) -> trimesh.Trimesh:
     """Slice customized A-pose SMPL-X body with scalar_fn, drape-smooth with boundary pinning,
     offset outward by offset_fn, enforce hard inter-layer clearance, and wrap with UV+NORMAL."""
@@ -710,7 +716,15 @@ def build_garment_from_body(
         for ref_v, ref_n in layer1_refs:
             gv_out = enforce_min_clearance(gv_out, gnorm, ref_v, ref_n, min_l1_clearance_m, faces=gf)
 
+    ov, ouv, of, vn = compute_front_back_uv_topology(gv_out, gf, x_half=x_half, y_max=y_max)
     tex_img = generate_garment_texture(tex_kind, tex_size=1024)
+    front_photo, back_photo = garment_photos
+    used_flatlay = (front_photo is not None) or (back_photo is not None)
+    if used_flatlay:
+        tex_img = bake_flatlay_garment_texture(tex_img, ouv, of, front_photo, back_photo)
+    if baked_flag_out is not None:
+        baked_flag_out.append(used_flatlay)
+
     mat = trimesh.visual.material.PBRMaterial(
         name=mat_name,
         baseColorTexture=tex_img,
@@ -719,7 +733,10 @@ def build_garment_from_body(
         metallicFactor=0.0,
         doubleSided=True,
     )
-    return build_front_back_uv_mesh(gv_out, gf, mat, x_half=x_half, y_max=y_max)
+    mesh = trimesh.Trimesh(vertices=ov, faces=of, process=False)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=ouv, material=mat)
+    mesh._cache["vertex_normals"] = vn
+    return mesh
 
 
 def verify_layer_clearance(
@@ -868,6 +885,7 @@ def main() -> None:
     ap.add_argument("--waist-cm", type=float, default=78.0)
     ap.add_argument("--hip-cm", type=float, default=94.0)
     ap.add_argument("--multiview-dir", type=Path, default=None)
+    ap.add_argument("--garments-dir", type=Path, default=None)
     args = ap.parse_args()
 
     out_dir = args.out_dir
@@ -1049,6 +1067,12 @@ def main() -> None:
     ]
 
     print("4) Building 6 layered garments & verifying inter-layer clearances...")
+    garments_dir = args.garments_dir
+    if garments_dir is None and args.multiview_dir is not None:
+        auto_gdir = args.multiview_dir / "garments"
+        if auto_gdir.is_dir():
+            garments_dir = auto_gdir
+    baked_garments: list[str] = []
     body_normals = compute_smooth_vertex_normals(body_verts, body_faces)
     built_meshes: dict[str, trimesh.Trimesh] = {"person-001": body_mesh}
     manifest_assets = [
@@ -1069,6 +1093,8 @@ def main() -> None:
                 (built_meshes["top-001"].vertices, np.asarray(built_meshes["top-001"]._cache["vertex_normals"], dtype=np.float64)),
                 (built_meshes["top-002"].vertices, np.asarray(built_meshes["top-002"]._cache["vertex_normals"], dtype=np.float64)),
             ]
+        g_photos = resolve_garment_photos(garments_dir, sp["asset_id"])
+        g_baked_flags: list[bool] = []
         gmesh = build_garment_from_body(
             body_verts, body_normals, body_faces, weights,
             sp["fn"], sp["off"], sp["tex"], f"{sp['asset_id']}_mat",
@@ -1077,7 +1103,12 @@ def main() -> None:
             layer1_refs=l1_refs,
             min_l1_clearance_m=0.0050,
             x_half=0.65, y_max=height_m,
+            garment_photos=g_photos,
+            baked_flag_out=g_baked_flags,
         )
+        used_real_garment = bool(g_baked_flags and g_baked_flags[0])
+        if used_real_garment:
+            baked_garments.append(sp["asset_id"])
         gpath = out_dir / sp["file"]
         gpath.write_bytes(trimesh.Scene([gmesh]).export(file_type="glb"))
         built_meshes[sp["asset_id"]] = gmesh
@@ -1097,7 +1128,7 @@ def main() -> None:
             "asset_type": "garment",
             "asset_id": sp["asset_id"],
             "relative_file": sp["file"],
-            "source": "layered-smplx-template",
+            "source": "real-garment-flatlay" if used_real_garment else "layered-smplx-template",
             "display_name": sp["display_name"],
             "tags": sp["tags"],
             "available": True,
@@ -1143,6 +1174,7 @@ def main() -> None:
                 "catalog_version": "fullbody-layered-01",
                 "content_digest": d_hash.hexdigest(),
                 "baked_views": baked_views,
+                "baked_garments": baked_garments,
                 "assets": val_records,
             },
             ensure_ascii=False,

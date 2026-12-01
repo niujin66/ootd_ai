@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -56,6 +58,9 @@ import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.RecommendationRequest
 import com.ootd.ai.data.RemotePackage
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.ServerEndpoint
+import com.ootd.ai.data.ServerEndpointConfig
+import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
 import io.github.sceneview.ModelLoadState
@@ -127,8 +132,18 @@ fun TryOnScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     val localRepository = remember { LocalAssetRepository(context) }
-    val api = remember { CatalogApi(BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN) }
-    val remoteRepository = remember { RemotePackageRepository(context, api) }
+    var serverEndpoint by remember {
+        mutableStateOf(
+            ServerEndpointPrefs.load(
+                context,
+                BuildConfig.OOTD_API_BASE_URL,
+                BuildConfig.OOTD_API_TOKEN
+            )
+        )
+    }
+    val api = remember(serverEndpoint) { CatalogApi(serverEndpoint.baseUrl, serverEndpoint.token) }
+    val remoteRepository = remember(api) { RemotePackageRepository(context, api) }
+    var showServerDialog by remember { mutableStateOf(false) }
 
     // 本地包：读不到就保持 null，不阻塞远端流程
     var localAssets by remember { mutableStateOf<ActiveAssets?>(null) }
@@ -191,14 +206,14 @@ fun TryOnScreen(onBack: () -> Unit) {
             .onFailure { localError = it.message ?: "本地资产包读取失败" }
     }
 
-    fun syncRemote() {
+    fun syncRemote(overrideRepo: RemotePackageRepository = remoteRepository) {
         if (syncing) return
         syncing = true
         syncError = null
         syncStatus = "准备中…"
         scope.launch {
             runCatchingNotCancelling {
-                remoteRepository.sync(personId = "person-001") { syncStatus = it }
+                overrideRepo.sync(personId = "person-001") { syncStatus = it }
             }.onSuccess { pkg ->
                 val assets = pkg.toActiveAssets()
                 // E04：覆盖之前先把当前这套收好 —— 新包画不出来时要退回来。
@@ -294,6 +309,7 @@ fun TryOnScreen(onBack: () -> Unit) {
                 operationSeq = operationSeq,
                 onBack = onBack,
                 onSyncRemote = { syncRemote() },
+                onOpenServerSettings = { showServerDialog = true },
                 syncing = syncing,
                 syncStatus = syncStatus,
                 syncError = syncError,
@@ -321,6 +337,45 @@ fun TryOnScreen(onBack: () -> Unit) {
                 }
             )
         }
+
+        if (showServerDialog) {
+            ServerEndpointDialog(
+                current = serverEndpoint,
+                defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                onDismiss = { showServerDialog = false },
+                onSave = { rawUrl, rawToken, syncNow ->
+                    val next = ServerEndpointPrefs.save(
+                        context = context,
+                        rawUrl = rawUrl,
+                        rawToken = rawToken,
+                        defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                        defaultToken = BuildConfig.OOTD_API_TOKEN
+                    )
+                    serverEndpoint = next
+                    showServerDialog = false
+                    syncStatus = "已更新服务器地址：${next.baseUrl}"
+                    syncError = null
+                    if (syncNow) {
+                        val nextRepo = RemotePackageRepository(
+                            context,
+                            CatalogApi(next.baseUrl, next.token)
+                        )
+                        syncRemote(nextRepo)
+                    }
+                },
+                onReset = {
+                    val next = ServerEndpointPrefs.reset(
+                        context = context,
+                        defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                        defaultToken = BuildConfig.OOTD_API_TOKEN
+                    )
+                    serverEndpoint = next
+                    showServerDialog = false
+                    syncStatus = "已恢复默认服务器地址：${next.baseUrl}"
+                    syncError = null
+                }
+            )
+        }
     }
 }
 
@@ -330,6 +385,7 @@ private fun TryOnContent(
     operationSeq: MutableIntState,
     onBack: () -> Unit,
     onSyncRemote: () -> Unit,
+    onOpenServerSettings: () -> Unit,
     syncing: Boolean,
     syncStatus: String?,
     syncError: String?,
@@ -547,6 +603,13 @@ private fun TryOnContent(
                             onClick = {
                                 menuExpanded = false
                                 onSyncRemote()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("设置服务器地址") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenServerSettings()
                             }
                         )
                         DropdownMenuItem(
@@ -935,4 +998,81 @@ private fun ManifestError(
             }
         }
     }
+}
+
+@Composable
+private fun ServerEndpointDialog(
+    current: ServerEndpoint,
+    defaultUrl: String,
+    onDismiss: () -> Unit,
+    onSave: (rawUrl: String, rawToken: String, syncNow: Boolean) -> Unit,
+    onReset: () -> Unit
+) {
+    var urlText by remember(current) { mutableStateOf(if (current.isCustomUrl) current.baseUrl else "") }
+    var tokenText by remember(current) { mutableStateOf(if (current.isCustomToken) current.token else "") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置服务器地址") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "当前生效：${current.baseUrl}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = {
+                        urlText = it
+                        validationError = null
+                    },
+                    label = { Text("后端地址（留空用默认）") },
+                    placeholder = { Text(defaultUrl.ifBlank { "https://example.ngrok-free.dev" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tokenText,
+                    onValueChange = { tokenText = it },
+                    label = { Text("访问令牌 Token（留空用默认）") },
+                    placeholder = { Text("Bearer Token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                validationError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onReset) { Text("恢复默认") }
+                OutlinedButton(onClick = {
+                    val err = ServerEndpointConfig.validateBaseUrl(urlText)
+                    if (err != null) {
+                        validationError = err
+                    } else {
+                        onSave(urlText, tokenText, false)
+                    }
+                }) { Text("仅保存") }
+                Button(onClick = {
+                    val err = ServerEndpointConfig.validateBaseUrl(urlText)
+                    if (err != null) {
+                        validationError = err
+                    } else {
+                        onSave(urlText, tokenText, true)
+                    }
+                }) { Text("保存并拉取") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }

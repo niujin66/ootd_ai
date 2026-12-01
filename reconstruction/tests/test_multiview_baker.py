@@ -178,6 +178,54 @@ class MultiviewBakerTests(unittest.TestCase):
             back_patch = baked[135:145, int(0.745 * 512):int(0.755 * 512)].mean(axis=(0, 1))
             self.assertGreater(back_patch[1] - back_patch[0], 50.0)
 
+    def test_resolve_and_bake_flatlay_garment_texture(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            gdir = Path(td)
+            # Build front & back flat-lay photos on white studio background
+            f_img = Image.new("RGB", (200, 240), (242, 244, 246))
+            df = ImageDraw.Draw(f_img)
+            df.rectangle([30, 20, 170, 220], fill=(195, 65, 55))   # Reddish terracotta fabric
+            df.rectangle([75, 70, 125, 110], fill=(32, 95, 190))   # Blue chest print
+            f_path = gdir / "top-001_front.png"
+            f_img.save(f_path)
+
+            b_img = Image.new("RGB", (200, 240), (242, 244, 246))
+            db = ImageDraw.Draw(b_img)
+            db.rectangle([30, 20, 170, 220], fill=(195, 65, 55))
+            db.rectangle([80, 60, 120, 100], fill=(45, 160, 90))   # Green back logo
+            b_path = gdir / "top-001_back.jpg"
+            b_img.save(b_path)
+
+            # outer-001 prefers _front_open over _front
+            (gdir / "outer-001_front.png").write_bytes(f_path.read_bytes())
+            open_path = gdir / "outer-001_front_open.png"
+            open_path.write_bytes(f_path.read_bytes())
+            resolved_outer = baker.resolve_garment_photos(gdir, "outer-001")
+            self.assertEqual(resolved_outer[0], open_path)
+
+            rf, rb = baker.resolve_garment_photos(gdir, "top-001")
+            self.assertEqual((rf, rb), (f_path, b_path))
+
+            # Construct minimal Front [0.10..0.40, 0.45..0.85] and Back [0.60..0.90, 0.45..0.85] UV faces
+            uv_coords = np.array([
+                [0.10, 0.45], [0.40, 0.45], [0.40, 0.85], [0.10, 0.85],
+                [0.60, 0.45], [0.90, 0.45], [0.90, 0.85], [0.60, 0.85],
+            ], dtype=np.float64)
+            uv_faces = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.int64)
+            base_tex = Image.new("RGB", (256, 256), (235, 235, 235))
+            out_tex = baker.bake_flatlay_garment_texture(base_tex, uv_coords, uv_faces, rf, rb)
+            arr = np.array(out_tex, dtype=np.float64)
+
+            # Front chest print near u=0.25 (px~64), v~0.70 (py~76) must be blue
+            f_logo = arr[76, 64]
+            self.assertGreater(f_logo[2] - f_logo[0], 70.0)
+            # Seam area outside garment UV must adopt calibrated terracotta color, NOT remain pale white
+            seam_col = arr[10, 10]
+            self.assertGreater(seam_col[0] - seam_col[2], 60.0)
+            # Back green logo near u=0.75 (px~192), v~0.73 (py~68)
+            b_logo = arr[68, 192]
+            self.assertGreater(b_logo[1] - b_logo[0], 50.0)
+
 
 if __name__ == "__main__":
     unittest.main()

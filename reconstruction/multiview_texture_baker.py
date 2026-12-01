@@ -783,3 +783,114 @@ def bake_multiview_onto_atlas(
     base_prior_w = 0.10
     final_rgb = (accum_rgb + base_prior_w * harmonized_base) / (accum_w[:, :, None] + base_prior_w)
     return np.clip(final_rgb, 0.0, 255.0), [name for name, _, _ in layers]
+
+
+def resolve_garment_photos(garments_dir: Path | None, asset_id: str) -> tuple[Path | None, Path | None]:
+    """Resolve front & back flat-lay garment photos matching A's capture spec naming."""
+    if garments_dir is None or not garments_dir.is_dir():
+        return None, None
+    exts = (".png", ".jpg", ".jpeg", ".webp")
+    front_names = (f"{asset_id}_front_open", f"{asset_id}_front") if asset_id == "outer-001" else (f"{asset_id}_front",)
+    front_path: Path | None = None
+    for name in front_names:
+        for ext in exts:
+            cand = garments_dir / f"{name}{ext}"
+            if cand.is_file():
+                front_path = cand
+                break
+        if front_path is not None:
+            break
+
+    back_path: Path | None = None
+    for ext in exts:
+        cand = garments_dir / f"{asset_id}_back{ext}"
+        if cand.is_file():
+            back_path = cand
+            break
+    return front_path, back_path
+
+
+def bake_flatlay_garment_texture(
+    base_tex: Image.Image,
+    uv_coords: np.ndarray,
+    uv_faces: np.ndarray,
+    front_path: Path | None,
+    back_path: Path | None,
+) -> Image.Image:
+    """Map real flat-lay front/back garment photos onto Front [0..0.5) & Back [0.5..1.0] UV regions."""
+    if front_path is None and back_path is None:
+        return base_tex
+
+    base_arr = np.array(base_tex.convert("RGB"), dtype=np.float64)
+    H, W = base_arr.shape[:2]
+
+    def load_fg(path: Path) -> tuple[np.ndarray, np.ndarray, tuple[int, int, int, int], np.ndarray]:
+        with Image.open(path) as pim:
+            rgb, matte, bbox_mask = _extract_foreground_and_bbox_mask(pim)
+        y0, y1, x0, x1 = _largest_fg_bbox(bbox_mask, thresh=0.35)
+        fg_pixels = rgb[matte > 0.55]
+        med_rgb = np.median(fg_pixels, axis=0) if len(fg_pixels) > 20 else np.median(rgb[y0:y1 + 1, x0:x1 + 1].reshape(-1, 3), axis=0)
+        return rgb, matte, (y0, y1, x0, x1), med_rgb
+
+    loaded_sides: dict[str, tuple[np.ndarray, np.ndarray, tuple[int, int, int, int], np.ndarray]] = {}
+    if front_path is not None and front_path.is_file():
+        loaded_sides["front"] = load_fg(front_path)
+    if back_path is not None and back_path.is_file():
+        loaded_sides["back"] = load_fg(back_path)
+    if not loaded_sides:
+        return base_tex
+
+    # Calibrate synthetic weave base color to dominant flatlay fabric color so seams match 100%
+    ref_med = loaded_sides.get("front", loaded_sides.get("back"))[3]
+    base_med = np.median(base_arr.reshape(-1, 3), axis=0)
+    tint_gain = np.clip(ref_med / np.maximum(base_med, 12.0), 0.25, 4.0)
+    out = np.clip(base_arr * tint_gain[None, None, :], 0.0, 255.0)
+    # Center weave variation tightly around true fabric color
+    weave_delta = base_arr - base_med[None, None, :]
+    out = np.clip(ref_med[None, None, :] + weave_delta * 0.45, 0.0, 255.0)
+
+    if "front" in loaded_sides and "back" in loaded_sides:
+        f_med = loaded_sides["front"][3]
+        b_rgb, b_m, b_box, b_med = loaded_sides["back"]
+        b_gain = np.clip(f_med / np.maximum(b_med, 12.0), 0.85, 1.18)
+        loaded_sides["back"] = (np.clip(b_rgb * b_gain[None, None, :], 0.0, 255.0), b_m, b_box, f_med)
+
+    used_v = np.unique(uv_faces)
+    uv_used = uv_coords[used_v]
+
+    for side, is_front_side in (("front", True), ("back", False)):
+        if side not in loaded_sides:
+            continue
+        s_rgb, s_matte, (y0, y1, x0, x1), s_med = loaded_sides[side]
+        half_u = (uv_used[:, 0] < 0.50) if is_front_side else (uv_used[:, 0] >= 0.50)
+        pts = uv_used[half_u]
+        if len(pts) < 4:
+            continue
+        u_min, u_max = float(pts[:, 0].min()), float(pts[:, 0].max())
+        v_min, v_max = float(pts[:, 1].min()), float(pts[:, 1].max())
+
+        px_lo = max(0, int(math.floor(u_min * (W - 1))))
+        px_hi = min(W - 1, int(math.ceil(u_max * (W - 1))))
+        py_lo = max(0, int(math.floor((1.0 - v_max) * (H - 1))))
+        py_hi = min(H - 1, int(math.ceil((1.0 - v_min) * (H - 1))))
+        if px_hi <= px_lo or py_hi <= py_lo:
+            continue
+
+        u_span = max(u_max - u_min, 1e-4)
+        v_span = max(v_max - v_min, 1e-4)
+        xs_grid = np.arange(px_lo, px_hi + 1, dtype=np.float64) / max(W - 1, 1)
+        ys_grid = 1.0 - (np.arange(py_lo, py_hi + 1, dtype=np.float64) / max(H - 1, 1))
+        ug, vg = np.meshgrid(xs_grid, ys_grid)
+
+        nx = np.clip((ug - u_min) / u_span, 0.0, 1.0)
+        ny = np.clip((v_max - vg) / v_span, 0.0, 1.0)
+        sx = x0 + nx * max(x1 - x0, 1)
+        sy = y0 + ny * max(y1 - y0, 1)
+
+        sampled_rgb = _sample_bilinear(s_rgb, sx.ravel(), sy.ravel()).reshape(ny.shape + (3,))
+        sampled_m = _sample_bilinear(s_matte, sx.ravel(), sy.ravel()).reshape(ny.shape)
+        w_blend = np.clip((sampled_m - 0.10) / 0.70, 0.0, 1.0)[:, :, None]
+        patch_base = out[py_lo:py_hi + 1, px_lo:px_hi + 1]
+        out[py_lo:py_hi + 1, px_lo:px_hi + 1] = w_blend * sampled_rgb + (1.0 - w_blend) * patch_base
+
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
