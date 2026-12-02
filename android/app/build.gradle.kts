@@ -29,14 +29,19 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 只打 arm64-v8a：任务卡要求包体 < 40 MB，真机（Xiaomi 17 Pro）就是 arm64。
-        // 砍掉 x86_64 后 C 的模拟器装不上，只能真机验证——这一条已跟队里说明。
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
-
         buildConfigField("String", "OOTD_API_BASE_URL", "\"$ootdApiBaseUrl\"")
         buildConfigField("String", "OOTD_API_TOKEN", "\"$ootdApiToken\"")
+    }
+
+    // ---- ABI 分包：按 CPU 架构拆分 APK。arm64 真机包与 x86_64 模拟器验证包分开产出，
+    //      不再把两套原生库打进同一个包（face_detector/gltfio/filament 每套约 15–17 MB）。----
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
     }
 
     buildTypes {
