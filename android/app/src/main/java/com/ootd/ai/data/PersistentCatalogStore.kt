@@ -22,7 +22,9 @@ import java.io.File
  *       top-001_v2.glb
  * ```
  */
-class PersistentCatalogStore(context: Context) {
+class PersistentCatalogStore internal constructor(private val root: File) {
+
+    constructor(context: Context) : this(File(context.filesDir, ROOT_DIR))
 
     companion object {
         private const val ROOT_DIR = "ootd-packages"
@@ -30,8 +32,6 @@ class PersistentCatalogStore(context: Context) {
         private const val ACTIVE_FILE = "active.json"
         private const val MANIFEST_SCHEMA = 1
     }
-
-    private val root = File(context.filesDir, ROOT_DIR)
 
     /** 所有已下载包的根目录，供 RemotePackageRepository 放版本目录。 */
     fun packagesRoot(): File = root
@@ -102,6 +102,9 @@ class PersistentCatalogStore(context: Context) {
                                 put("asset_url", a.assetUrl)
                                 put("size_bytes", a.sizeBytes)
                                 put("sha256", a.sha256)
+                                put("slot", a.slot)
+                                put("layer", a.layer)
+                                put("covers_slots", JSONArray(a.coversSlots))
                             }
                         )
                     }
@@ -131,17 +134,49 @@ class PersistentCatalogStore(context: Context) {
                     item.optJSONArray("tags")?.let { t ->
                         for (j in 0 until t.length()) tags += t.optString(j)
                     }
+                    val assetType = item.optString("asset_type")
+                    val slot = item.optString("slot").ifBlank {
+                        if (assetType == "person") "body" else "inner_top"
+                    }
+                    val defaultLayer = when {
+                        assetType == "person" -> 0
+                        slot == "outerwear" -> 2
+                        else -> 1
+                    }
+                    val layer = if (item.has("layer") && !item.isNull("layer")) {
+                        item.optInt("layer", defaultLayer)
+                    } else {
+                        defaultLayer
+                    }
+                    val coversSlots = if (item.has("covers_slots") && !item.isNull("covers_slots")) {
+                        val arr = item.optJSONArray("covers_slots")
+                        buildList {
+                            if (arr != null) {
+                                for (j in 0 until arr.length()) {
+                                    val s = arr.optString(j)
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        }
+                    } else if (slot == "outerwear") {
+                        listOf("inner_top")
+                    } else {
+                        emptyList()
+                    }
 
                     add(
                         RemoteAsset(
                             assetId = id,
-                            assetType = item.optString("asset_type"),
+                            assetType = assetType,
                             displayName = item.optString("display_name").ifBlank { id },
                             tags = tags,
                             available = item.optBoolean("available", true),
                             assetUrl = item.optString("asset_url"),
                             sizeBytes = item.optLong("size_bytes", -1L),
-                            sha256 = item.optString("sha256").lowercase()
+                            sha256 = item.optString("sha256").lowercase(),
+                            slot = slot,
+                            layer = layer,
+                            coversSlots = coversSlots
                         )
                     )
                 }

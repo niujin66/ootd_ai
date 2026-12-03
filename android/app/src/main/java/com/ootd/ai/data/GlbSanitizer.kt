@@ -44,7 +44,6 @@ object GlbSanitizer {
     /** 原地净化。返回 true 表示文件被改动过，false 表示本来就没有要剥的扩展。 */
     fun sanitizeInPlace(file: File): Boolean {
         val result = runCatching { sanitize(file) }.getOrNull() ?: return false
-        if (result == null) return false
 
         // 先写临时文件再原子替换，避免写一半把原文件弄坏
         val tmp = File(file.parentFile, file.name + ".sanitizing")
