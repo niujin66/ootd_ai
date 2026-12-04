@@ -28,6 +28,7 @@ THIS_DIR = Path(__file__).resolve().parent
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
+from graft_v9_head_to_body import graft_v9_head_onto_smplx_body  # noqa: E402
 from multiview_texture_baker import (  # noqa: E402
     bake_flatlay_garment_texture,
     bake_multiview_onto_atlas,
@@ -35,6 +36,10 @@ from multiview_texture_baker import (  # noqa: E402
 )
 
 REPO_ROOT = THIS_DIR.parent
+SERVER_TOOLS_DIR = REPO_ROOT / "server" / "tools"
+if str(SERVER_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVER_TOOLS_DIR))
+from export_glb_guard import strip_file  # noqa: E402
 DEFAULT_SMPLX_NPZ = Path(r"D:\软创文件\3d模型测试\SMPLX_NEUTRAL_2020.npz")
 DEFAULT_OUT_DIR = REPO_ROOT / "outputs" / "fullbody-layered-v1"
 
@@ -494,6 +499,34 @@ def build_front_back_uv_mesh(
     return mesh
 
 
+def apply_hair_crown_volume(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    joints: np.ndarray,
+    weights: np.ndarray,
+) -> np.ndarray:
+    """Add subtle natural hair volume (+0..9 mm) on scalp/nape/temples while keeping face/eyes/neck untouched."""
+    out = verts.copy()
+    vn = compute_smooth_vertex_normals(verts, faces)
+    neck_y = float(joints[J_NECK, 1])
+    eye_y = float(0.5 * (joints[23, 1] + joints[24, 1]))
+    w_head = weights[:, 15] if weights.shape[1] > 15 else np.zeros(len(verts))
+
+    # Top crown + forehead bangs (above eyebrow line, smoothly ramping up)
+    top_ramp = np.clip((verts[:, 1] - (eye_y + 0.020)) / 0.045, 0.0, 1.0)
+    # Back hair & mullet nape (strictly behind z <= 0.005 and above neck + 4 cm)
+    back_ramp = np.clip((0.005 - verts[:, 2]) / 0.035, 0.0, 1.0) * np.clip((verts[:, 1] - (neck_y + 0.040)) / 0.040, 0.0, 1.0)
+    # Avoid ears around |x| > 0.072 & y in [eye_y - 0.035, eye_y + 0.015]
+    near_ear = np.exp(-(((np.abs(verts[:, 0]) - 0.082) / 0.022) ** 2 + ((verts[:, 1] - (eye_y - 0.010)) / 0.028) ** 2))
+    hair_w = np.clip(np.maximum(top_ramp, back_ramp * 0.85) * (1.0 - 0.85 * near_ear), 0.0, 1.0)
+    hair_w *= np.clip((w_head - 0.55) / 0.35, 0.0, 1.0)
+
+    out += vn * (hair_w * 0.009)[:, None]
+    y_min = float(out[:, 1].min())
+    out[:, 1] -= y_min
+    return out
+
+
 def generate_unified_body_texture(
     verts: np.ndarray,
     faces: np.ndarray,
@@ -503,6 +536,7 @@ def generate_unified_body_texture(
     tex_size: int = 2048,
     multiview_dir: Path | None = None,
     baked_views_out: list[str] | None = None,
+    body_bake_mode: str = "full",
 ) -> Image.Image:
     """Paint a unified, cohesive 2048x2048 full-body PBR texture (head/neck/torso/limbs/briefs/shoes)
     directly in the exact Front+Back UV atlas space so head & body share 100% one visual layer."""
@@ -621,6 +655,7 @@ def generate_unified_body_texture(
             weights=weights,
             height_m=height_m,
             multiview_dir=multiview_dir,
+            body_bake_mode=body_bake_mode,
         )
         if baked_views_out is not None:
             baked_views_out.extend(baked_views)
@@ -811,13 +846,19 @@ def render_ortho_smooth(
         z0, z1, z2 = z_cam[f[:, 0]], z_cam[f[:, 1]], z_cam[f[:, 2]]
         n0, n1, n2 = vn[f[:, 0]], vn[f[:, 1]], vn[f[:, 2]]
 
-        min_x = np.clip(np.floor(np.minimum(np.minimum(x0, x1), x2)).astype(int), 0, img_w - 1)
-        max_x = np.clip(np.ceil(np.maximum(np.maximum(x0, x1), x2)).astype(int), 0, img_w - 1)
-        min_y = np.clip(np.floor(np.minimum(np.minimum(y0, y1), y2)).astype(int), 0, img_h - 1)
-        max_y = np.clip(np.ceil(np.maximum(np.maximum(y0, y1), y2)).astype(int), 0, img_h - 1)
+        rx0 = np.floor(np.minimum(np.minimum(x0, x1), x2)).astype(int)
+        rx1 = np.ceil(np.maximum(np.maximum(x0, x1), x2)).astype(int)
+        ry0 = np.floor(np.minimum(np.minimum(y0, y1), y2)).astype(int)
+        ry1 = np.ceil(np.maximum(np.maximum(y0, y1), y2)).astype(int)
+
+        min_x = np.clip(rx0, 0, img_w - 1)
+        max_x = np.clip(rx1, 0, img_w - 1)
+        min_y = np.clip(ry0, 0, img_h - 1)
+        max_y = np.clip(ry1, 0, img_h - 1)
 
         area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-        valid_tri = np.where(np.abs(area) > 1e-4)[0]
+        on_screen = (rx1 >= 0) & (rx0 < img_w) & (ry1 >= 0) & (ry0 < img_h) & (z0 > 0.05) & (z1 > 0.05) & (z2 > 0.05)
+        valid_tri = np.where(on_screen & (np.abs(area) > 1e-4))[0]
 
         for ti in valid_tri:
             ix0, ix1 = min_x[ti], max_x[ti]
@@ -885,7 +926,9 @@ def main() -> None:
     ap.add_argument("--waist-cm", type=float, default=78.0)
     ap.add_argument("--hip-cm", type=float, default=94.0)
     ap.add_argument("--multiview-dir", type=Path, default=None)
+    ap.add_argument("--scanned-head-dir", type=Path, default=None)
     ap.add_argument("--garments-dir", type=Path, default=None)
+    ap.add_argument("--body-bake-mode", choices=["full", "head_skin"], default="full")
     args = ap.parse_args()
 
     out_dir = args.out_dir
@@ -924,31 +967,58 @@ def main() -> None:
         f"chest={meas['chest_cm']:.2f}cm, waist={meas['waist_cm']:.2f}cm, hip={meas['hip_cm']:.2f}cm"
     )
 
-    height_m = meas["height_cm"] / 100.0
     body_faces = smplx_data["faces"]
     weights = smplx_data["weights"]
+    if args.scanned_head_dir is None and args.multiview_dir is not None and args.multiview_dir.is_dir() and args.body_bake_mode == "head_skin":
+        body_verts = apply_hair_crown_volume(body_verts, body_faces, joints, weights)
+    height_m = float(body_verts[:, 1].max() - body_verts[:, 1].min())
 
-    print("3) Generating unified 2048x2048 full-body PBR texture & exporting person-001.glb...")
     baked_views: list[str] = []
-    body_tex = generate_unified_body_texture(
-        body_verts, body_faces, joints, weights, height_m, tex_size=2048,
-        multiview_dir=args.multiview_dir, baked_views_out=baked_views,
-    )
-    if baked_views:
-        print(f"   Baked multi-view photos ({len(baked_views)} views): {', '.join(baked_views)}")
-    elif args.multiview_dir is not None:
-        print(f"   Warning: no valid views found under {args.multiview_dir}; kept unified baseline texture.")
-    body_mat = trimesh.visual.material.PBRMaterial(
-        name="person_unified_mat",
-        baseColorTexture=body_tex,
-        baseColorFactor=[1.0, 1.0, 1.0, 1.0],
-        roughnessFactor=0.82,
-        metallicFactor=0.0,
-        doubleSided=True,
-    )
-    body_mesh = build_front_back_uv_mesh(body_verts, body_faces, body_mat, x_half=0.65, y_max=height_m)
     person_glb = out_dir / "person-001.glb"
-    person_glb.write_bytes(trimesh.Scene([body_mesh]).export(file_type="glb"))
+    if args.scanned_head_dir is not None:
+        print(f"3) Grafting V9 2DGS scanned head ({args.scanned_head_dir}) onto 4K 168cm-spec body & exporting person-001.glb...")
+        default_crown = REPO_ROOT / "local-data" / "capture-me" / "head" / "frames" / "crown.jpg"
+        body_trimmed_mesh, head_v9_mesh, graft_meta = graft_v9_head_onto_smplx_body(
+            args.scanned_head_dir,
+            body_verts,
+            body_faces,
+            joints,
+            height_m,
+            build_front_back_uv_mesh_fn=build_front_back_uv_mesh,
+            body_tex_size=4096,
+            crown_photo_path=default_crown if default_crown.is_file() else None,
+        )
+        raw_person_glb = out_dir / "_raw_person-001.glb"
+        raw_person_glb.write_bytes(trimesh.Scene([body_trimmed_mesh, head_v9_mesh]).export(file_type="glb"))
+        strip_file(str(raw_person_glb), str(person_glb))
+        raw_person_glb.unlink(missing_ok=True)
+        person_render_meshes = [body_trimmed_mesh, head_v9_mesh]
+        baked_views = ["v9_2dgs_head"]
+        person_source = "smplx-measurements+v9-2dgs-head"
+        print(f"   Grafted V9 head ({graft_meta['head_faces']} faces) onto 4K body -> {person_glb.name} ({person_glb.stat().st_size / 1e6:.2f} MB)")
+    else:
+        print("3) Generating unified 2048x2048 full-body PBR texture & exporting person-001.glb...")
+        body_tex = generate_unified_body_texture(
+            body_verts, body_faces, joints, weights, height_m, tex_size=2048,
+            multiview_dir=args.multiview_dir, baked_views_out=baked_views,
+            body_bake_mode=args.body_bake_mode,
+        )
+        if baked_views:
+            print(f"   Baked multi-view photos ({len(baked_views)} views): {', '.join(baked_views)}")
+        elif args.multiview_dir is not None:
+            print(f"   Warning: no valid views found under {args.multiview_dir}; kept unified baseline texture.")
+        body_mat = trimesh.visual.material.PBRMaterial(
+            name="person_unified_mat",
+            baseColorTexture=body_tex,
+            baseColorFactor=[1.0, 1.0, 1.0, 1.0],
+            roughnessFactor=0.82,
+            metallicFactor=0.0,
+            doubleSided=True,
+        )
+        body_mesh = build_front_back_uv_mesh(body_verts, body_faces, body_mat, x_half=0.65, y_max=height_m)
+        person_glb.write_bytes(trimesh.Scene([body_mesh]).export(file_type="glb"))
+        person_render_meshes = [body_mesh]
+        person_source = "smplx-measurements+multiview-bake" if baked_views else "smplx-measurements"
 
     # Anatomical boundaries anchored on fitted SMPL-X joints
     waist_y = float(joints[J_SPINE1, 1] + 0.015)
@@ -1074,13 +1144,13 @@ def main() -> None:
             garments_dir = auto_gdir
     baked_garments: list[str] = []
     body_normals = compute_smooth_vertex_normals(body_verts, body_faces)
-    built_meshes: dict[str, trimesh.Trimesh] = {"person-001": body_mesh}
+    built_meshes: dict[str, list[trimesh.Trimesh]] = {"person-001": person_render_meshes}
     manifest_assets = [
         {
             "asset_type": "person",
             "asset_id": "person-001",
             "relative_file": "person-001.glb",
-            "source": "smplx-measurements+multiview-bake" if baked_views else "smplx-measurements",
+            "source": person_source,
             "slot": "body",
             "layer": 0,
             "covers_slots": [],
@@ -1195,7 +1265,13 @@ def main() -> None:
     draw = ImageDraw.Draw(sheet)
     tgt = np.array([0.0, height_m * 0.50, 0.0])
     for ci, (title, keys) in enumerate(states):
-        mlist = [built_meshes[k] for k in keys]
+        mlist: list[trimesh.Trimesh] = []
+        for k in keys:
+            item = built_meshes[k]
+            if isinstance(item, list):
+                mlist.extend(item)
+            else:
+                mlist.append(item)
         im_f = render_ortho_smooth(mlist, np.array([0.0, height_m * 0.50, 3.0]), tgt, np.array([0.0, 1.0, 0.0]), height_m * 0.56, pw, ph)
         im_34 = render_ortho_smooth(mlist, np.array([2.1, height_m * 0.54, 2.2]), tgt, np.array([0.0, 1.0, 0.0]), height_m * 0.56, pw, ph)
         sheet.paste(im_f, (ci * pw, 0))
@@ -1208,6 +1284,29 @@ def main() -> None:
     preview_path = render_dir / "layered_demo_4states.png"
     sheet.save(preview_path)
     print(f"   Saved {preview_path}")
+
+    if baked_views:
+        views_6 = [
+            ("1. Baked Front", np.array([0.0, height_m * 0.50, 3.0]), np.array([0.0, height_m * 0.50, 0.0]), height_m * 0.56),
+            ("2. Baked Back", np.array([0.0, height_m * 0.50, -3.0]), np.array([0.0, height_m * 0.50, 0.0]), height_m * 0.56),
+            ("3. Baked Left (+X)", np.array([3.0, height_m * 0.50, 0.0]), np.array([0.0, height_m * 0.50, 0.0]), height_m * 0.56),
+            ("4. Baked Right (-X)", np.array([-3.0, height_m * 0.50, 0.0]), np.array([0.0, height_m * 0.50, 0.0]), height_m * 0.56),
+            ("5. Baked Face Closeup", np.array([0.0, height_m - 0.14, 1.4]), np.array([0.0, height_m - 0.14, 0.0]), 0.24),
+            ("6. Baked Crown Top", np.array([0.0, height_m + 1.2, 0.35]), np.array([0.0, height_m - 0.06, 0.0]), 0.28),
+        ]
+        pw6, ph6 = 360, 520
+        sheet6 = Image.new("RGB", (pw6 * 3, ph6 * 2), (255, 255, 255))
+        draw6 = ImageDraw.Draw(sheet6)
+        for idx, (label, cpos, ctgt, hext) in enumerate(views_6):
+            im6 = render_ortho_smooth(person_render_meshes, cpos, ctgt, np.array([0.0, 1.0, 0.0]), hext, pw6, ph6)
+            cx6, cy6 = (idx % 3) * pw6, (idx // 3) * ph6
+            sheet6.paste(im6, (cx6, cy6))
+            draw6.rectangle([cx6 + 8, cy6 + 8, cx6 + pw6 - 8, cy6 + 34], fill=(15, 23, 42))
+            draw6.text((cx6 + 14, cy6 + 14), label, fill=(255, 255, 255))
+        real6_path = render_dir / "real_person_6views.png"
+        sheet6.save(real6_path)
+        print(f"   Saved {real6_path}")
+
     print("DONE!")
 
 

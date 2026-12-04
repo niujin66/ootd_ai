@@ -9,13 +9,14 @@ Supports A's 11/30 capture specification (`docs/a-1130-fullbody-capture-spec.md`
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 VIEW_SPECS = {
@@ -120,8 +121,43 @@ def _box_blur(arr: np.ndarray, iters: int = 2) -> np.ndarray:
     return out
 
 
+def _flood_border_background(bg_cand: np.ndarray, work_size: int = 220) -> np.ndarray:
+    """Fast pure-numpy flood fill from outer image borders through background candidate pixels."""
+    H, W = bg_cand.shape
+    scale = min(1.0, work_size / float(max(H, W)))
+    wh = max(16, int(round(H * scale)))
+    ww = max(16, int(round(W * scale)))
+    if scale < 1.0:
+        cand_im = Image.fromarray((bg_cand.astype(np.uint8) * 255), mode="L").resize((ww, wh), Image.NEAREST)
+        cand_s = np.array(cand_im) > 127
+    else:
+        cand_s = bg_cand.copy()
+
+    visited = np.zeros((wh, ww), dtype=bool)
+    visited[0, :] = cand_s[0, :]
+    visited[-1, :] = cand_s[-1, :]
+    visited[:, 0] = cand_s[:, 0]
+    visited[:, -1] = cand_s[:, -1]
+    # Expand within candidate background via 4-neighborhood dilation
+    max_iters = wh + ww
+    for _ in range(max_iters):
+        p = np.pad(visited, 1, mode="constant", constant_values=False)
+        nxt = visited | (
+            (p[0:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, 0:-2] | p[1:-1, 2:]) & cand_s
+        )
+        if np.array_equal(nxt, visited):
+            break
+        visited = nxt
+
+    if scale < 1.0:
+        out_im = Image.fromarray((visited.astype(np.uint8) * 255), mode="L").resize((W, H), Image.NEAREST)
+        return np.array(out_im) > 127
+    return visited
+
+
 def _extract_foreground_and_bbox_mask(pil_img: Image.Image) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return (rgb, eroded_color_matte, exact_geometry_bbox_mask) with zero net geometric shrinkage."""
+    """Return (rgb, eroded_color_matte, exact_geometry_bbox_mask) handling studio walls & blue doors."""
+    pil_img = ImageOps.exif_transpose(pil_img)
     if pil_img.mode == "RGBA":
         arr = np.array(pil_img, dtype=np.float64)
         rgb = arr[:, :, :3]
@@ -147,14 +183,41 @@ def _extract_foreground_and_bbox_mask(pil_img: Image.Image) -> tuple[np.ndarray,
     bg_mad = np.median(np.abs(border - bg_med[None, :]), axis=0)
     bg_scale = float(np.clip(np.linalg.norm(bg_mad) * 2.5, 10.0, 28.0))
 
-    diff = np.linalg.norm(rgb - bg_med[None, None, :], axis=2)
-    c_max = rgb.max(axis=2)
-    c_min = rgb.min(axis=2)
-    bg_sat = float(bg_med.max() - bg_med.min())
-    sat_diff = np.maximum(0.0, (c_max - c_min) - bg_sat)
-    score = diff + 0.6 * sat_diff
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    top_med = np.median(rgb[:bh, :max(8, int(W * 0.78)), :].reshape(-1, 3), axis=0)
+    is_blue_backdrop = (float(bg_med[2] - bg_med[0]) > 14.0) or (float(top_med[2] - top_med[0]) > 14.0)
 
-    hard = score > max(bg_scale * 1.45, 22.0)
+    if is_blue_backdrop:
+        # Mixed blue door + glare + side white plaster wall + door frame top strip
+        is_blue_door = (b > r + 20.0) & (b >= g + 2.0) & (b > 72.0)
+        lum = (r + g + b) / 3.0
+        # Top-edge strip may hold dark door-frame shadow; include pixels close to local top/blue border tone
+        door_ref = top_med if float(top_med[2] - top_med[0]) > float(bg_med[2] - bg_med[0]) else bg_med
+        is_bright_neutral_bg = (lum > 155.0) & (np.abs(r - b) < 22.0) & (np.abs(g - b) < 22.0)
+        is_near_border_tone = (
+            (np.linalg.norm(rgb - door_ref[None, None, :], axis=2) < max(bg_scale * 1.8, 34.0))
+            | ((np.linalg.norm(rgb - top_med[None, None, :], axis=2) < 28.0) & (lum > 48.0))
+        )
+        bg_cand = is_blue_door | is_bright_neutral_bg | is_near_border_tone
+        bg_flood = _flood_border_background(bg_cand, work_size=240)
+        # Never allow genuinely saturated blue door pixels (e.g. armpit gaps) inside foreground mask,
+        # while sparing dark hair/black fabric cool highlights.
+        hard = ~(bg_flood | ((b > r + 28.0) & (b > g + 12.0) & (b > 85.0)))
+        # Suppress stray top-border door-frame bar artifacts (<2.5% top)
+        hard[:max(2, int(H * 0.025)), :] = False
+        # Despill subtle blue door bounce on dark hair/border silhouette pixels
+        edge_zone = _dilate_binary(~hard, iters=5) & hard & (lum < 110.0) & (b > np.maximum(r, g))
+        rgb = rgb.copy()
+        rgb[edge_zone, 2] = np.minimum(rgb[edge_zone, 2], np.maximum(rgb[edge_zone, 0], rgb[edge_zone, 1]) + 2.0)
+    else:
+        diff = np.linalg.norm(rgb - bg_med[None, None, :], axis=2)
+        c_max = rgb.max(axis=2)
+        c_min = rgb.min(axis=2)
+        bg_sat = float(bg_med.max() - bg_med.min())
+        sat_diff = np.maximum(0.0, (c_max - c_min) - bg_sat)
+        score = diff + 0.6 * sat_diff
+        hard = score > max(bg_scale * 1.45, 22.0)
+
     # 1px open removes isolated speckles with zero net boundary shrinkage
     exact_mask = _dilate_binary(_erode_binary(hard, iters=1), iters=1)
     # Eroded matte used for color blending prevents background halo leakage
@@ -327,6 +390,75 @@ def _extract_head_roi_from_matte(matte: np.ndarray, is_crown: bool = False) -> t
     return y0, y_neck, head_w_px, head_cx_px
 
 
+def extract_smplx_3d_landmarks(
+    verts: np.ndarray,
+    joints: np.ndarray,
+    weights: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Derive canonical 3D facial & head landmarks on fitted SMPL-X surface."""
+    neck_y = float(joints[12, 1])
+    eye_y = float(0.5 * (joints[23, 1] + joints[24, 1]))
+    # Eye corneas sit ~2.2 cm in front of eyeball centers
+    l_eye = joints[23] + np.array([0.0, 0.0, 0.022], dtype=np.float64)
+    r_eye = joints[24] + np.array([0.0, 0.0, 0.022], dtype=np.float64)
+
+    nose_m = (np.abs(verts[:, 0]) < 0.020) & (verts[:, 1] > eye_y - 0.045) & (verts[:, 1] < eye_y + 0.005) & (verts[:, 2] > 0.05)
+    nose_tip = verts[nose_m][np.argmax(verts[nose_m][:, 2])] if np.any(nose_m) else np.array([0.0, eye_y - 0.028, 0.12], dtype=np.float64)
+
+    mouth_m = (np.abs(verts[:, 0]) < 0.015) & (verts[:, 1] > eye_y - 0.080) & (verts[:, 1] < eye_y - 0.050) & (verts[:, 2] > 0.05)
+    mouth_center = verts[mouth_m].mean(axis=0) if np.any(mouth_m) else np.array([0.0, eye_y - 0.064, 0.10], dtype=np.float64)
+
+    chin_m = (np.abs(verts[:, 0]) < 0.022) & (verts[:, 1] > neck_y + 0.02) & (verts[:, 1] < eye_y - 0.08) & (verts[:, 2] > 0.055)
+    chin_tip = verts[chin_m][np.argmin(verts[chin_m][:, 1])] if np.any(chin_m) else np.array([0.0, eye_y - 0.11, 0.08], dtype=np.float64)
+
+    crown_top = verts[int(np.argmax(verts[:, 1]))]
+    head_band = verts[np.abs(verts[:, 1] - eye_y) < 0.020]
+    head_x_min = float(head_band[:, 0].min()) if len(head_band) else -0.09
+    head_x_max = float(head_band[:, 0].max()) if len(head_band) else +0.09
+    left_ear = np.array([head_x_max, eye_y - 0.012, 0.005], dtype=np.float64)
+    right_ear = np.array([head_x_min, eye_y - 0.012, 0.005], dtype=np.float64)
+    neck_center = np.array([0.0, neck_y + 0.020, 0.005], dtype=np.float64)
+
+    return {
+        "left_eye": l_eye,
+        "right_eye": r_eye,
+        "nose_tip": nose_tip,
+        "mouth_center": mouth_center,
+        "chin_tip": chin_tip,
+        "crown_top": crown_top,
+        "left_ear": left_ear,
+        "right_ear": right_ear,
+        "neck_center": neck_center,
+    }
+
+
+def _fit_pinhole_from_landmarks(
+    pts_3d: np.ndarray,
+    pts_2d: np.ndarray,
+    cam_pos: np.ndarray,
+    fwd: np.ndarray,
+    right: np.ndarray,
+    true_up: np.ndarray,
+) -> tuple[float, float, float]:
+    """Closed-form least-squares fit of (fx=fy, cx, cy) mapping pts_3d -> pts_2d."""
+    rel = pts_3d - cam_pos[None, :]
+    zc = np.maximum(rel @ fwd, 0.08)
+    xn = (rel @ right) / zc
+    yn = (rel @ true_up) / zc
+    u = pts_2d[:, 0]
+    v = pts_2d[:, 1]
+    dx = xn - xn.mean()
+    dy = (-yn) - (-yn).mean()
+    du = u - u.mean()
+    dv = v - v.mean()
+    denom = float(np.sum(dx * dx + dy * dy))
+    f_px = float(np.sum(dx * du + dy * dv) / max(denom, 1e-8))
+    f_px = max(f_px, 50.0)
+    cx = float(u.mean() - f_px * xn.mean())
+    cy = float(v.mean() + f_px * yn.mean())
+    return f_px, cx, cy
+
+
 def calibrate_camera_for_view(
     view_key: str,
     pil_img: Image.Image,
@@ -335,11 +467,17 @@ def calibrate_camera_for_view(
     joints: np.ndarray,
     weights: np.ndarray,
     height_m: float,
+    landmarks: dict | None = None,
 ) -> CameraModel:
-    """Calibrate pinhole intrinsics/extrinsics by aligning 3D body/head projection to image foreground bbox."""
-    # Downscale ultra-large input (>1600px height) proportionally for fast matting while preserving full texture resolution?
-    # Actually keeping full image (up to ~2048px) is fast enough with vectorized numpy ops.
-    rgb, fg_matte, bbox_mask = _extract_foreground_and_bbox_mask(pil_img)
+    """Calibrate pinhole intrinsics/extrinsics by aligning 3D body/head projection to image foreground/landmarks."""
+    pil_t = ImageOps.exif_transpose(pil_img)
+    orig_w, orig_h = pil_t.size
+    max_work = 1280
+    scale_work = min(1.0, max_work / float(max(orig_w, orig_h)))
+    if scale_work < 1.0:
+        pil_t = pil_t.resize((max(64, int(round(orig_w * scale_work))), max(64, int(round(orig_h * scale_work)))), Image.BILINEAR)
+
+    rgb, fg_matte, bbox_mask = _extract_foreground_and_bbox_mask(pil_t)
     img_h, img_w = rgb.shape[:2]
     y0_fg, y1_fg, x0_fg, x1_fg = _largest_fg_bbox(bbox_mask, thresh=0.35)
     fg_h = max(float(y1_fg - y0_fg), img_h * 0.20)
@@ -423,7 +561,7 @@ def calibrate_camera_for_view(
             cy = float(y_hd_bot) + f_px * yn_neck
         else:
             cy = float(y_hd_top) + f_px * float(y_n.max())
-        base_weight = 4.2
+        base_weight = 5.0 if view_key == "hd_front" else 3.8
     else:
         # hd_crown: overhead front-tilted camera looking down onto scalp/crown
         target = np.array([0.0, head_y_top - 0.075, head_z_mid], dtype=np.float64)
@@ -446,6 +584,57 @@ def calibrate_camera_for_view(
         base_weight = 3.8
 
     zw = zh = 256
+    # Optional landmark-guided closed-form least-squares refinement for sub-pixel alignment
+    if landmarks:
+        lm3d_map = extract_smplx_3d_landmarks(verts, joints, weights)
+        if view_key == "hd_crown":
+            pitch_deg = float(landmarks.get("pitch_deg", 86.0))
+            rad = math.radians(pitch_deg)
+            target = np.array([0.0, head_y_top - 0.095, head_z_mid - 0.010], dtype=np.float64)
+            cam_pos = target + np.array([0.0, 0.55 * math.sin(rad), 0.55 * math.cos(rad)], dtype=np.float64)
+            fwd, right, true_up = _compute_camera_basis(cam_pos, target)
+            # In overhead crown photos, top edge corresponds to upper-back hair whirl rather than anatomical vertex apex
+            lm3d_map["crown_top"] = np.array([0.0, head_y_top - 0.022, head_z_mid - 0.078], dtype=np.float64)
+        elif view_key in ("hd_left45", "hd_right45") and "yaw_deg" in landmarks:
+            ang = math.radians(float(landmarks["yaw_deg"]))
+            d_vec = np.array([math.sin(ang), 0.0, math.cos(ang)], dtype=np.float64)
+            cam_pos = head_center + d_vec * 0.85
+            fwd, right, true_up = _compute_camera_basis(cam_pos, head_center)
+
+        pts3, pts2 = [], []
+        for k_name, p3 in lm3d_map.items():
+            if k_name in landmarks and isinstance(landmarks[k_name], (list, tuple)) and len(landmarks[k_name]) == 2:
+                pts3.append(p3)
+                pts2.append([float(landmarks[k_name][0]) * scale_work, float(landmarks[k_name][1]) * scale_work])
+        if len(pts3) >= 2:
+            f_px, cx, cy = _fit_pinhole_from_landmarks(
+                np.array(pts3, dtype=np.float64),
+                np.array(pts2, dtype=np.float64),
+                cam_pos, fwd, right, true_up,
+            )
+            if not is_head and "crown_top" in landmarks and "neck_center" in landmarks:
+                # 2 vertical landmarks can overestimate focal length so lateral skull spills into background
+                crown_v = float(landmarks["crown_top"][1]) * scale_work
+                neck_v = float(landmarks["neck_center"][1]) * scale_work
+                r_lo = max(0, int(round(crown_v + 12.0)))
+                r_hi = min(img_h, int(round(crown_v + 0.60 * max(neck_v - crown_v, 30.0))))
+                head_widths = []
+                for rr in range(r_lo, r_hi):
+                    xs_fg = np.where(bbox_mask[rr] > 0.35)[0]
+                    if len(xs_fg) >= 4:
+                        head_widths.append(float(xs_fg.max() - xs_fg.min() + 1.0))
+                if head_widths:
+                    fg_head_w_px = float(np.percentile(head_widths, 85))
+                    rel_hd = head_pts - cam_pos[None, :]
+                    uh = f_px * ((rel_hd @ right) / np.maximum(rel_hd @ fwd, 0.08))
+                    proj_head_w_px = max(float(uh.max() - uh.min()), 1e-4)
+                    if proj_head_w_px > fg_head_w_px * 1.06 and fg_head_w_px > 20.0:
+                        f_px = max(f_px * (fg_head_w_px * 0.98 / proj_head_w_px), 50.0)
+                        rel_anc = np.array(pts3[0], dtype=np.float64) - cam_pos
+                        za = max(float(rel_anc @ fwd), 0.08)
+                        cx = float(pts2[0][0] - f_px * ((rel_anc @ right) / za))
+                        cy = float(pts2[0][1] + f_px * ((rel_anc @ true_up) / za))
+
     z_buf = _render_perspective_zbuf(
         verts, faces, cam_pos, fwd, right, true_up, f_px, f_px, cx, cy, img_w, img_h, zw=zw, zh=zh
     )
@@ -625,7 +814,14 @@ def _project_camera_onto_atlas(
         dist = np.linalg.norm(rel, axis=1)
         v_dir = -rel / np.maximum(dist[:, None], 1e-8)
         cos_view = np.einsum("ij,ij->i", n, v_dir)
-        keep = cos_view > 0.22
+        if cam.name == "hd_front":
+            # Keep recessed eyelids/nostrils/mouth creases filled by hd_front while protecting outer ear rims
+            cos_thresh = np.where((np.abs(p[:, 0]) < 0.055) & (p[:, 1] > neck_y + 0.075), 0.10, 0.30)
+        elif cam.is_head and not cam.is_crown:
+            cos_thresh = 0.24
+        else:
+            cos_thresh = 0.22
+        keep = cos_view > cos_thresh
         if not np.any(keep):
             continue
 
@@ -676,7 +872,11 @@ def _project_camera_onto_atlas(
         fg_g = fg_w[good_fg]
 
         # Smooth grazing-angle falloff + anatomical region weighting
-        ang_w = np.clip((cvg - 0.18) / 0.82, 0.0, 1.0) ** 2.2
+        if cam.is_head and not cam.is_crown:
+            floor_cos = np.where((cam.name == "hd_front") & (np.abs(pg[:, 0]) < 0.055), 0.08, 0.24)
+            ang_w = np.clip((cvg - floor_cos) / np.maximum(1.0 - floor_cos, 1e-4), 0.0, 1.0) ** 2.4
+        else:
+            ang_w = np.clip((cvg - 0.18) / 0.82, 0.0, 1.0) ** 2.2
         w_pix = cam.base_weight * ang_w * fg_g
 
         if cam.is_head:
@@ -684,8 +884,8 @@ def _project_camera_onto_atlas(
             if not cam.is_crown:
                 head_blend = np.clip((pg[:, 1] - (neck_y - 0.015)) / 0.055, 0.0, 1.0)
             else:
-                crown_y_lo = head_y_top - 0.13
-                head_blend = np.clip((pg[:, 1] - crown_y_lo) / 0.06, 0.0, 1.0)
+                crown_y_lo = head_y_top - 0.145
+                head_blend = np.clip((pg[:, 1] - crown_y_lo) / 0.045, 0.0, 1.0)
             w_pix *= head_blend
 
         cols = _sample_bilinear(cam.rgb, ug, vg)
@@ -696,6 +896,75 @@ def _project_camera_onto_atlas(
         w_out[rs_g, cs_g] = w_pix
 
     return rgb_out, w_out
+
+
+def _harmonize_body_skin_atlas(
+    base_atlas: np.ndarray,
+    pos_atlas: np.ndarray,
+    valid_atlas: np.ndarray,
+    sampled_skin_rgb: np.ndarray,
+    joints: np.ndarray,
+    height_m: float,
+    sampled_hair_rgb: np.ndarray | None = None,
+) -> np.ndarray:
+    """Re-tint unified body skin + realistic scalp hair base matched to the user's photos."""
+    H, W = base_atlas.shape[:2]
+    px = np.arange(W, dtype=np.float64) + 0.5
+    py = np.arange(H, dtype=np.float64) + 0.5
+    u_grid, py_grid = np.meshgrid(px / W, py / H)
+    v_grid = 1.0 - py_grid
+    y_world = np.where(valid_atlas, pos_atlas[:, :, 1], ((v_grid - 0.02) / 0.96) * height_m)
+    is_front_half = u_grid < 0.50
+    x_world = np.where(
+        valid_atlas,
+        pos_atlas[:, :, 0],
+        np.where(is_front_half, ((u_grid - 0.25) / 0.46) * 1.30, -((u_grid - 0.75) / 0.46) * 1.30),
+    )
+    z_world = np.where(valid_atlas, pos_atlas[:, :, 2], np.where(is_front_half, 0.05, -0.05))
+
+    rng = np.random.default_rng(7)
+    grain = rng.normal(0.0, 1.8, size=(H, W, 1))
+    neck_y = float(joints[12, 1])
+    eye_y = float(0.5 * (joints[23, 1] + joints[24, 1])) if len(joints) > 24 else float(neck_y + 0.20)
+    pelvis_y = float(joints[0, 1])
+    lhip_y = float(joints[1, 1])
+
+    out = np.empty_like(base_atlas, dtype=np.float64)
+    out[:, :, :] = sampled_skin_rgb[None, None, :] + grain
+
+    # Subtle anatomical collarbone & upper chest ambient contour matched to user's skin tone
+    neck_band = np.exp(-((y_world - (neck_y - 0.010)) / 0.036) ** 2) * (np.abs(x_world) < 0.12)
+    out -= neck_band[:, :, None] * np.array([12.0, 11.0, 10.0])
+
+    # Soft scalp & back-head hair base (prevents bald beige patches on upper back / crown gaps)
+    hair_rgb = np.array([30.0, 27.0, 26.0], dtype=np.float64) if sampled_hair_rgb is None else sampled_hair_rgb
+    in_head_x = np.abs(x_world) < 0.135
+    back_hair_a = np.clip((y_world - (neck_y + 0.045)) / 0.020, 0.0, 1.0) * (z_world < 0.015) * in_head_x
+    front_hair_a = np.clip((y_world - (eye_y + 0.024)) / 0.018, 0.0, 1.0) * (z_world >= 0.015) * in_head_x
+    sideburn_a = (
+        np.clip((y_world - (eye_y - 0.008)) / 0.016, 0.0, 1.0)
+        * np.clip((np.abs(x_world) - 0.064) / 0.012, 0.0, 1.0)
+        * (z_world < 0.045)
+        * in_head_x
+    )
+    # Keep outer ears skin-colored
+    ear_keep = ((np.abs(x_world) > 0.070) & (z_world > -0.022) & (y_world < eye_y + 0.022) & (y_world > neck_y + 0.06))
+    hair_alpha = np.maximum(np.maximum(back_hair_a, front_hair_a), sideburn_a) * np.where(ear_keep, 0.0, 1.0)
+    strand = np.sin(x_world * 380.0 + y_world * 90.0) * 3.8
+    hair_layer = np.clip(hair_rgb[None, None, :] + grain * 1.1 + strand[:, :, None], 0.0, 255.0)
+    out = out * (1.0 - hair_alpha[:, :, None]) + hair_layer * hair_alpha[:, :, None]
+
+    # Keep fitted athletic briefs and sneakers clean on pelvis/feet
+    brief_top = pelvis_y + 0.035
+    brief_bot = lhip_y - 0.095
+    in_brief = (y_world <= brief_top) & (y_world >= brief_bot) & (np.abs(x_world) < 0.23)
+    out[in_brief] = np.array([34.0, 40.0, 52.0]) + grain[in_brief] * 0.6
+
+    in_shoe = (y_world <= 0.088) & (np.abs(x_world) < 0.28)
+    out[in_shoe] = np.array([218.0, 218.0, 216.0]) + grain[in_shoe] * 0.6
+    in_sole = (y_world <= 0.022) & (np.abs(x_world) < 0.28)
+    out[in_sole] = np.array([138.0, 114.0, 92.0])
+    return np.clip(out, 0.0, 255.0)
 
 
 def bake_multiview_onto_atlas(
@@ -710,11 +979,17 @@ def bake_multiview_onto_atlas(
     weights: np.ndarray,
     height_m: float,
     multiview_dir: Path,
+    body_bake_mode: str = "full",
 ) -> tuple[np.ndarray, list[str]]:
     """Bake discovered multi-view fullbody + head photos seamlessly onto unified PBR atlas."""
     found = discover_multiview_images(multiview_dir)
     if not found:
         return base_atlas, []
+
+    landmarks_all: dict = {}
+    lm_path = multiview_dir / "landmarks.json"
+    if lm_path.is_file():
+        landmarks_all = json.loads(lm_path.read_text(encoding="utf-8"))
 
     H, W = base_atlas.shape[:2]
     neck_y = float(joints[12, 1])
@@ -727,15 +1002,51 @@ def bake_multiview_onto_atlas(
     norm_atlas, _ = _upsample_gbuffer(norm_g, valid_g, H)
     norm_atlas /= np.maximum(np.linalg.norm(norm_atlas, axis=2, keepdims=True), 1e-12)
 
-    # 2) Calibrate each discovered view and project (high-res head closeups first so they anchor and suppress coarse fullbody face blur)
-    order = ["hd_front", "hd_left45", "hd_right45", "hd_crown", "fb_front", "fb_left", "fb_right", "fb_back"]
+    # 2) Calibrate each discovered view and project (high-res head closeups first)
+    if body_bake_mode == "head_skin":
+        # Project head closeups + back/side fullbody views restricted to head/hair/neck collar zone
+        order = ["hd_front", "hd_left45", "hd_right45", "hd_crown", "fb_back", "fb_left", "fb_right"]
+    else:
+        order = ["hd_front", "hd_left45", "hd_right45", "hd_crown", "fb_front", "fb_left", "fb_right", "fb_back"]
+
+    # Precompute strict neck/shoulder collar cutoff for head_skin mode (keeps black T-shirt collar off clavicles & traps)
+    px_w = pos_atlas[:, :, 0]
+    py_w = pos_atlas[:, :, 1]
+    pz_w = pos_atlas[:, :, 2]
+    eye_y_w = float(0.5 * (joints[23, 1] + joints[24, 1])) if len(joints) > 24 else float(neck_y + 0.20)
+    is_nape = (pz_w < -0.042) & (np.abs(px_w) < 0.072)
+    front_neck_f = np.clip((py_w - (neck_y + 0.043)) / 0.032, 0.0, 1.0)
+    neck_lat_below = np.where(py_w < neck_y + 0.088, np.clip((0.068 - np.abs(px_w)) / 0.018, 0.0, 1.0), 1.0)
+    front_neck_mask = front_neck_f * neck_lat_below
+    nape_neck_mask = np.clip((py_w - (neck_y + 0.026)) / 0.030, 0.0, 1.0)
+    head_skin_neck_mask = np.where(is_nape, nape_neck_mask, front_neck_mask)
+
     layers: list[tuple[str, np.ndarray, np.ndarray]] = []
     for key in order:
         if key not in found:
             continue
         with Image.open(found[key]) as pim:
-            cam = calibrate_camera_for_view(key, pim, raw_verts, raw_faces, joints, weights, height_m)
+            cam = calibrate_camera_for_view(
+                key, pim, raw_verts, raw_faces, joints, weights, height_m,
+                landmarks=landmarks_all.get(key) if isinstance(landmarks_all, dict) else None,
+            )
         l_rgb, l_w = _project_camera_onto_atlas(cam, pos_atlas, norm_atlas, valid_atlas, neck_y, head_y_top)
+        if body_bake_mode == "head_skin":
+            if key.startswith("fb_"):
+                l_w = l_w * head_skin_neck_mask * 1.8
+            elif key != "hd_crown":
+                l_w = l_w * head_skin_neck_mask
+
+        if key in ("hd_left45", "hd_right45") and any(name == "hd_front" for name, _, _ in layers):
+            # Preserve 100% crisp frontal eyes/nose/mouth from hd_front without 45-deg parallax ghosting
+            cx_m = np.clip((0.052 - np.abs(px_w)) / 0.018, 0.0, 1.0)
+            cy_m = (
+                np.clip((py_w - (neck_y + 0.075)) / 0.025, 0.0, 1.0)
+                * np.clip(((eye_y_w + 0.036) - py_w) / 0.020, 0.0, 1.0)
+            )
+            cz_m = np.clip((norm_atlas[:, :, 2] - 0.50) / 0.25, 0.0, 1.0)
+            l_w = l_w * (1.0 - 0.88 * cx_m * cy_m * cz_m)
+
         if float(l_w.max()) > 1e-4:
             layers.append((key, l_rgb, l_w))
 
@@ -744,19 +1055,53 @@ def bake_multiview_onto_atlas(
 
     # 3) Harmonize exposure/white-balance across views against primary frontal anchor
     anchor_name, anchor_rgb, anchor_w = layers[0]
-    # Calibrate underlying base synthetic skin layer's luminance/tone to match real frontal skin sample
-    harmonized_base = base_atlas.copy()
-    skin_ref_mask = (anchor_w > np.percentile(anchor_w[anchor_w > 0], 60)) & (pos_atlas[:, :, 1] >= neck_y - 0.04) & (pos_atlas[:, :, 1] <= neck_y + 0.14)
+    sampled_skin_rgb = np.array([218.0, 173.0, 148.0], dtype=np.float64)
+    skin_ref_mask = (
+        (anchor_w > np.percentile(anchor_w[anchor_w > 0], 55))
+        & (pos_atlas[:, :, 1] >= neck_y + 0.03)
+        & (pos_atlas[:, :, 1] <= neck_y + 0.16)
+        & (anchor_rgb[:, :, 0] > anchor_rgb[:, :, 2] + 12.0)
+    )
     if int(skin_ref_mask.sum()) < 80:
-        skin_ref_mask = anchor_w > (0.45 * float(anchor_w.max()))
+        skin_ref_mask = (anchor_w > (0.45 * float(anchor_w.max()))) & (anchor_rgb[:, :, 0] > anchor_rgb[:, :, 2] + 10.0)
     if int(skin_ref_mask.sum()) > 30:
-        # Use brightest middle-percentile skin tones (avoids dark hair biasing skin tone)
         lum = anchor_rgb[skin_ref_mask].mean(axis=1)
-        bright_cut = np.percentile(lum, 55)
-        ref_skin = np.median(anchor_rgb[skin_ref_mask][lum >= bright_cut], axis=0)
-        base_skin = np.median(harmonized_base[skin_ref_mask][lum >= bright_cut], axis=0)
-        skin_gain = np.clip(ref_skin / np.maximum(base_skin, 12.0), 0.72, 1.38)
-        harmonized_base = np.clip(harmonized_base * skin_gain[None, None, :], 0.0, 255.0)
+        # Mid-to-bright cheeks/neck (exclude shadow crevices and specular spikes)
+        sel = (lum >= np.percentile(lum, 35)) & (lum <= np.percentile(lum, 85))
+        sampled_skin_rgb = np.median(anchor_rgb[skin_ref_mask][sel if np.any(sel) else slice(None)], axis=0)
+
+    sampled_hair_rgb = np.array([30.0, 27.0, 26.0], dtype=np.float64)
+    hair_samples = []
+    for lname, lrgb, lw in layers:
+        if lname in ("hd_front", "hd_crown") and float(lw.max()) > 0:
+            llum = lrgb.mean(axis=2)
+            hm = (
+                (lw > np.percentile(lw[lw > 0], 45))
+                & (pos_atlas[:, :, 1] >= head_y_top - 0.09)
+                & (llum < 95.0)
+                & ((lrgb[:, :, 2] - lrgb[:, :, 0]) < 18.0)
+            )
+            if int(hm.sum()) > 20:
+                hair_samples.append(lrgb[hm])
+    if hair_samples:
+        hair_cat = np.concatenate(hair_samples, axis=0)
+        if len(hair_cat) >= 50:
+            sampled_hair_rgb = np.median(hair_cat, axis=0)
+
+    if body_bake_mode == "head_skin":
+        harmonized_base = _harmonize_body_skin_atlas(
+            base_atlas, pos_atlas, valid_atlas, sampled_skin_rgb, joints, height_m,
+            sampled_hair_rgb=sampled_hair_rgb,
+        )
+    else:
+        harmonized_base = base_atlas.copy()
+        if int(skin_ref_mask.sum()) > 30:
+            lum = anchor_rgb[skin_ref_mask].mean(axis=1)
+            bright_cut = np.percentile(lum, 55)
+            ref_skin = np.median(anchor_rgb[skin_ref_mask][lum >= bright_cut], axis=0)
+            base_skin = np.median(harmonized_base[skin_ref_mask][lum >= bright_cut], axis=0)
+            skin_gain = np.clip(ref_skin / np.maximum(base_skin, 12.0), 0.72, 1.38)
+            harmonized_base = np.clip(harmonized_base * skin_gain[None, None, :], 0.0, 255.0)
 
     # Match each subsequent camera's exposure gain on overlapping high-confidence region
     accum_rgb = anchor_rgb * anchor_w[:, :, None]
@@ -774,13 +1119,15 @@ def bake_multiview_onto_atlas(
             hd_conf += l_w
             w_eff = l_w
         else:
-            # Smoothly yield facial pixels to high-res head closeups when strong head coverage exists
             w_eff = l_w / (1.0 + (hd_conf / 0.85) ** 2)
         accum_rgb += l_rgb * w_eff[:, :, None]
         accum_w += w_eff
 
-    # 4) Blend cleanly onto harmonized base layer so micro-occlusions feather invisibly
-    base_prior_w = 0.10
+    # 4) Blend cleanly onto harmonized base layer (sharp photo contrast where confident, smooth fill in seams)
+    if body_bake_mode == "head_skin":
+        base_prior_w = np.where(accum_w > 0.35, 0.05, 0.22)[:, :, None]
+    else:
+        base_prior_w = 0.10
     final_rgb = (accum_rgb + base_prior_w * harmonized_base) / (accum_w[:, :, None] + base_prior_w)
     return np.clip(final_rgb, 0.0, 255.0), [name for name, _, _ in layers]
 

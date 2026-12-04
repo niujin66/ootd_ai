@@ -335,12 +335,19 @@ def stage_priors(args, images_dir: Path, out_dir: Path) -> Path:
         with torch.no_grad():
             logits = seg_model(**inp).logits
         sem = F.interpolate(logits, size=(H, W), mode="bilinear", align_corners=False).argmax(dim=1)[0].cpu().numpy().astype(np.uint8)
-        fg = np.isin(sem, (2, 4, 11)).astype(np.uint8) * 255
-        # Keep largest connected foreground component to reject room blobs
+        fg_classes = (2, 4, 6, 11, 14, 15) if getattr(args, "mode", "head") == "upper_body" else (2, 4, 11)
+        fg = np.isin(sem, fg_classes).astype(np.uint8) * 255
+        # Keep largest connected foreground component (plus secondary arm/hand pieces >= 1% in upper_body mode)
         num_cc, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
         if num_cc > 1:
-            largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-            fg = np.where(labels == largest, 255, 0).astype(np.uint8)
+            areas = stats[1:, cv2.CC_STAT_AREA]
+            max_area = int(np.max(areas))
+            if getattr(args, "mode", "head") == "upper_body":
+                keep_ids = [1 + i for i, a in enumerate(areas) if int(a) >= max(200, int(0.01 * max_area))]
+                fg = np.where(np.isin(labels, keep_ids), 255, 0).astype(np.uint8)
+            else:
+                largest = 1 + int(np.argmax(areas))
+                fg = np.where(labels == largest, 255, 0).astype(np.uint8)
         Image.fromarray(sem, mode="L").save(sem_dir / f"{stem}.png")
         Image.fromarray(fg, mode="L").save(fg_dir / f"{stem}.png")
     del seg_model
@@ -595,6 +602,7 @@ def stage_sfm(args, raw_images_dir: Path, priors_dir: Path, out_dir: Path) -> Pa
         raise RuntimeError("前景 SfM 稀疏重建失败（0 个有效子模型）。")
     best = recs[max(recs, key=lambda k: len(recs[k].images))]
     raw_model_dir = sparse_raw / "best"
+    raw_model_dir.mkdir(parents=True, exist_ok=True)
     best.write(str(raw_model_dir))
 
     # Ensure undistorted PINHOLE camera model for 2DGS
@@ -609,6 +617,7 @@ def stage_sfm(args, raw_images_dir: Path, priors_dir: Path, out_dir: Path) -> Pa
         undist_tmp = out_dir / "_undist_tmp"
         if undist_tmp.exists():
             shutil.rmtree(undist_tmp)
+        undist_tmp.mkdir(parents=True, exist_ok=True)
         pycolmap.undistort_images(str(undist_tmp), str(raw_model_dir), str(raw_images_dir))
         shutil.copytree(undist_tmp / "sparse", data_fg / "sparse" / "0", dirs_exist_ok=True)
         src_for_mask = undist_tmp / "images"
@@ -1025,6 +1034,8 @@ def stage_mesh(args, data_fg: Path, priors_dir: Path, model_dir: Path, out_dir: 
         m_im = Image.open(data_fg / "masks" / f"{st}.png").convert("L").filter(ImageFilter.MaxFilter(3))
         mask = np.asarray(m_im) > 127
         sem = np.asarray(Image.open(priors_dir / "sem" / f"{st}.png").convert("L"), dtype=np.uint8)
+        if sem.shape != d.shape[:2]:
+            sem = cv2.resize(sem, (d.shape[1], d.shape[0]), interpolation=cv2.INTER_NEAREST)
         fg_ok = np.isfinite(d) & (d > 0) & (alpha > 0.5) & mask
         if fg_ok.sum() > 100:
             med_d = float(np.median(d[fg_ok]))
@@ -1039,7 +1050,11 @@ def stage_mesh(args, data_fg: Path, priors_dir: Path, model_dir: Path, out_dir: 
            for ys, xs in [np.meshgrid(np.arange(0, f["depth"].shape[0], 3), np.arange(0, f["depth"].shape[1], 3), indexing="ij")]
            for ok in [np.isfinite(f["depth"][ys, xs]) & (f["depth"][ys, xs] > 0) & (f["depth"][ys, xs] < depth_trunc) & (f["alpha"][ys, xs] > 0.5) & f["mask"][ys, xs]] if ok.sum() >= 30]
     pts_all = np.concatenate(pts, axis=0)
-    vol = FusionVolume(np.percentile(pts_all, 1.0, axis=0), np.percentile(pts_all, 99.0, axis=0), resolution=288, sdf_trunc_voxels=3.5)
+    bmin = np.percentile(pts_all, 0.15, axis=0)
+    bmax = np.percentile(pts_all, 99.85, axis=0)
+    pad = 0.08 * (bmax - bmin)
+    vol_res = 320 if getattr(args, "mode", "head") == "upper_body" else 288
+    vol = FusionVolume(bmin - pad, bmax + pad, resolution=vol_res, sdf_trunc_voxels=3.5)
     for f in frames:
         vol.integrate(f["depth"], f["rgb"], f["K"], f["R"], f["t"], mask=f["mask"], alpha=f["alpha"], max_depth=depth_trunc)
 
@@ -1085,8 +1100,9 @@ def stage_mesh(args, data_fg: Path, priors_dir: Path, model_dir: Path, out_dir: 
     dists, _ = tree.query(np.asarray(m_p.vertices), k=1)
     m_p.remove_vertices_by_mask(dists > max(0.20, float(np.percentile(dists, 98)) * 1.6))
     m_p = _keep_main_components(m_p)
-    if len(m_p.triangles) > 100000:
-        m_p = _keep_main_components(m_p.simplify_quadric_decimation(target_number_of_triangles=100000))
+    target_tris = 140000 if getattr(args, "mode", "head") == "upper_body" else 100000
+    if len(m_p.triangles) > target_tris:
+        m_p = _keep_main_components(m_p.simplify_quadric_decimation(target_number_of_triangles=target_tris))
     m_p, _ = _orient_outward(m_p, cam_centers_np)
 
     # Gentle eye socket fairing anchored by auto-detected pupils
@@ -1223,6 +1239,8 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
         st = Path(c.image_name).stem
         bgr = cv2.imread(str(data_fg / "images" / f"{st}.jpg"), cv2.IMREAD_COLOR)
         sem = np.asarray(Image.open(priors_dir / "sem" / f"{st}.png").convert("L"), dtype=np.uint8)
+        if sem.shape != bgr.shape[:2]:
+            sem = cv2.resize(sem, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
         if int((sem == 2).sum()) > 400:
             hair_lums.append(float(np.mean(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[:, :, 0][sem == 2])))
     target_L = float(np.percentile(hair_lums, 65)) if hair_lums else 38.0
@@ -1236,6 +1254,8 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
         bgr = cv2.imread(str(data_fg / "images" / f"{st}.jpg"), cv2.IMREAD_COLOR)
         H, W = bgr.shape[:2]
         sem = np.asarray(Image.open(priors_dir / "sem" / f"{st}.png").convert("L"), dtype=np.uint8)
+        if sem.shape != (H, W):
+            sem = cv2.resize(sem, (W, H), interpolation=cv2.INTER_NEAREST)
         # Strict slightly-eroded masks for hairline safety against dorm ceiling/wall bleed
         m_fg = np.asarray(Image.open(data_fg / "masks" / f"{st}.png").convert("L").filter(ImageFilter.MinFilter(5))) > 127
         hm = sem == 2
@@ -1404,6 +1424,15 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     tex_pad = _dilate(tex_rgb, valid_m)
     hair_uv = np.zeros((TEX, TEX), bool); hair_uv[vy[hair_mask], vx[hair_mask]] = True
     tex_final = np.where(hair_uv[:, :, None], np.clip(tex_pad + 0.55 * (tex_pad - cv2.GaussianBlur(tex_pad, (0, 0), 1.1)), 0.0, 1.0), tex_pad)
+    if getattr(args, "mode", "head") == "upper_body" or getattr(args, "dehaze", False):
+        x = np.maximum(tex_final * 255.0 - 24.0, 0.0) * 1.42
+        x = np.where(x > 215.0, 215.0 + (x - 215.0) * 0.40, x)
+        lum_d = 0.299 * x[:, :, 0:1] + 0.587 * x[:, :, 1:2] + 0.114 * x[:, :, 2:3]
+        x = lum_d + 1.12 * (x - lum_d)
+        x[:, :, 0] *= 1.02
+        x[:, :, 1] *= 0.985
+        x[:, :, 2] *= 0.99
+        tex_final = np.clip(x / 255.0, 0.0, 1.0).astype(np.float32)
     albedo_path = final_dir / "albedo_2048.png"
     Image.fromarray((np.clip(tex_final, 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB").save(albedo_path)
 
@@ -1431,7 +1460,8 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
 
     mat = PBRMaterial(name="head_v9_mat", baseColorTexture=Image.open(albedo_path), normalTexture=Image.open(normal_path), baseColorFactor=[1.0, 1.0, 1.0, 1.0], metallicFactor=0.0, roughnessFactor=0.72, doubleSided=True)
     raw_glb = final_dir / "_raw_head.glb"
-    glb_out = final_dir / "head-textured.glb"
+    glb_name = "upperbody-textured.glb" if getattr(args, "mode", "head") == "upper_body" else "head-textured.glb"
+    glb_out = final_dir / glb_name
     trimesh.Trimesh(vertices=V_uv, faces=F_uv, vertex_normals=N_uv, visual=trimesh.visual.TextureVisuals(uv=uvs, material=mat), process=False).export(str(raw_glb))
     strip_file(str(raw_glb), str(glb_out))
     raw_glb.unlink(missing_ok=True)
@@ -1441,7 +1471,7 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     return final_dir
 
 
-def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: Path) -> Path:
+def stage_preview(args, priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: Path) -> Path:
     from arguments import ModelParams
     from scene import GaussianModel, Scene
     import camera_utils as cu
@@ -1451,7 +1481,9 @@ def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: P
     vis_dir.mkdir(parents=True, exist_ok=True)
     refined = json.load(open(model_dir / "refined_poses.json", encoding="utf-8"))
     anchors = json.load(open(priors_dir / "auto_anchors.json", encoding="utf-8"))
-    tm = trimesh.load(str(final_dir / "head-textured.glb"), force="mesh", process=False)
+    is_upper = getattr(args, "mode", "head") == "upper_body"
+    glb_name = "upperbody-textured.glb" if is_upper else "head-textured.glb"
+    tm = trimesh.load(str(final_dir / glb_name), force="mesh", process=False)
     v, f, uv = np.asarray(tm.vertices, np.float64), np.asarray(tm.faces, np.int64), np.asarray(tm.visual.uv, np.float64)
     tex = np.asarray(tm.visual.material.baseColorTexture.convert("RGB"), np.float64) / 255.0
 
@@ -1464,8 +1496,12 @@ def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: P
     ups = [ -np.linalg.inv(np.vstack([np.hstack([np.array(refined[Path(c.image_name).stem]["R_refined"]), np.array(refined[Path(c.image_name).stem]["t_refined"])[:, None]]), [0, 0, 0, 1]]))[:3, 1] for c in all_cams]
     up_axis = np.mean(ups, axis=0); up_axis /= np.linalg.norm(up_axis)
     proj_up = v @ up_axis
-    center = np.median(v[proj_up >= np.percentile(proj_up, 58)], axis=0)
-    head_span = float(np.percentile(proj_up, 99) - np.percentile(proj_up, 62))
+    if is_upper:
+        center = np.median(v, axis=0)
+        head_span = float(np.percentile(proj_up, 99.5) - np.percentile(proj_up, 0.5))
+    else:
+        center = np.median(v[proj_up >= np.percentile(proj_up, 58)], axis=0)
+        head_span = float(np.percentile(proj_up, 99) - np.percentile(proj_up, 62))
 
     ref_cam = next(c for c in all_cams if Path(c.image_name).stem == anchors["ref_stem"])
     K0 = cu.intrinsics(ref_cam); tw, th = 360, 640
@@ -1474,8 +1510,10 @@ def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: P
     C0 = -Rr.T @ tr
     rad = C0 - center - np.dot(C0 - center, up_axis) * up_axis
     dir0 = rad / np.linalg.norm(rad)
-    # Use 2.55 factor to frame whole head + nose comfortably without cropping
-    radius = max(head_span * (float(K_tt[1, 1]) / float(th)) * 2.55, 2.5)
+    # Frame full upper body or head comfortably without cropping
+    span_mul = 1.48 if is_upper else 2.55
+    min_rad = 2.2 if is_upper else 2.5
+    radius = max(head_span * (float(K_tt[1, 1]) / float(th)) * span_mul, min_rad)
 
     # Lightweight textured rasterizer
     from trimesh.visual import color as _col  # noqa: F401
@@ -1483,7 +1521,8 @@ def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: P
     sheet = Image.new("RGB", (4 * cw + 5 * 14, 2 * ch + 3 * 14 + 56), (20, 22, 28))
     td = ImageDraw.Draw(sheet)
     f_h, f_c = _load_font(20), _load_font(16)
-    td.text((16, 14), f"V9 通用头部重建 8 视角预览（{len(f):,} 面，纯前景+头部 6-DoF 对齐）", fill=(245, 248, 255), font=f_h)
+    title = f"V9 本地全身/上半身重建 8 视角预览（{len(f):,} 面，完整头顶+上半身）" if is_upper else f"V9 通用头部重建 8 视角预览（{len(f):,} 面，纯前景+头部 6-DoF 对齐）"
+    td.text((16, 14), title, fill=(245, 248, 255), font=f_h)
 
     def _rodrigues(axis, theta):
         axis = axis / np.linalg.norm(axis)
@@ -1538,7 +1577,7 @@ def stage_preview(priors_dir: Path, model_dir: Path, final_dir: Path, out_dir: P
         td.rectangle([px_c, py_c, px_c + cw - 1, py_c + ch - 1], outline=(68, 76, 92), width=1)
         td.text((px_c + 8, py_c + 8), f"{deg}°", fill=(140, 245, 180), font=f_c)
 
-    out_png = vis_dir / "head_turntable.png"
+    out_png = vis_dir / ("upperbody_turntable.png" if is_upper else "head_turntable.png")
     sheet.save(out_png, quality=95)
     print(f"[Preview] 保存 8 视角预览图: {out_png}", flush=True)
     return out_png
@@ -1548,6 +1587,8 @@ def main() -> int:
     parser = ArgumentParser(description="Zero-hardcode V9 3D Head Reconstruction CLI")
     parser.add_argument("--video", type=str, default=None, help="Input 360-degree portrait MP4/MOV video")
     parser.add_argument("--images-dir", type=str, default=None, help="Existing extracted image directory")
+    parser.add_argument("--mode", choices=("head", "upper_body"), default="head", help="Reconstruction scope: head-only or full upper_body")
+    parser.add_argument("--dehaze", action="store_true", help="Apply corridor haze black-floor removal during texture bake")
     parser.add_argument("--output-dir", type=str, required=True, help="Isolated output directory")
     parser.add_argument("--stages", type=str, default="all", help="Comma-separated stages: extract,priors,sfm,train,mesh,bake,preview")
     parser.add_argument("--target-frames", type=int, default=85)
@@ -1570,7 +1611,7 @@ def main() -> int:
 
     _inject_external_paths(args.gs2d_repo, args.eval_dir)
     t0 = time.time()
-    raw_dir = out_dir / "raw_frames"
+    raw_dir = Path(args.images_dir) if ("extract" not in stages and args.images_dir) else (out_dir / "raw_frames")
     priors_dir = out_dir / "priors"
     data_fg = out_dir / "2dgs_data_fg"
     model_dir = out_dir / "2dgs_out"
@@ -1590,7 +1631,7 @@ def main() -> int:
     if "bake" in stages:
         final_dir = stage_bake(args, data_fg, priors_dir, model_dir, mesh_dir, out_dir)
     if "preview" in stages:
-        stage_preview(priors_dir, model_dir, final_dir, out_dir)
+        stage_preview(args, priors_dir, model_dir, final_dir, out_dir)
 
     print(f"[Done] 所选阶段 {stages} 全部完成，耗时 {time.time() - t0:.1f}s。", flush=True)
     return 0
