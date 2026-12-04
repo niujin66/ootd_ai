@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -56,6 +58,7 @@ import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.RecommendationRequest
 import com.ootd.ai.data.RemotePackage
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.TryOnServerPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
 import io.github.sceneview.ModelLoadState
@@ -127,8 +130,11 @@ fun TryOnScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     val localRepository = remember { LocalAssetRepository(context) }
-    val api = remember { CatalogApi(BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN) }
-    val remoteRepository = remember { RemotePackageRepository(context, api) }
+    // 服务端地址可在运行时改（⋯ → 设置服务器地址），默认仍是打包时填的那个。
+    // 改完 api 会重建，下一次「拉取目录」就走新地址，不用重新出包。
+    var serverBaseUrl by remember { mutableStateOf(TryOnServerPrefs.load(context)) }
+    val api = remember(serverBaseUrl) { CatalogApi(serverBaseUrl, BuildConfig.OOTD_API_TOKEN) }
+    val remoteRepository = remember(api) { RemotePackageRepository(context, api) }
 
     // 本地包：读不到就保持 null，不阻塞远端流程
     var localAssets by remember { mutableStateOf<ActiveAssets?>(null) }
@@ -318,7 +324,9 @@ fun TryOnScreen(onBack: () -> Unit) {
                         }
                         onResult(outcome)
                     }
-                }
+                },
+                serverBaseUrl = serverBaseUrl,
+                onServerBaseUrlChange = { serverBaseUrl = it }
             )
         }
     }
@@ -343,10 +351,16 @@ private fun TryOnContent(
         scene: String,
         preference: String,
         onResult: (Result<com.ootd.ai.data.RecommendationResult>) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    /** 当前生效的服务端地址（运行时可在 ⋯ 菜单里改）。 */
+    serverBaseUrl: String,
+    onServerBaseUrlChange: (String) -> Unit
 ) {
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
+
+    var showServerDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val garments = assets.garments
 
@@ -492,6 +506,13 @@ private fun TryOnContent(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
+                            text = { Text("设置服务器地址") },
+                            onClick = {
+                                menuExpanded = false
+                                showServerDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text(if (syncing) "同步中…" else "拉取目录") },
                             enabled = !syncing,
                             onClick = {
@@ -508,6 +529,49 @@ private fun TryOnContent(
                         )
                     }
                 }
+            }
+
+            // 运行时改服务端地址：联调现场隧道域名变了，改这里就行，不用重新出包。
+            // 只改地址不改 token —— 换机器是为了连另一台机，不是为了随便填凭据。
+            if (showServerDialog) {
+                var draftUrl by remember(serverBaseUrl) { mutableStateOf(serverBaseUrl) }
+                AlertDialog(
+                    onDismissRequest = { showServerDialog = false },
+                    title = { Text("服务端地址", fontSize = 16.sp) },
+                    text = {
+                        Column {
+                            OutlinedTextField(
+                                value = draftUrl,
+                                onValueChange = { draftUrl = it },
+                                singleLine = true,
+                                label = { Text("Base URL", fontSize = 13.sp) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "打包默认：${TryOnServerPrefs.defaultUrl()}\n" +
+                                    "保存后要点一次「拉取目录」才会走新地址。清空保存 = 恢复默认。",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val clean = draftUrl.trim()
+                            if (clean.isBlank()) {
+                                TryOnServerPrefs.reset(context)
+                                onServerBaseUrlChange(TryOnServerPrefs.defaultUrl())
+                            } else {
+                                TryOnServerPrefs.save(context, clean)
+                                onServerBaseUrlChange(clean)
+                            }
+                            showServerDialog = false
+                        }) { Text("保存") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showServerDialog = false }) { Text("取消") }
+                    }
+                )
             }
 
             Column(
