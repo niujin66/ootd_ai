@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,10 +66,13 @@ import com.ootd.ai.data.ServerEndpointConfig
 import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
+import dev.romainguy.kotlin.math.Float3
 import io.github.sceneview.ModelLoadState
 import io.github.sceneview.SceneView
 import io.github.sceneview.node.ModelNode
 import io.github.sceneview.rememberEngine
+import io.github.sceneview.rememberFillLightNode
+import io.github.sceneview.rememberMainLightNode
 import io.github.sceneview.rememberModelLoadState
 import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.loaders.ModelLoader
@@ -403,6 +409,14 @@ private fun TryOnContent(
 ) {
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
+    val mainLightNode = rememberMainLightNode(engine) {
+        intensity = 16_000f
+        lightDirection = Float3(-0.35f, -0.55f, -0.75f)
+    }
+    val fillLightNode = rememberFillLightNode(engine) {
+        intensity = 9_000f
+        lightDirection = Float3(0.55f, -0.25f, 0.80f)
+    }
 
     val garments = assets.garments
     val multiSlot = remember(garments) { LayeredOutfitState.isMultiSlot(garments) }
@@ -516,11 +530,28 @@ private fun TryOnContent(
             if (rollbackGuard) rollbackGuard = false
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF2B313D),
+                            Color(0xFF1E232D),
+                            Color(0xFF141820)
+                        )
+                    )
+                )
+        ) {
             SceneView(
                 modifier = Modifier.fillMaxSize(),
                 engine = engine,
-                modelLoader = modelLoader
+                modelLoader = modelLoader,
+                isOpaque = false,
+                framingPadding = 0.08f,
+                contentPadding = PaddingValues(top = 64.dp, bottom = 256.dp),
+                mainLightNode = mainLightNode,
+                fillLightNode = fillLightNode
             ) {
                 (personState as? ModelLoadState.Ready)?.let { ModelNode(modelInstance = it.instance) }
                 // 按 layer 升序（L1 内搭/下装 -> L2 外套）挂载分层模型
@@ -563,7 +594,7 @@ private fun TryOnContent(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
             ) { Text("返回", fontSize = 13.sp) }
 
             // 顶部右侧：资源来源 + 调试菜单。「拉取目录」这类入口原来是底部第三个按钮，
@@ -655,6 +686,15 @@ private fun TryOnContent(
                 }
 
                 // 推荐：场合 + 偏好
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                    focusedLabelColor = Color.White.copy(alpha = 0.9f),
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.72f)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -665,6 +705,7 @@ private fun TryOnContent(
                         onValueChange = { sceneText = it },
                         label = { Text("场合") },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -672,6 +713,7 @@ private fun TryOnContent(
                         onValueChange = { preferenceText = it },
                         label = { Text("偏好") },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
@@ -726,7 +768,7 @@ private fun TryOnContent(
                                         }
                                     }
                                 }.onFailure { t ->
-                                    recommendationError = t.message ?: "推荐请求失败"
+                                    recommendationError = readableSyncError(t)
                                 }
                             }
                         },
