@@ -57,15 +57,30 @@ def _asset_meta(manifest: dict, record: dict) -> dict:
         (item for item in manifest["assets"] if item.get("asset_id") == record.get("asset_id")),
         {},
     )
+    asset_type = record.get("asset_type") or entry.get("asset_type") or ""
     tags = entry.get("tags")
+    if asset_type == "person":
+        slot = "body"
+        layer = 0
+        covers_slots: list[str] = []
+    else:
+        slot = entry.get("slot") or "inner_top"
+        default_layer = 2 if slot == "outerwear" else 1
+        layer = entry.get("layer") if isinstance(entry.get("layer"), int) else default_layer
+        default_covers = ["inner_top"] if slot == "outerwear" else []
+        raw_covers = entry.get("covers_slots")
+        covers_slots = raw_covers if isinstance(raw_covers, list) else default_covers
     return {
         "asset_id": record.get("asset_id"),
-        "asset_type": record.get("asset_type") or entry.get("asset_type") or "",
+        "asset_type": asset_type,
         "relative_file": record.get("relative_file") or "",
         "source": entry.get("source") or "",
         "display_name": entry.get("display_name"),
         "tags_json": json.dumps(tags if isinstance(tags, list) else [], ensure_ascii=False),
         "available": 1 if entry.get("available") else 0,
+        "slot": slot,
+        "layer": layer,
+        "covers_slots_json": json.dumps(covers_slots, ensure_ascii=False),
         "size_bytes": record.get("size_bytes") or 0,
         "sha256": record.get("sha256") or "",
     }
@@ -130,8 +145,8 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
             conn.execute(
                 "INSERT INTO assets"
                 " (person_id, catalog_version, asset_id, asset_type, relative_file, source,"
-                "  display_name, tags, available, size_bytes, sha256)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "  display_name, tags, available, slot, layer, covers_slots, size_bytes, sha256)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     person_id,
                     catalog_version,
@@ -142,6 +157,9 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
                     meta["display_name"],
                     meta["tags_json"],
                     meta["available"],
+                    meta["slot"],
+                    meta["layer"],
+                    meta["covers_slots_json"],
                     meta["size_bytes"],
                     meta["sha256"],
                 ),

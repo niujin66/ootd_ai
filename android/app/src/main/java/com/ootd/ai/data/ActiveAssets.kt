@@ -4,7 +4,10 @@ package com.ootd.ai.data
 data class GarmentOption(
     val assetId: String,
     val label: String,
-    val path: String
+    val path: String,
+    val slot: String = "inner_top",
+    val layer: Int = 1,
+    val coversSlots: List<String> = emptyList()
 )
 
 /**
@@ -29,7 +32,14 @@ fun RemotePackage.toActiveAssets(): ActiveAssets = ActiveAssets(
     personPath = catalog.person?.let { files[it.assetId]?.absolutePath },
     garments = catalog.garments.mapNotNull { asset ->
         files[asset.assetId]?.let { file ->
-            GarmentOption(asset.assetId, asset.displayName, file.absolutePath)
+            GarmentOption(
+                assetId = asset.assetId,
+                label = asset.displayName,
+                path = file.absolutePath,
+                slot = asset.slot,
+                layer = asset.layer,
+                coversSlots = asset.coversSlots
+            )
         }
     }
 )

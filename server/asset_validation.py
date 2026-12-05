@@ -32,9 +32,12 @@ REQUIRED_MANIFEST_FIELDS = (
     "pose_id",
     "assets",
 )
+OPTIONAL_MANIFEST_FIELDS = ("body_measurements",)
 REQUIRED_ASSET_FIELDS = ("asset_type", "asset_id", "relative_file", "source")
 GARMENT_REQUIRED_FIELDS = ("display_name", "available")
+GARMENT_OPTIONAL_FIELDS = ("tags", "slot", "layer", "covers_slots")
 ALLOWED_ASSET_TYPES = ("person", "garment")
+ALLOWED_GARMENT_SLOTS = ("inner_top", "outerwear", "bottom")
 
 # Generous sanity bounds.  Violations are reported as warnings only: the tool
 # must not turn an unproven threshold into a verdict about the real person.
@@ -210,7 +213,7 @@ def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2)
     report.manifest = manifest
 
     for key in manifest:
-        if key not in REQUIRED_MANIFEST_FIELDS:
+        if key not in REQUIRED_MANIFEST_FIELDS + OPTIONAL_MANIFEST_FIELDS:
             report.warnings.append(f"manifest 未知字段（忽略）：{key}")
     for field_name in REQUIRED_MANIFEST_FIELDS:
         if field_name not in manifest:
@@ -256,7 +259,7 @@ def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2)
             continue
 
         for key in asset:
-            if key not in REQUIRED_ASSET_FIELDS + GARMENT_REQUIRED_FIELDS + ("tags",):
+            if key not in REQUIRED_ASSET_FIELDS + GARMENT_REQUIRED_FIELDS + GARMENT_OPTIONAL_FIELDS:
                 record["warnings"].append(f"资产 {index} 未知字段（忽略）：{key}")
         for field_name in REQUIRED_ASSET_FIELDS:
             if field_name not in asset:
@@ -297,6 +300,23 @@ def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2)
                     record["warnings"].append("tags 应为字符串数组（按原样接受，建议修正）")
             else:
                 record["warnings"].append("衣物缺少 tags（推荐功能需要颜色/风格标签）")
+            slot = asset.get("slot", "inner_top")
+            if not isinstance(slot, str) or slot not in ALLOWED_GARMENT_SLOTS:
+                report.fail(
+                    f"衣物资产 {asset_id or index} slot 无效：{slot!r}（允许 {'/'.join(ALLOWED_GARMENT_SLOTS)}）"
+                )
+            default_layer = 2 if slot == "outerwear" else 1
+            layer = asset.get("layer", default_layer)
+            if isinstance(layer, bool) or not isinstance(layer, int) or not (1 <= layer <= 3):
+                report.fail(f"衣物资产 {asset_id or index} layer 必须为 1–3 的整数，实际 {layer!r}")
+            default_covers = ["inner_top"] if slot == "outerwear" else []
+            covers_slots = asset.get("covers_slots", default_covers)
+            if not isinstance(covers_slots, list) or not all(
+                isinstance(s, str) and s in ALLOWED_GARMENT_SLOTS for s in covers_slots
+            ):
+                report.fail(
+                    f"衣物资产 {asset_id or index} covers_slots 必须为合法槽位列表，实际 {covers_slots!r}"
+                )
         elif asset_type == "person":
             person_count += 1
             person_id = manifest.get("person_id")

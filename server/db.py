@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS assets (
     display_name    TEXT,
     tags            TEXT NOT NULL DEFAULT '[]',
     available       INTEGER NOT NULL DEFAULT 0,
+    slot            TEXT NOT NULL DEFAULT 'inner_top',
+    layer           INTEGER NOT NULL DEFAULT 1,
+    covers_slots    TEXT NOT NULL DEFAULT '[]',
     size_bytes      INTEGER NOT NULL,
     sha256          TEXT NOT NULL,
     PRIMARY KEY (person_id, catalog_version, asset_id),
@@ -42,6 +45,12 @@ CREATE TABLE IF NOT EXISTS recommender_usage (
     calls INTEGER NOT NULL DEFAULT 0
 );
 """
+
+_ASSET_MIGRATION_COLUMNS = (
+    ("slot", "TEXT NOT NULL DEFAULT 'inner_top'"),
+    ("layer", "INTEGER NOT NULL DEFAULT 1"),
+    ("covers_slots", "TEXT NOT NULL DEFAULT '[]'"),
+)
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
@@ -55,6 +64,12 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    existing_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(assets)").fetchall()
+    }
+    for col_name, col_def in _ASSET_MIGRATION_COLUMNS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE assets ADD COLUMN {col_name} {col_def}")
 
 
 def get_version(conn: sqlite3.Connection, person_id: str, catalog_version: str) -> sqlite3.Row | None:

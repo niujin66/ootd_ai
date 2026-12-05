@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,7 +28,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -40,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,12 +61,18 @@ import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.RecommendationRequest
 import com.ootd.ai.data.RemotePackage
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.ServerEndpoint
+import com.ootd.ai.data.ServerEndpointConfig
+import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
+import dev.romainguy.kotlin.math.Float3
 import io.github.sceneview.ModelLoadState
 import io.github.sceneview.SceneView
 import io.github.sceneview.node.ModelNode
 import io.github.sceneview.rememberEngine
+import io.github.sceneview.rememberFillLightNode
+import io.github.sceneview.rememberMainLightNode
 import io.github.sceneview.rememberModelLoadState
 import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.loaders.ModelLoader
@@ -127,8 +138,18 @@ fun TryOnScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     val localRepository = remember { LocalAssetRepository(context) }
-    val api = remember { CatalogApi(BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN) }
-    val remoteRepository = remember { RemotePackageRepository(context, api) }
+    var serverEndpoint by remember {
+        mutableStateOf(
+            ServerEndpointPrefs.load(
+                context,
+                BuildConfig.OOTD_API_BASE_URL,
+                BuildConfig.OOTD_API_TOKEN
+            )
+        )
+    }
+    val api = remember(serverEndpoint) { CatalogApi(serverEndpoint.baseUrl, serverEndpoint.token) }
+    val remoteRepository = remember(api) { RemotePackageRepository(context, api) }
+    var showServerDialog by remember { mutableStateOf(false) }
 
     // 本地包：读不到就保持 null，不阻塞远端流程
     var localAssets by remember { mutableStateOf<ActiveAssets?>(null) }
@@ -191,14 +212,14 @@ fun TryOnScreen(onBack: () -> Unit) {
             .onFailure { localError = it.message ?: "本地资产包读取失败" }
     }
 
-    fun syncRemote() {
+    fun syncRemote(overrideRepo: RemotePackageRepository = remoteRepository) {
         if (syncing) return
         syncing = true
         syncError = null
         syncStatus = "准备中…"
         scope.launch {
             runCatchingNotCancelling {
-                remoteRepository.sync(personId = "person-001") { syncStatus = it }
+                overrideRepo.sync(personId = "person-001") { syncStatus = it }
             }.onSuccess { pkg ->
                 val assets = pkg.toActiveAssets()
                 // E04：覆盖之前先把当前这套收好 —— 新包画不出来时要退回来。
@@ -294,6 +315,7 @@ fun TryOnScreen(onBack: () -> Unit) {
                 operationSeq = operationSeq,
                 onBack = onBack,
                 onSyncRemote = { syncRemote() },
+                onOpenServerSettings = { showServerDialog = true },
                 syncing = syncing,
                 syncStatus = syncStatus,
                 syncError = syncError,
@@ -321,6 +343,45 @@ fun TryOnScreen(onBack: () -> Unit) {
                 }
             )
         }
+
+        if (showServerDialog) {
+            ServerEndpointDialog(
+                current = serverEndpoint,
+                defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                onDismiss = { showServerDialog = false },
+                onSave = { rawUrl, rawToken, syncNow ->
+                    val next = ServerEndpointPrefs.save(
+                        context = context,
+                        rawUrl = rawUrl,
+                        rawToken = rawToken,
+                        defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                        defaultToken = BuildConfig.OOTD_API_TOKEN
+                    )
+                    serverEndpoint = next
+                    showServerDialog = false
+                    syncStatus = "已更新服务器地址：${next.baseUrl}"
+                    syncError = null
+                    if (syncNow) {
+                        val nextRepo = RemotePackageRepository(
+                            context,
+                            CatalogApi(next.baseUrl, next.token)
+                        )
+                        syncRemote(nextRepo)
+                    }
+                },
+                onReset = {
+                    val next = ServerEndpointPrefs.reset(
+                        context = context,
+                        defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                        defaultToken = BuildConfig.OOTD_API_TOKEN
+                    )
+                    serverEndpoint = next
+                    showServerDialog = false
+                    syncStatus = "已恢复默认服务器地址：${next.baseUrl}"
+                    syncError = null
+                }
+            )
+        }
     }
 }
 
@@ -330,6 +391,7 @@ private fun TryOnContent(
     operationSeq: MutableIntState,
     onBack: () -> Unit,
     onSyncRemote: () -> Unit,
+    onOpenServerSettings: () -> Unit,
     syncing: Boolean,
     syncStatus: String?,
     syncError: String?,
@@ -347,11 +409,26 @@ private fun TryOnContent(
 ) {
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
+    val mainLightNode = rememberMainLightNode(engine) {
+        intensity = 16_000f
+        lightDirection = Float3(-0.35f, -0.55f, -0.75f)
+    }
+    val fillLightNode = rememberFillLightNode(engine) {
+        intensity = 9_000f
+        lightDirection = Float3(0.55f, -0.25f, 0.80f)
+    }
 
     val garments = assets.garments
+    val multiSlot = remember(garments) { LayeredOutfitState.isMultiSlot(garments) }
+    val availableSlots = remember(garments) {
+        LayeredOutfitState.SLOT_ORDER.filter { slot -> garments.any { it.slot == slot } }
+    }
 
-    var appliedGarmentId by remember(assets) { mutableStateOf(garments.firstOrNull()?.assetId) }
-    var requestedGarmentId by remember(assets) { mutableStateOf(appliedGarmentId) }
+    var selection by remember(assets) { mutableStateOf(LayeredOutfitState.initialSelection(garments)) }
+    var appliedSelection by remember(assets) { mutableStateOf(selection) }
+    var activeSlot by remember(assets) {
+        mutableStateOf(availableSlots.firstOrNull() ?: LayeredOutfitState.SLOT_INNER_TOP)
+    }
     var garmentError by remember { mutableStateOf<String?>(null) }
     var rollbackGuard by remember { mutableStateOf(false) }
     var sceneRetry by remember { mutableIntStateOf(0) }
@@ -363,17 +440,25 @@ private fun TryOnContent(
     var recommendation by remember { mutableStateOf<com.ootd.ai.data.RecommendationResult?>(null) }
     var recommendationError by remember { mutableStateOf<String?>(null) }
 
-    val requested = garments.firstOrNull { it.assetId == requestedGarmentId }
+    val garmentsById = remember(garments) { garments.associateBy { it.assetId } }
 
     key(assets, sceneRetry) {
         val personState = rememberModelState(modelLoader, assets.personPath)
-        val garmentState = rememberModelState(modelLoader, requested?.path)
-        // R02：记住已生效衣物的模型实例。切衣加载期间继续显示它，避免画面空档；
-        // 候选解码失败时也靠它保住当前衣物，人物与镜头不受影响。
-        var appliedGarmentState by remember { mutableStateOf<ModelLoadState?>(null) }
+        val innerReq = selection.idFor(LayeredOutfitState.SLOT_INNER_TOP)?.let { garmentsById[it] }
+        val bottomReq = selection.idFor(LayeredOutfitState.SLOT_BOTTOM)?.let { garmentsById[it] }
+        val outerReq = selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR)?.let { garmentsById[it] }
+        val fallbackSingleReq = if (!multiSlot) {
+            selection.slotAssignments.values.firstOrNull()?.let { garmentsById[it] }
+        } else null
 
-        // E04（P0-1 补完）：判据是「真的画出来了」，而且人物和默认衣物都要算。
-        // 只看人物的话，「人好、衣服坏」的包照样会被记成生效版本。
+        val innerState = rememberModelState(modelLoader, (innerReq ?: fallbackSingleReq)?.path)
+        val bottomState = rememberModelState(modelLoader, bottomReq?.path)
+        val outerState = rememberModelState(modelLoader, outerReq?.path)
+
+        // R02：按槽位记住已生效衣物模型实例，切换加载期间保留当前层衣物，防闪烁。
+        var appliedStates by remember { mutableStateOf<Map<String, ModelLoadState.Ready>>(emptyMap()) }
+
+        // E04（P0-1 补完）：判据是「真的画出来了」，人物和至少一件衣物 Ready 才承认生效。
         var garmentVerified by remember { mutableStateOf(false) }
 
         LaunchedEffect(personState) {
@@ -383,7 +468,7 @@ private fun TryOnContent(
             }
         }
 
-        // 两条都成立才放行：人物 Ready + 首件衣物 Ready
+        // 两条都成立才放行：人物 Ready + 衣物 Ready
         LaunchedEffect(personState, garmentVerified) {
             val personReady = personState is ModelLoadState.Ready
             if (PublishGate.shouldPublish(personReady = personReady, garmentReady = garmentVerified)) {
@@ -391,51 +476,103 @@ private fun TryOnContent(
             }
         }
 
-        LaunchedEffect(garmentState, requestedGarmentId) {
-            if (rollbackGuard) return@LaunchedEffect
-            when (val state = garmentState) {
-                is ModelLoadState.Ready -> {
-                    garmentError = null
-                    appliedGarmentId = requestedGarmentId
-                    appliedGarmentState = state
-                    // 这套资源的衣物真的被画出来了
-                    garmentVerified = true
+        @Composable
+        fun ObserveSlotState(slotKey: String, reqGarment: GarmentOption?, state: ModelLoadState?) {
+            LaunchedEffect(state, reqGarment?.assetId) {
+                if (rollbackGuard) return@LaunchedEffect
+                if (reqGarment == null) {
+                    appliedStates = appliedStates - slotKey
+                    appliedSelection = LayeredOutfitState.clearSlot(appliedSelection, slotKey)
+                    return@LaunchedEffect
                 }
-
-                is ModelLoadState.Failed -> {
-                    if (requestedGarmentId != appliedGarmentId) {
-                        garmentError = "这件没加载出来（已保留当前衣物）：" +
-                            (state.error.message ?: "无法识别的 glTF 错误")
-                        rollbackGuard = true
-                        requestedGarmentId = appliedGarmentId
-                    } else if (appliedGarmentState == null) {
-                        // 这套资源一件衣服都画不出来 —— 整包不能用，别让人对着空身子
-                        onSceneBroken("衣物模型解不开")
-                    } else {
-                        garmentError = "衣物加载失败：" +
-                            (state.error.message ?: "无法识别的 glTF 错误")
+                when (state) {
+                    is ModelLoadState.Ready -> {
+                        garmentError = null
+                        appliedStates = appliedStates + (slotKey to state)
+                        appliedSelection = LayeredOutfitState.selectGarment(appliedSelection, reqGarment)
+                        garmentVerified = true
                     }
-                }
 
-                else -> Unit
+                    is ModelLoadState.Failed -> {
+                        val prevId = appliedSelection.idFor(slotKey)
+                        if (prevId != null && prevId != reqGarment.assetId) {
+                            garmentError = "${reqGarment.label} 加载失败（已保留当前衣物）：" +
+                                (state.error.message ?: "无法识别的 glTF 错误")
+                            rollbackGuard = true
+                            val prevGarment = garmentsById[prevId]
+                            if (prevGarment != null) {
+                                selection = LayeredOutfitState.selectGarment(selection, prevGarment)
+                            }
+                        } else if (appliedStates.isEmpty()) {
+                            onSceneBroken("衣物模型解不开")
+                        } else {
+                            garmentError = "${reqGarment.label} 加载失败：" +
+                                (state.error.message ?: "无法识别的 glTF 错误")
+                            selection = LayeredOutfitState.clearSlot(selection, slotKey)
+                        }
+                    }
+
+                    else -> Unit
+                }
             }
         }
 
-        LaunchedEffect(requestedGarmentId) {
+        if (multiSlot) {
+            ObserveSlotState(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState)
+            ObserveSlotState(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState)
+            ObserveSlotState(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
+        } else {
+            val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
+            ObserveSlotState(singleSlot, fallbackSingleReq, innerState)
+        }
+
+        LaunchedEffect(selection) {
             if (rollbackGuard) rollbackGuard = false
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF2B313D),
+                            Color(0xFF1E232D),
+                            Color(0xFF141820)
+                        )
+                    )
+                )
+        ) {
             SceneView(
                 modifier = Modifier.fillMaxSize(),
                 engine = engine,
-                modelLoader = modelLoader
+                modelLoader = modelLoader,
+                isOpaque = false,
+                framingPadding = 0.08f,
+                contentPadding = PaddingValues(top = 64.dp, bottom = 256.dp),
+                mainLightNode = mainLightNode,
+                fillLightNode = fillLightNode
             ) {
                 (personState as? ModelLoadState.Ready)?.let { ModelNode(modelInstance = it.instance) }
-                // R02：新衣 Ready 才换上去；还在加载或已失败，就继续显示上一件生效的衣物
-                val shownGarment = (garmentState as? ModelLoadState.Ready)
-                    ?: (appliedGarmentState as? ModelLoadState.Ready)
-                shownGarment?.let { ModelNode(modelInstance = it.instance) }
+                // 按 layer 升序（L1 内搭/下装 -> L2 外套）挂载分层模型
+                val renderOrder = if (multiSlot) {
+                    listOf(
+                        Triple(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState),
+                        Triple(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState),
+                        Triple(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
+                    )
+                } else {
+                    val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
+                    listOf(Triple(singleSlot, fallbackSingleReq, innerState))
+                }
+                renderOrder.forEach { (slotKey, reqG, slotState) ->
+                    val nodeState = if (reqG != null) {
+                        (slotState as? ModelLoadState.Ready) ?: appliedStates[slotKey]
+                    } else {
+                        null
+                    }
+                    nodeState?.let { ModelNode(modelInstance = it.instance) }
+                }
             }
 
             if (personState is ModelLoadState.Loading || personState == null) {
@@ -457,7 +594,7 @@ private fun TryOnContent(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
             ) { Text("返回", fontSize = 13.sp) }
 
             // 顶部右侧：资源来源 + 调试菜单。「拉取目录」这类入口原来是底部第三个按钮，
@@ -497,6 +634,13 @@ private fun TryOnContent(
                             onClick = {
                                 menuExpanded = false
                                 onSyncRemote()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("设置服务器地址") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenServerSettings()
                             }
                         )
                         DropdownMenuItem(
@@ -542,6 +686,15 @@ private fun TryOnContent(
                 }
 
                 // 推荐：场合 + 偏好
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                    focusedLabelColor = Color.White.copy(alpha = 0.9f),
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.72f)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -552,6 +705,7 @@ private fun TryOnContent(
                         onValueChange = { sceneText = it },
                         label = { Text("场合") },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -559,6 +713,7 @@ private fun TryOnContent(
                         onValueChange = { preferenceText = it },
                         label = { Text("偏好") },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
@@ -605,11 +760,15 @@ private fun TryOnContent(
                                         } else {
                                             garmentError = null
                                             rollbackGuard = false
-                                            requestedGarmentId = r.garmentId
+                                            selection = LayeredOutfitState.applyRecommendation(
+                                                selection,
+                                                r,
+                                                garments
+                                            )
                                         }
                                     }
                                 }.onFailure { t ->
-                                    recommendationError = t.message ?: "推荐请求失败"
+                                    recommendationError = readableSyncError(t)
                                 }
                             }
                         },
@@ -645,6 +804,53 @@ private fun TryOnContent(
 
                 Spacer(Modifier.height(8.dp))
 
+                if (multiSlot) {
+                    LayeredOutfitState.coverageNotice(selection, garments)?.let { notice ->
+                        Text(
+                            text = "分层覆盖：$notice",
+                            color = Color(0xFFA5F3FC),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableSlots.forEach { slot ->
+                            val isActiveTab = slot == activeSlot
+                            val title = LayeredOutfitState.slotDisplayTitle(slot)
+                            val mod = Modifier.weight(1f).heightIn(min = 36.dp)
+                            if (isActiveTab) {
+                                Button(
+                                    onClick = { },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = mod
+                                ) { Text(title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { activeSlot = slot },
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = Color.White.copy(alpha = 0.9f)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = mod
+                                ) { Text(title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                val shownOptions = if (multiSlot) {
+                    garments.filter { it.slot == activeSlot }
+                } else {
+                    garments
+                }
+
                 // 3 件及以上衣物走横向滚动：每件固定宽度，不再按数量均分把文字挤断。
                 // 「拉取目录」是调试入口，已收进右上角菜单。
                 LazyRow(
@@ -652,8 +858,47 @@ private fun TryOnContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(garments) { g ->
-                        val isCurrent = g.assetId == appliedGarmentId
+                    if (multiSlot && activeSlot == LayeredOutfitState.SLOT_OUTERWEAR) {
+                        item(key = "clear-outerwear") {
+                            val noOuter = selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) == null
+                            val mod = Modifier.width(120.dp).heightIn(min = 46.dp)
+                            if (noOuter) {
+                                Button(
+                                    onClick = { },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = mod
+                                ) {
+                                    Text("不穿外套", maxLines = 2, fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        operationSeq.intValue++
+                                        garmentError = null
+                                        rollbackGuard = false
+                                        selection = LayeredOutfitState.clearSlot(
+                                            selection,
+                                            LayeredOutfitState.SLOT_OUTERWEAR
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = Color.White.copy(alpha = 0.92f)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = mod
+                                ) {
+                                    Text("脱掉外套", maxLines = 2, fontSize = 12.sp,
+                                        textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
+                    }
+                    items(shownOptions, key = { it.assetId }) { g ->
+                        val isCurrent = selection.idFor(g.slot) == g.assetId
                         val buttonModifier = Modifier
                             .width(132.dp)
                             .heightIn(min = 46.dp)
@@ -675,7 +920,7 @@ private fun TryOnContent(
                                     operationSeq.intValue++
                                     garmentError = null
                                     rollbackGuard = false
-                                    requestedGarmentId = g.assetId
+                                    selection = LayeredOutfitState.selectGarment(selection, g)
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
@@ -795,4 +1040,81 @@ private fun ManifestError(
             }
         }
     }
+}
+
+@Composable
+private fun ServerEndpointDialog(
+    current: ServerEndpoint,
+    defaultUrl: String,
+    onDismiss: () -> Unit,
+    onSave: (rawUrl: String, rawToken: String, syncNow: Boolean) -> Unit,
+    onReset: () -> Unit
+) {
+    var urlText by remember(current) { mutableStateOf(if (current.isCustomUrl) current.baseUrl else "") }
+    var tokenText by remember(current) { mutableStateOf(if (current.isCustomToken) current.token else "") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置服务器地址") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "当前生效：${current.baseUrl}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = {
+                        urlText = it
+                        validationError = null
+                    },
+                    label = { Text("后端地址（留空用默认）") },
+                    placeholder = { Text(defaultUrl.ifBlank { "https://example.ngrok-free.dev" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tokenText,
+                    onValueChange = { tokenText = it },
+                    label = { Text("访问令牌 Token（留空用默认）") },
+                    placeholder = { Text("Bearer Token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                validationError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onReset) { Text("恢复默认") }
+                OutlinedButton(onClick = {
+                    val err = ServerEndpointConfig.validateBaseUrl(urlText)
+                    if (err != null) {
+                        validationError = err
+                    } else {
+                        onSave(urlText, tokenText, false)
+                    }
+                }) { Text("仅保存") }
+                Button(onClick = {
+                    val err = ServerEndpointConfig.validateBaseUrl(urlText)
+                    if (err != null) {
+                        validationError = err
+                    } else {
+                        onSave(urlText, tokenText, true)
+                    }
+                }) { Text("保存并拉取") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }

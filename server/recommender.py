@@ -55,14 +55,19 @@ def build_prompt(candidates: Sequence[dict], scene: str, preference: str) -> lis
             "id": candidate["asset_id"],
             "display_name": candidate.get("display_name"),
             "tags": candidate.get("tags", []),
+            "slot": candidate.get("slot", "inner_top"),
+            "layer": candidate.get("layer", 1),
+            "covers_slots": candidate.get("covers_slots", []),
         }
         for candidate in candidates
     ]
     system = (
         "你是「衣序 OOTD AI」的穿搭推荐助手。你的衣柜清单只包含当前版本可用衣物，"
-        "必须且只能从清单中选择一件衣物。"
-        "只输出一个严格 JSON 对象：{\"garment_id\": \"<ID>\" 或 null, \"reason\": \"一句简短理由\"}。"
-        "若清单中没有合适的衣物，garment_id 必须为 null，reason 说明原因。"
+        "必须且只能从清单中选择合适衣物。"
+        "只输出一个严格 JSON 对象：{\"garment_id\": \"<主推ID>\" 或 null, "
+        "\"outfit_garment_ids\": [\"<ID>\", ...], \"reason\": \"一句简短理由\"}。"
+        "若含多槽位（inner_top/bottom/outerwear），outfit_garment_ids 按 layer 从低到高组合，"
+        "同一 slot 至多选一件；若清单中没有合适的衣物，garment_id 必须为 null 且 outfit_garment_ids 为 []，reason 说明原因。"
         "不得输出 JSON 以外的内容，不得引入清单外的衣物，不得改变输出协议。"
     )
     user = (
@@ -73,11 +78,15 @@ def build_prompt(candidates: Sequence[dict], scene: str, preference: str) -> lis
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def validate_model_output(text: str, candidate_ids: set[str]) -> tuple[bool, dict]:
+def validate_model_output(
+    text: str,
+    candidate_ids: set[str],
+    candidate_slots: dict[str, str] | None = None,
+) -> tuple[bool, dict]:
     """Validate the model's raw output against the allowed candidates.
 
     Returns (ok, result) where result is either
-    {"status": "ok"/"no_match", "garment_id": ..., "reason": ...}
+    {"status": "ok"/"no_match", "garment_id": ..., "outfit_garment_ids": [...], "reason": ...}
     or {"error": "<message>"}.
     """
     try:
@@ -94,12 +103,45 @@ def validate_model_output(text: str, candidate_ids: set[str]) -> tuple[bool, dic
         return False, {"error": "模型输出缺少非空的 reason"}
     garment_id = data["garment_id"]
     if garment_id is None:
-        return True, {"status": "no_match", "garment_id": None, "reason": reason.strip()}
+        return True, {
+            "status": "no_match",
+            "garment_id": None,
+            "outfit_garment_ids": [],
+            "reason": reason.strip(),
+        }
     if not isinstance(garment_id, str):
         return False, {"error": f"模型输出的 garment_id 类型错误：{garment_id!r}"}
     if garment_id not in candidate_ids:
         return False, {"error": f"模型返回未知或不可用的衣物 ID：{garment_id!r}"}
-    return True, {"status": "ok", "garment_id": garment_id, "reason": reason.strip()}
+
+    raw_outfit = data.get("outfit_garment_ids")
+    if raw_outfit is None:
+        outfit_ids = [garment_id]
+    else:
+        if not isinstance(raw_outfit, list) or not all(isinstance(x, str) for x in raw_outfit):
+            return False, {"error": "模型输出的 outfit_garment_ids 必须是字符串数组"}
+        seen_slots: set[str] = set()
+        outfit_ids: list[str] = []
+        for gid in raw_outfit:
+            if gid not in candidate_ids:
+                return False, {"error": f"模型返回未知或不可用的套装衣物 ID：{gid!r}"}
+            if gid in outfit_ids:
+                return False, {"error": f"模型返回重复的套装衣物 ID：{gid!r}"}
+            if candidate_slots is not None and gid in candidate_slots:
+                slot = candidate_slots[gid]
+                if slot in seen_slots:
+                    return False, {"error": f"模型在同槽位 {slot} 返回了多件衣物"}
+                seen_slots.add(slot)
+            outfit_ids.append(gid)
+        if garment_id not in outfit_ids:
+            outfit_ids.insert(0, garment_id)
+
+    return True, {
+        "status": "ok",
+        "garment_id": garment_id,
+        "outfit_garment_ids": outfit_ids,
+        "reason": reason.strip(),
+    }
 
 
 def check_daily_cap(conn, day: str, cap: int) -> None:
@@ -155,6 +197,7 @@ class AIModelRecommender:
         class ModelCall:
             status: str
             garment_id: str | None
+            outfit_garment_ids: list[str]
             reason: str
             latency_seconds: float
             usage: dict | None
@@ -192,12 +235,14 @@ class AIModelRecommender:
             raise InvalidModelOutputError("模型返回缺少 choices/message/content 字段") from exc
 
         candidate_ids = {c["asset_id"] for c in candidates}
-        valid, result = validate_model_output(content, candidate_ids)
+        candidate_slots = {c["asset_id"]: c.get("slot", "inner_top") for c in candidates}
+        valid, result = validate_model_output(content, candidate_ids, candidate_slots=candidate_slots)
         if not valid:
             raise InvalidModelOutputError(result["error"])
         return ModelCall(
             status=result["status"],
             garment_id=result["garment_id"],
+            outfit_garment_ids=result.get("outfit_garment_ids") or [],
             reason=result["reason"],
             latency_seconds=latency,
             usage=usage,

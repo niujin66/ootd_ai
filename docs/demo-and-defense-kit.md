@@ -41,9 +41,9 @@
 
 1. **Android 数据层与渲染底层完全兼容 3 衣 + `person-001_v2`**：
    - 核查 [`CatalogModels.kt`](../android/app/src/main/java/com/ootd/ai/data/CatalogModels.kt)、[`RemotePackageRepository.kt`](../android/app/src/main/java/com/ootd/ai/data/RemotePackageRepository.kt#L86-L104) 与 [`ActiveAssets.kt`](../android/app/src/main/java/com/ootd/ai/data/ActiveAssets.kt#L24-L35)：目录解析、按 `catalog.garments` 遍历下载校验净化与 `GlbProbe` 真解码、以及转成 `GarmentOption` 列表均**无 2 件上限硬编码**，天然支持 3 件及以上衣物；`person-001_v2`（4.03 MB）由 `catalog.person` 动态加载，与旧版一致。
-2. **UI 层待 B 收口的关键界面点（已写入 B 任务卡）**：
-   - 目前 [`TryOnScreen.kt`](../android/app/src/main/java/com/ootd/ai/ui/TryOnScreen.kt#L606-L658) 中衣物按钮与「拉取目录」按钮挤在同一个普通 `Row` 里（每按钮 `weight(1f)`）；当变为 3 件衣物 + 1 个「拉取目录」共 4 个等宽按钮时，小屏或大字号下按钮会被压窄。
-   - **B 的收口方案**：按 [`first-week.md`](first-week.md) 任务把「拉取目录」收入右上角菜单，衣物按钮区改为 `LazyRow`（或 `horizontalScroll(rememberScrollState())`）横向切换，即可完美承载 3 件及以上衣物。
+2. **UI 层已由 B 在 `6090470` 完成收口（11/29 已合入主干）**：
+   - 原 [`TryOnScreen.kt`](../android/app/src/main/java/com/ootd/ai/ui/TryOnScreen.kt) 将衣物按钮与「拉取目录」挤在同一个均分 `Row`（每按钮 `weight(1f)`），3 件衣物以上容易压窄。
+   - **已落地实现（`6090470`）**：B 已将「拉取目录」「返回首页」移入右上角 `⋯` 下拉菜单，底部衣物选择区改为 `LazyRow`（单件按钮固定 `132.dp` 宽），现已原生支持 3 件及以上衣物横向滑动切换；`build.gradle.kts` 同步切换为仅打 `arm64-v8a` 单 ABI。
 3. **资产文案与导入参数提醒（致 A / C）**：
    - `local-data/handoff/tools/pack_fixture04.py` 第 36 行 `top-003` 的 `display_name` 目前写为 `"白色印花短袖"`，而 `#13` 实际交付的 `top-003.glb` 为长袖改形防撞衫版本；建议后续小修订或联调时与文案一致标注（不影响门禁与导入哈希前确认）。
    - C 侧校验与导入 `fixture-face-04` 必须传入 **`--expected-garments 3`**：

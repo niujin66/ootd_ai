@@ -128,12 +128,14 @@ class CaptureGuideParserTest {
     fun `api sends bearer header and maps http errors into CaptureGuideApiException`() {
         var capturedUrl = ""
         var capturedAuth = ""
+        var capturedNgrokSkip = ""
         val api = CaptureGuideApi(
             baseUrl = "http://10.0.2.2:8000/",
             authToken = "secret-token",
             transport = CaptureGuideTransport { url, headers, _ ->
                 capturedUrl = url
                 capturedAuth = headers["Authorization"].orEmpty()
+                capturedNgrokSkip = headers["ngrok-skip-browser-warning"].orEmpty()
                 HttpTransportResponse(
                     statusCode = 503,
                     body = """{"error":{"message":"模型服务超时"}}"""
@@ -151,6 +153,7 @@ class CaptureGuideParserTest {
         }
         assertEquals("http://10.0.2.2:8000/v1/capture/guide", capturedUrl)
         assertEquals("Bearer secret-token", capturedAuth)
+        assertEquals("true", capturedNgrokSkip)
         assertEquals(503, err.statusCode)
         assertTrue(err.message.contains("超时"))
     }

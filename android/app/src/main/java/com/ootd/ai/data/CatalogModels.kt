@@ -11,7 +11,10 @@ data class RemoteAsset(
     val available: Boolean,
     val assetUrl: String,
     val sizeBytes: Long,
-    val sha256: String
+    val sha256: String,
+    val slot: String = "inner_top",
+    val layer: Int = 1,
+    val coversSlots: List<String> = emptyList()
 )
 
 /** GET /v1/catalog 的结果。 */
@@ -46,7 +49,8 @@ data class RecommendationResult(
     val status: String,
     val garmentId: String?,
     val reason: String,
-    val mode: String
+    val mode: String,
+    val outfitGarmentIds: List<String> = emptyList()
 ) {
     /** 没有合适衣物时，界面要说明理由并保留当前衣物。 */
     val isNoMatch: Boolean
@@ -122,6 +126,27 @@ object CatalogParser {
                     throw IllegalArgumentException("assets[$i] 的 sha256 不是 64 位十六进制")
                 }
 
+                val slot = item.optString("slot").ifBlank {
+                    if (type == "person") "body" else "inner_top"
+                }
+                val defaultLayer = when {
+                    type == "person" -> 0
+                    slot == "outerwear" -> 2
+                    else -> 1
+                }
+                val layer = if (item.has("layer") && !item.isNull("layer")) {
+                    item.optInt("layer", defaultLayer)
+                } else {
+                    defaultLayer
+                }
+                val coversSlots = if (item.has("covers_slots") && !item.isNull("covers_slots")) {
+                    item.readStringArray("covers_slots", "assets[$i]")
+                } else if (slot == "outerwear") {
+                    listOf("inner_top")
+                } else {
+                    emptyList()
+                }
+
                 add(
                     RemoteAsset(
                         assetId = id,
@@ -131,7 +156,10 @@ object CatalogParser {
                         available = item.requireBoolean("available", "assets[$i]"),
                         assetUrl = url,
                         sizeBytes = size,
-                        sha256 = sha
+                        sha256 = sha,
+                        slot = slot,
+                        layer = layer,
+                        coversSlots = coversSlots
                     )
                 )
             }
@@ -175,13 +203,22 @@ object CatalogParser {
             throw IllegalArgumentException("推荐响应 status=ok 但缺少 garment_id")
         }
 
+        val outfitIds = if (root.has("outfit_garment_ids") && !root.isNull("outfit_garment_ids")) {
+            root.readStringArray("outfit_garment_ids", "推荐")
+        } else if (garmentId != null) {
+            listOf(garmentId)
+        } else {
+            emptyList()
+        }
+
         return RecommendationResult(
             requestId = root.requireString("request_id", "推荐"),
             catalogVersion = root.requireString("catalog_version", "推荐"),
             status = status,
             garmentId = garmentId,
             reason = root.optString("reason").orEmpty(),
-            mode = mode.lowercase()
+            mode = mode.lowercase(),
+            outfitGarmentIds = outfitIds
         )
     }
 
@@ -256,6 +293,10 @@ object RecommendationGuard {
         val id = result.garmentId ?: return "推荐结果没有给出衣物编号"
         if (id !in availableGarments) {
             return "推荐了本次目录里没有的衣物：$id"
+        }
+        val missing = result.outfitGarmentIds.firstOrNull { it !in availableGarments }
+        if (missing != null) {
+            return "推荐套装里包含本次目录没有的衣物：$missing"
         }
         return null
     }

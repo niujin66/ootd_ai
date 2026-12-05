@@ -19,7 +19,7 @@ from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIGURES_DIR = REPO_ROOT / "docs" / "figures"
-OUT_PPTX = REPO_ROOT / "competition" / "OOTD-AI-答辩PPT初稿-20261128.pptx"
+OUT_PPTX = REPO_ROOT / "competition" / "OOTD-AI-答辩PPT初稿-20261129.pptx"
 
 SLIDE_W = 12192000  # 13.333 in (16:9)
 SLIDE_H = 6858000   # 7.5 in
@@ -316,7 +316,7 @@ def build_slides_spec() -> list[SlideSpec]:
                     "2. 重建与补拍（reconstruction/tests）：",
                     "   3 项端到端合成测试全通过（对齐 / 软蒙皮 / 增量补拍）。",
                     "3. Android 编译与单测（14 类）：",
-                    "   83 项 JUnitCore 全通过（含推荐护栏、GLB 净化探测、视差/曝光/定向补拍），:app:assembleDebug 通过。",
+                    "   83 项 JUnitCore 全通过；已合入 LazyRow 三衣横滑与 arm64-v8a 瘦身（双 ABI 84.84→55.80 MiB，冷启动中位 363 ms，换衣 20 次 PSS 273 MiB）。",
                 ], "059669", "ECFDF5"),
             ],
             figure=(fig6, 345, 114, 895, 540, "图 6：端-云可靠性工程防线与发布治理闭环"),
@@ -352,14 +352,14 @@ def build_slides_spec() -> list[SlideSpec]:
             cards=[
                 (60, 132, 570, 505, "已闭合验收结论", "可交付依据", [
                     "• 03b 两衣真机四视角已由 A（11/24）与 C（11/27）正式双签闭合，content_digest 四来源逐字节一致。",
-                    "• fixture-face-04（person-001_v2 + 3 件上衣，合计 6.69 MB）过 export_glb_guard 4/4 clean。",
-                    "• Hy4-flash 真实大模型 30+20 全量实跑 50/50 有效、0 条件违反，并如实对比 Mock 毫秒基线。",
-                    "• 全链路自动化测试合计 191 项（后端 105 + 重建 3 + Android 83）全部通过，0 失败。",
+                    "• fixture-face-04（person-001_v2 + 3 件上衣，合计 6.691 MB）过 export_glb_guard 4/4 clean。",
+                    "• B 侧已交付 3 衣 LazyRow 横滑与瘦身基线：84.84→55.80 MiB（-34.2%，已切 arm64-v8a），冷启动 5 次中位 363 ms，换衣 20 次 PSS 273 MiB / VmHWM 462 MiB。",
+                    "• Hy4-flash 真实大模型 30+20 全量实跑 50/50 有效、0 条件违反；全链路自动化 191 项（后端 105 + 重建 3 + Android 83）0 失败。",
                 ], "059669", "ECFDF5"),
                 (655, 132, 565, 505, "诚实边界与收口待办（不遮掩不夸大）", "12/7 冻结前清零", [
                     "• 建模路线声明：top-003 为「扫描参考 + 模板改形兜底与多视角纹理迁移」，非原始穿身扫描网格直出。",
-                    "• 遗留微贴合：03b 圆领/POLO 存在 2–4 mm 领圈微贴合，按团队拍板口径如实登记。",
-                    "• 真机待补实测：fixture-face-04 三衣横向列表切换、APK arm64-v8a 瘦身（目标 < 40 MB）、5 次冷启动与峰值内存采样随 B/C 11/29–30 联调补齐。",
+                    "• 遗留与静态提示：03b 存在 2–4 mm 领圈微贴合；top-003 腋下静态间隙 0.08 mm（最大穿入 3.08 mm）待 C 真机四视角核验。",
+                    "• 联调收口待办：C 侧恢复共享后端隧道并 --expected-garments 3 导入 fixture-face-04 补跑三衣评测；11/30 实录 2 分 30 秒 Demo 视频；release+R8 与多轮内存趋势待补充。",
                 ], "D97706", "FFFBEB"),
             ],
         ),
@@ -370,13 +370,13 @@ def build_slides_spec() -> list[SlideSpec]:
             page_tag="P12 / 12",
             cards=[
                 (60, 134, 570, 500, "项目四大核心成果", "已落地实证", [
-                    "1. 高写实低体量全身数字人：V9 写实头部（3.36 MB）+ 全身拼装（4.03 MB）+ 三衣稳态切换。",
+                    "1. 高写实低体量全身数字人：V9 写实头部（3.36 MB）+ 全身拼装（4.03 MB）+ 三衣横滑稳态切换。",
                     "2. 数据驱动采集闭环：App 引导使 2DGS PSNR +4.041 dB，新增曝光/防扭门控与三色扇区。",
                     "3. 局部缺损「补拍即修」闭环：AI 一键跳转定向补拍 + 无位姿 LightGlue+PnP 融合使背面命中 34.6% → 91.1%。",
                     "4. 军工级端云门禁与双模 AI：SHA + 扩展净化 + 真解码探测 + 双 Ready 护栏 + Hy4-flash 零违反推荐。",
                 ], "1E3A8A", "EFF6FF"),
                 (655, 134, 565, 500, "后续演进规划与 Q&A", "欢迎专家批评指正", [
-                    "• 短期（12/7 冻结前）：完成真机实录嵌入、arm64 瘦身与全部冷启动/换衣性能实测回填。",
+                    "• 短期（12/7 冻结前）：完成 C 侧 3 衣导入与真机实录嵌入，并补齐 release+R8 体积评估。",
                     "• 中期：支持裤装/配饰多槽位协同试穿与云端 GPU 异步队列自动化调度。",
                     "• 长期：结合衣架分离扫衣与轻量化生成先验，实现更精细织物物理悬垂与跨体型迁移。",
                     "",

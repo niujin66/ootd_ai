@@ -42,6 +42,7 @@ class CaptureGuideApi(
             put("Accept", "application/json")
             put("Content-Type", "application/json; charset=utf-8")
             put("X-Request-Id", request.requestId)
+            put("ngrok-skip-browser-warning", "true")
             if (authToken.isNotBlank()) {
                 put("Authorization", "Bearer $authToken")
             }

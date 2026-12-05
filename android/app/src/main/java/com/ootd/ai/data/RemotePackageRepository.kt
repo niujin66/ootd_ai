@@ -64,13 +64,34 @@ class RemotePackageRepository(
                 // （剥掉 Filament 会崩的材质扩展），哈希自然对不上。所以服务端校验
                 // 不过时，再用本地快照复核一次 —— 那份快照记的就是落盘文件的哈希。
                 val localManifest = store.readManifest(personId, catalog.catalogVersion)
-                val reusable = isValid(target, catalog) ||
+                val catalogMatched = isValid(target, catalog)
+                val reusable = catalogMatched ||
                     (localManifest != null && isValid(target, localManifest))
                 if (reusable) {
                     onProgress("复用已缓存版本 ${catalog.catalogVersion}")
-                    // R03：快照也补齐，冷启动时才认得出这一版。
-                    // E04：生效指针不在这一步写 —— 见 publishActive()。
-                    val snapshot = localManifest ?: catalog
+                    // 优先用服务端最新目录元数据（补全 slot/layer/covers_slots）；
+                    // 仅当磁盘经过本地净化时，保留本地落盘大小与 sha256 并同步服务端分层元数据。
+                    val snapshot = when {
+                        catalogMatched -> catalog
+                        localManifest != null -> {
+                            val remoteById = catalog.assets.associateBy { it.assetId }
+                            localManifest.copy(
+                                poseId = catalog.poseId.ifBlank { localManifest.poseId },
+                                assets = localManifest.assets.map { local ->
+                                    val remote = remoteById[local.assetId] ?: return@map local
+                                    local.copy(
+                                        displayName = remote.displayName,
+                                        tags = remote.tags,
+                                        available = remote.available,
+                                        slot = remote.slot,
+                                        layer = remote.layer,
+                                        coversSlots = remote.coversSlots
+                                    )
+                                }
+                            )
+                        }
+                        else -> catalog
+                    }
                     store.saveManifest(snapshot)
                     return@withContext RemotePackage(snapshot, target, filesOf(target, snapshot))
                 }

@@ -54,7 +54,7 @@ NAMESPACES = {
 for prefix, uri in NAMESPACES.items():
     ET.register_namespace(prefix, uri)
 
-SECTION_MARKER = "【2026-11-28 参赛收口图表与实证同步】"
+SECTION_MARKER = "【2026-11-29 参赛收口图表与实证同步】"
 SECTION_PREFIX_SUBSTR = "参赛收口图表与实证同步】"
 
 
@@ -328,7 +328,8 @@ def main() -> None:
             "核心管线流程、实测消融轨迹、纹理迁移 v2 与增量补拍实证",
             [
                 "为支撑技术评审直观核验，本节集中补入系统 V9 重建管线架构、无引导 vs App 引导 COLMAP 轨迹消融四联图、top-003 建模路线与纹理迁移 v2 实测对比，以及 11/28 新增的“采集质控门控 + 无位姿增量补拍”闭环对比。",
-                "截至 2026-11-28，A 侧已完成 V9 写实头部（head-v9-neckcut-aligned-1024.glb，3.36 MB）与躯干+长裤鞋拼装，生成 person-001_v2.glb（4.03 MB）、模板改形兜底长袖版 top-003.glb（1.08 MB，C_half=54.36 cm）及 Scan-to-Template v2 纹理迁移（2048px 轮廓 IoU=0.8105、PSNR +5.499 dB）；并在 top-003 留出 41 帧背面大缺口上验证了 13 帧无位姿 LightGlue+PnP 增量补拍：13/13 (100%) 配准，背面命中率 34.6% -> 91.1%，原清晰区漂移 0.0。",
+                "截至 2026-11-29，A 侧已完成 V9 写实头部（head-v9-neckcut-aligned-1024.glb，3.36 MB）与躯干+长裤鞋拼装，生成 person-001_v2.glb（4.03 MB）、模板改形兜底长袖版 top-003.glb（1.08 MB，C_half=54.36 cm）及 Scan-to-Template v2 纹理迁移（2048px 轮廓 IoU=0.8105、PSNR +5.499 dB）；并在 top-003 留出 41 帧背面大缺口上验证了 13 帧无位姿 LightGlue+PnP 增量补拍：13/13 (100%) 配准，背面命中率 34.6% -> 91.1%，原清晰区漂移 0.0。",
+                "PR #50 实测分段耗时与静态预检补充：top-003 实拍+质检 17 min（3 条视频及质检 JSON），Blender 精修与合包 38 min，A 侧诊断至合包总计 71 min（未含队长侧 2DGS 训练等待）；Blender BVHTree 静态预检显示躯干最小间隙 12.05 mm（0 穿入）、下摆 7.64 mm（0 穿入），腋下/胸区间最小间隙 0.08 mm、72 个内侧顶点、最大穿入 3.08 mm（待 C 侧真机四视角核验）。",
             ],
             [
                 (fig2, "附图 1：V9 真人头部与服装三维重建全链路及止损决策流程"),
@@ -356,7 +357,8 @@ def main() -> None:
             COMP_DIR / "待填-项目开发文档.docx",
             "三端协同架构、V9 增量补拍流水线与端云可靠性闭环图谱",
             [
-                "截至 2026-11-28，C 侧已部署共享测试后端（OOTD_AI_MODE=ai，Hy4-flash）并完成 30+20 真实模型全量压测（50/50 有效、0 违反）；A 侧已按合龙方案交出 fixture-face-04 三衣写实全身包（6.69 MB，4/4 clean），并在采集引导与重建端新增挂拍防遮挡、曝光/防扭手腕门控、AI 一键定向补拍（OOTD_patch_）及无位姿增量纹理优化脚本 refine_texture_with_reshoot.py。",
+                "截至 2026-11-29，C 侧已部署共享测试后端（OOTD_AI_MODE=ai，Hy4-flash）并完成 30+20 真实模型全量压测（50/50 有效、0 违反）；A 侧已按合龙方案交出 fixture-face-04 三衣写实全身包（6.69 MB，4/4 clean），并在采集引导与重建端新增挂拍防遮挡、曝光/防扭手腕门控、AI 一键定向补拍（OOTD_patch_）及无位姿增量纹理优化脚本 refine_texture_with_reshoot.py。",
+                "Android 端收口（3f9a49a / 6090470）：TryOnScreen.kt 底部衣物选择区已由均分 Row 升级为 LazyRow（单件按钮固定 132dp 宽，支持 3 件及以上衣物横滑），「拉取目录」「返回首页」已收进右上角 ⋯ 下拉菜单；build.gradle.kts 已开启 ABI 过滤（11/27 双 ABI 基线瘦身至 55.80 MiB / -34.2%，11/29 进一步切换为仅打 arm64-v8a 单 ABI 以满足 < 40 MB 目标）。",
             ],
             [
                 (fig1, "附图 1：OOTD AI 端-云-重建三端协同系统架构"),
@@ -374,12 +376,13 @@ def main() -> None:
         ),
         (
             COMP_DIR / "待填-项目测试文档.docx",
-            "可视化评测统计图、增量补拍定量实测与端云可靠性基线（修订 0.5）",
+            "可视化评测统计图、增量补拍定量实测与端云可靠性基线（修订 0.6）",
             [
-                "说明：本节完整保留上方表 C / 表 D / 表 E 真实大模型（Hy4-flash）实测数据，并补入量化可视化图表与截至 11/28 的全量自动化测试与实测结论：",
-                "• 全量自动化基线（2026-11-28）：后端 server/tests 105 项（104 通过、1 Windows 符号链接跳过、0 失败）+ 重建 reconstruction/tests 3 项全通过 + Android JUnitCore 14 类 83 项全通过，:app:assembleDebug 构建通过。",
+                "说明：本节完整保留上方表 C / 表 D / 表 E 真实大模型（Hy4-flash）实测数据，并补入量化可视化图表与截至 11/29 的全量自动化测试、APK 瘦身及真机性能基线结论：",
+                "• 全量自动化基线：2026-11-29 本机复跑后端 server/tests 105 项（104 通过、1 Windows 符号链接跳过、0 失败）与 Android JUnitCore 14 类 83 项全通过（:app:assembleDebug 通过）；重建 reconstruction/tests 3 项沿用 11/28 基线通过记录（本机当前 venv 缺 cv2/trimesh 或 PIL _imaging DLL 受限未重跑）。",
+                "• APK 瘦身与真机性能基线（docs/evidence/apk-slimming-1127/README.md，Xiaomi 17 Pro）：基于本地完整构建基线 84.84 MiB（88,958,052 B），保留 arm64-v8a + x86_64 后瘦身至 55.80 MiB（58,511,819 B，-34.2%，内置降级素材完整保留）；冷启动 5 次中位 363 ms（354–386 ms）；连续换衣 20 次 PSS 273 MiB / VmHWM 462 MiB，无 OOM、无崩溃。11/29 提交 6090470 进一步改为仅打包 arm64-v8a（本机含合成兜底包构建为 37.29 MiB / 39.10 MB）；release+R8 与多轮内存泄漏趋势采样尚未执行，如实记为待测。",
                 "• 增量补拍大缺口实测（2026-11-28）：top-003 留出 41 帧背面后，13 帧无位姿自动抠图补拍 100% 配准，背面命中 34.6% -> 91.1%（status=ok），新填补 97,862 纹素，原清晰区漂移 0.0。",
-                "• 03b 双签闭合与 fixture-face-04 门禁就绪（2026-11-27）：person-001_v2 (4.03 MB) + 三衣合计 6.69 MB，export_glb_guard.py check 4/4 clean；导入时须显式加 --expected-garments 3。",
+                "• 03b 双签闭合与 fixture-face-04 门禁就绪（2026-11-27/28）：person-001_v2 (4.03 MB) + 三衣合计 6.691 MB，export_glb_guard.py check 4/4 clean；导入时须显式加 --expected-garments 3（top-003 腋下 0.08 mm 静态间隙待 C 真机四视角核验）。",
             ],
             [
                 (fig4, "附图 1：共享测试后端 Hy4-flash 真实模型 vs Mock 基线 30+20 评测统计图"),
