@@ -44,6 +44,15 @@ ALLOWED_GARMENT_SLOTS = ("inner_top", "outerwear", "bottom")
 MAX_PLAUSIBLE_AXIS_METERS = 10.0
 MIN_PLAUSIBLE_AXIS_METERS = 1e-3
 
+# --- UV seam-gate thresholds (fullbody-2dgs-v5 目标1：接缝闭合门禁) ---------------
+# 同一原始 3D 点被拆成多顶点时，其坐标应几乎重合；接缝两侧端点最大偏移必须
+# 小于该阈值，否则视为“未焊接接缝/撕裂”，阻断打包。
+SEAM_GAP_TOL_M = 5e-4          # 0.5 mm，任务卡规定的闭合容差
+SEAM_MATCH_SEARCH_M = 1.5e-3   # 只在 1.5 mm 邻域内寻找“应当重合”的对侧边界边
+SEAM_PARALLEL_DOT = 0.9        # 两条边界边方向须大致平行才认定为同一接缝两侧
+DEGENERATE_AREA_M2 = 1e-12     # 面积低于此值的三角面视为退化面
+POSITION_GROUP_TOL_M = 1e-4    # 顶点按 0.1 mm 量化分组，用于统计 UV 拆点
+
 MANUAL_CHECKS = [
     "本人相似度：需本人确认面部、头身比与体形能对应本人输入",
     "尺寸真实性：需真实身高数据对照；工具只报告异常范围",
@@ -147,7 +156,127 @@ def _load_glb(path: Path) -> tuple[trimesh.Trimesh | None, str | None]:
     return loaded, None
 
 
-def _check_geometry(mesh: trimesh.Trimesh) -> tuple[dict | None, list[str], list[str]]:
+def _check_uv_seams(mesh: trimesh.Trimesh) -> tuple[dict, list[str]]:
+    """Detect un-welded UV seams, orphan faces and degenerate triangles.
+
+    Background: ``xatlas`` / Blender export splits one 3D coordinate into several
+    vertex indices along UV seams.  If those duplicates are later pulled apart
+    (e.g. by per-side smoothing), the seam tears open.  We therefore look for
+    pairs of *boundary* edges (edges used by a single triangle) that are close
+    and parallel but not coincident: their residual gap is the seam gap.  A gap
+    above ``SEAM_GAP_TOL_M`` (0.5 mm) is reported as a blocking error.
+
+    Returns ``(record, errors)`` where ``record`` holds machine-readable metrics.
+    """
+    record: dict = {
+        "seam_max_gap_mm": 0.0,
+        "open_seam_pairs": 0,
+        "orphan_faces": 0,
+        "degenerate_faces": 0,
+        "uv_split_vertices": 0,
+    }
+    errors: list[str] = []
+
+    vertices = getattr(mesh, "vertices", None)
+    faces = getattr(mesh, "faces", None)
+    if vertices is None or faces is None or len(vertices) == 0 or len(faces) == 0:
+        return record, errors
+    verts = np.asarray(vertices, dtype=float)
+    tri = np.asarray(faces, dtype=np.int64)
+
+    # 1) UV 拆点统计：按 0.1 mm 量化后，落在同一格内的重复顶点数。
+    keys = np.round(verts / POSITION_GROUP_TOL_M).astype(np.int64)
+    _, inverse, counts = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
+    record["uv_split_vertices"] = int(len(verts) - len(counts))
+
+    # 2) 退化面（面积≈0）。
+    cross = np.cross(verts[tri[:, 1]] - verts[tri[:, 0]], verts[tri[:, 2]] - verts[tri[:, 0]])
+    area = 0.5 * np.linalg.norm(cross, axis=1)
+    degenerate = int((area < DEGENERATE_AREA_M2).sum())
+    record["degenerate_faces"] = degenerate
+    if degenerate:
+        errors.append(f"存在 {degenerate} 个退化三角面（面积≈0，会导致法线/光照异常）")
+
+    # 3) 边统计，找出只被一个三角面使用的边界边。
+    n = len(verts)
+    edge_pairs = np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    edge_pairs = np.sort(edge_pairs, axis=1)
+    edge_keys = edge_pairs[:, 0] * n + edge_pairs[:, 1]
+    _, counts_e = np.unique(edge_keys, return_counts=True)
+    boundary_mask = counts_e == 1
+    if boundary_mask.any():
+        boundary_keys = np.unique(edge_keys)[boundary_mask]
+        bedges = np.stack([boundary_keys // n, boundary_keys % n], axis=1)
+
+        # 3a) 孤立面：按“精确重合坐标”焊接顶点后，三条边都没有邻接面的面。
+        #     （GLB 常把同一位置拆成多顶点，故先按 1e-6 焊接再判邻接。）
+        weld_key = np.round(verts / 1e-6).astype(np.int64)
+        _, weld_inv = np.unique(weld_key, axis=0, return_inverse=True)
+        triw = weld_inv[tri]
+        ew = np.sort(np.vstack([triw[:, [0, 1]], triw[:, [1, 2]], triw[:, [2, 0]]]), axis=1)
+        ew_keys = ew[:, 0] * (int(weld_inv.max()) + 1) + ew[:, 1]
+        uni_u, uni_c = np.unique(ew_keys, return_counts=True)
+        aligned = uni_c[np.searchsorted(uni_u, ew_keys)]
+        edge_shared = aligned.reshape(3, len(tri)) > 1
+        orphan = int((~edge_shared.any(axis=0)).sum())
+        record["orphan_faces"] = orphan
+        if orphan:
+            errors.append(f"存在 {orphan} 个孤立面（三条边均无邻接面，疑似漂浮碎面）")
+
+        # 3b) 未焊接接缝：寻找近邻、平行、非共点的两条边界边。
+        mids = (verts[bedges[:, 0]] + verts[bedges[:, 1]]) / 2.0
+        dirs = verts[bedges[:, 1]] - verts[bedges[:, 0]]
+        dlen = np.linalg.norm(dirs, axis=1)
+        unit = np.zeros_like(dirs)
+        good = dlen > 1e-9
+        unit[good] = dirs[good] / dlen[good, None]
+
+        cell = np.round(mids / SEAM_MATCH_SEARCH_M).astype(np.int64)
+        buckets: dict[tuple, list] = {}
+        for idx in range(len(bedges)):
+            buckets.setdefault((int(cell[idx, 0]), int(cell[idx, 1]), int(cell[idx, 2])), []).append(idx)
+
+        open_pairs = 0
+        max_gap = 0.0
+        matched: set[int] = set()
+        for i in range(len(bedges)):
+            if i in matched:
+                continue
+            ci = cell[i]
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for j in buckets.get((int(ci[0] + dx), int(ci[1] + dy), int(ci[2] + dz)), ()):  # noqa: E501
+                            if j <= i or j in matched:
+                                continue
+                            if set(bedges[i].tolist()) & set(bedges[j].tolist()):
+                                continue
+                            if not (good[i] and good[j]):
+                                continue
+                            if abs(float(np.dot(unit[i], unit[j]))) < SEAM_PARALLEL_DOT:
+                                continue
+                            a0, a1 = verts[bedges[i, 0]], verts[bedges[i, 1]]
+                            b0, b1 = verts[bedges[j, 0]], verts[bedges[j, 1]]
+                            gap = min(
+                                max(np.linalg.norm(a0 - b0), np.linalg.norm(a1 - b1)),
+                                max(np.linalg.norm(a0 - b1), np.linalg.norm(a1 - b0)),
+                            )
+                            if SEAM_GAP_TOL_M < gap <= SEAM_MATCH_SEARCH_M:
+                                open_pairs += 1
+                                matched.add(j)
+                                max_gap = max(max_gap, gap)
+                                break
+        record["open_seam_pairs"] = open_pairs
+        record["seam_max_gap_mm"] = round(max_gap * 1000.0, 4)
+        if open_pairs:
+            errors.append(
+                f"检测到 {open_pairs} 处未闭合 UV 接缝（最大缝隙 {max_gap * 1000.0:.3f} mm "
+                f"> {SEAM_GAP_TOL_M * 1000.0:.1f} mm），可能导致接缝撕裂与侧腰色差"
+            )
+    return record, errors
+
+
+def _check_geometry(mesh: trimesh.Trimesh, seam_strict: bool = False) -> tuple[dict | None, list[str], list[str]]:
     """Validate finite, non-empty, well-referenced geometry.
 
     Returns (geometry_record, errors, warnings).  Extreme axis extents are
@@ -178,15 +307,29 @@ def _check_geometry(mesh: trimesh.Trimesh) -> tuple[dict | None, list[str], list
             errors.append("面索引越界")
     else:
         errors.append("网格无三角形面")
+    seam_record, seam_messages = _check_uv_seams(mesh)
+    if seam_strict:
+        errors.extend(seam_messages)
     return (
-        {"vertices": int(len(arr)), "triangles": triangles, "bounds": bounds},
+        {"vertices": int(len(arr)), "triangles": triangles, "bounds": bounds, **seam_record},
         errors,
         warnings,
     )
 
 
-def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2) -> ValidationReport:
-    """Validate one asset package directory.  Never writes into the package."""
+def validate_package(
+    package_dir: str | os.PathLike,
+    expected_garments: int = 2,
+    seam_strict: bool = False,
+) -> ValidationReport:
+    """Validate one asset package directory.  Never writes into the package.
+
+    ``seam_strict`` enables the UV seam-gate as *blocking* errors (un-welded
+    seams / degenerate / orphan faces).  It defaults to ``False`` so that legacy
+    packages (e.g. ``fullbody-2dgs-v4``, exported before the gate existed) still
+    import; CI / v5 packaging should pass ``--seam-gate`` to enforce it.  Seam
+    metrics are always recorded per asset regardless of this flag.
+    """
     given = Path(package_dir)
     report = ValidationReport(input_dir=str(given))
     try:
@@ -386,7 +529,7 @@ def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2)
             record["errors"].append(load_error)
             report.assets.append(record)
             continue
-        geometry, geometry_errors, geometry_warnings = _check_geometry(mesh)
+        geometry, geometry_errors, geometry_warnings = _check_geometry(mesh, seam_strict=seam_strict)
         record["warnings"].extend(geometry_warnings)
         report.warnings.extend(geometry_warnings)
         if geometry_errors:
@@ -394,11 +537,7 @@ def validate_package(package_dir: str | os.PathLike, expected_garments: int = 2)
                 report.fail(f"资产 {asset_id or index}（{relative_file}）：{message}")
             record["errors"].extend(geometry_errors)
         if geometry is not None:
-            record.update(
-                vertices=geometry["vertices"],
-                triangles=geometry["triangles"],
-                bounds=geometry["bounds"],
-            )
+            record.update(geometry)
         report.warnings.extend(record["warnings"])
         report.assets.append(record)
 
