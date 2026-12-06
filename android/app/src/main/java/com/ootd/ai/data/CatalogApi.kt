@@ -115,4 +115,42 @@ class CatalogApi(
             conn.disconnect()
         }
     }
+
+    /**
+     * POST /v1/assets/upload：上传用户自定义 .glb 模型（人台或成衣），
+     * 返回服务端生成的新版本号以及完整最新目录。
+     */
+    fun uploadAsset(
+        personId: String,
+        assetType: String,
+        displayName: String,
+        slot: String = "inner_top",
+        tags: List<String> = listOf("custom"),
+        glbBytes: ByteArray
+    ): RemoteCatalog {
+        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
+        val query = buildString {
+            append("/v1/assets/upload?")
+            append("person_id=").append(enc(personId))
+            append("&asset_type=").append(enc(assetType))
+            append("&display_name=").append(enc(displayName))
+            append("&slot=").append(enc(slot))
+            append("&tags=").append(enc(tags.joinToString(",")))
+        }
+        val conn = open(query, "POST", connectTimeout = 12000)
+        conn.readTimeout = 45000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "model/gltf-binary")
+            conn.setFixedLengthStreamingMode(glbBytes.size)
+            conn.outputStream.use { it.write(glbBytes) }
+            val text = readBody(conn)
+            val root = org.json.JSONObject(text)
+            val catObj = root.optJSONObject("catalog")
+                ?: throw IllegalStateException("服务端上传响应缺少 catalog 字段")
+            return CatalogParser.parseCatalog(catObj.toString())
+        } finally {
+            conn.disconnect()
+        }
+    }
 }

@@ -7,6 +7,7 @@ import {
   QUICK_SCENES,
   SlotName,
   deleteCustomLook,
+  deleteRemoteGarment,
   fetchLocalCatalog,
   fetchRemoteCatalog,
   loadSavedLooks,
@@ -15,7 +16,24 @@ import {
   resolveGarmentMeta,
   saveCustomLook,
   saveServerConfig,
+  uploadAssetToServer,
 } from "./catalog";
+import {
+  DEFAULT_FIT_OFFSET,
+  FitOffset,
+  StoredCustomAsset,
+  deleteCustomAsset,
+  listCustomAssets,
+  putCustomAsset,
+  setActiveCustomPerson,
+  updateCustomFitOffset,
+} from "./customStore";
+import {
+  BakedPhotoResult,
+  PhotoBakeMode,
+  analyzeAndBakeClothingTexture,
+  buildCustomGarmentGlb,
+} from "./garmentMaker";
 import { PosterTheme, renderEditorialPoster } from "./poster";
 import { CameraPreset, LayerMeshSpec, OotdStageViewer, StudioBackdrop } from "./viewer";
 
@@ -27,7 +45,7 @@ const SLOT_SHORT_LABELS: Record<SlotName, string> = {
 
 type FilterValue = "all" | SlotName;
 
-// --------- 状态管理与 UI 引用 ---------
+// --------- 状态管理与 DOM 引用 ---------
 const stagePane = document.getElementById("stagePane")!;
 const stageMount = document.getElementById("stageMount")!;
 const stageLoader = document.getElementById("stageLoader")!;
@@ -51,6 +69,17 @@ const aiModeBadge = document.getElementById("aiModeBadge")!;
 const aiReasonText = document.getElementById("aiReasonText")!;
 const toastBanner = document.getElementById("toastBanner")!;
 
+// 外部 GLB 成衣贴合微调控件
+const fitAdjustBar = document.getElementById("fitAdjustBar")!;
+const fitAdjustTitle = document.getElementById("fitAdjustTitle")!;
+const fitYRange = document.getElementById("fitYRange") as HTMLInputElement;
+const fitZRange = document.getElementById("fitZRange") as HTMLInputElement;
+const fitScaleRange = document.getElementById("fitScaleRange") as HTMLInputElement;
+const fitYVal = document.getElementById("fitYVal")!;
+const fitZVal = document.getElementById("fitZVal")!;
+const fitScaleVal = document.getElementById("fitScaleVal")!;
+
+// 弹窗控件
 const serverDialog = document.getElementById("serverDialog") as HTMLDialogElement;
 const serverUrlInput = document.getElementById("serverUrlInput") as HTMLInputElement;
 const serverTokenInput = document.getElementById("serverTokenInput") as HTMLInputElement;
@@ -59,9 +88,32 @@ const serverDialogError = document.getElementById("serverDialogError")!;
 const posterDialog = document.getElementById("posterDialog") as HTMLDialogElement;
 const posterPreviewImg = document.getElementById("posterPreviewImg") as HTMLImageElement;
 
+const uploadDialog = document.getElementById("uploadDialog") as HTMLDialogElement;
+const photoFileInput = document.getElementById("photoFileInput") as HTMLInputElement;
+const photoTexturePreview = document.getElementById("photoTexturePreview") as HTMLImageElement;
+const photoDropPlaceholder = document.getElementById("photoDropPlaceholder")!;
+const photoZoomInput = document.getElementById("photoZoomInput") as HTMLInputElement;
+const photoOffsetYInput = document.getElementById("photoOffsetYInput") as HTMLInputElement;
+const photoNameInput = document.getElementById("photoNameInput") as HTMLInputElement;
+const photoSyncRemoteRow = document.getElementById("photoSyncRemoteRow")!;
+const photoSyncRemoteChk = document.getElementById("photoSyncRemoteChk") as HTMLInputElement;
+const photoUploadErr = document.getElementById("photoUploadErr")!;
+const buildPhotoGarmentBtn = document.getElementById("buildPhotoGarmentBtn") as HTMLButtonElement;
+
+const glbFileInput = document.getElementById("glbFileInput") as HTMLInputElement;
+const glbFileSummary = document.getElementById("glbFileSummary")!;
+const glbNameInput = document.getElementById("glbNameInput") as HTMLInputElement;
+const glbSyncRemoteRow = document.getElementById("glbSyncRemoteRow")!;
+const glbSyncRemoteChk = document.getElementById("glbSyncRemoteChk") as HTMLInputElement;
+const glbUploadErr = document.getElementById("glbUploadErr")!;
+const importGlbBtn = document.getElementById("importGlbBtn") as HTMLButtonElement;
+const customPersonList = document.getElementById("customPersonList")!;
+
 const viewer = new OotdStageViewer(stageMount);
 
+let baseCatalog: ActiveCatalog | null = null;
 let activeCatalog: ActiveCatalog | null = null;
+let customStoredAssets: StoredCustomAsset[] = [];
 let activeFilter: FilterValue = "all";
 const selection: Record<SlotName, string | null> = {
   inner_top: null,
@@ -73,6 +125,16 @@ let lastReason = "";
 let toastTimer: number | null = null;
 let activePosterTheme: PosterTheme = "editorial";
 let latestPosterDataUrl = "";
+let activeFitTargetId: string | null = null;
+
+// 上传弹窗临时状态
+let selectedPhotoFile: File | null = null;
+let selectedPhotoMode: PhotoBakeMode = "full";
+let selectedTemplateId = "top-001";
+let selectedTemplateSlot: SlotName = "inner_top";
+let latestBakedPhoto: BakedPhotoResult | null = null;
+let selectedGlbFile: File | null = null;
+let selectedGlbRole: "person" | SlotName = "person";
 
 // --------- Top-layer 对话框平滑退场与 light-dismiss 统一兜底 ---------
 let supportsDisplayTransitionCache: boolean | undefined;
@@ -136,6 +198,7 @@ function bindDialogLightDismiss(dialog: HTMLDialogElement): void {
 
 bindDialogLightDismiss(serverDialog);
 bindDialogLightDismiss(posterDialog);
+bindDialogLightDismiss(uploadDialog);
 
 function showToast(msg: string): void {
   toastBanner.textContent = msg;
@@ -146,7 +209,6 @@ function showToast(msg: string): void {
   }, 2400);
 }
 
-// --------- 工具方法：定向更新所有绑定了 data-thumb-id 的真实 3D 缩略图 ---------
 function patchThumbnailImages(assetId: string, dataUrl: string): void {
   document.querySelectorAll<HTMLImageElement>(`img[data-thumb-id="${CSS.escape(assetId)}"]`).forEach((img) => {
     img.src = dataUrl;
@@ -154,6 +216,67 @@ function patchThumbnailImages(assetId: string, dataUrl: string): void {
     const skel = img.parentElement?.querySelector<HTMLElement>(".thumb-skeleton");
     if (skel) skel.hidden = true;
   });
+}
+
+// --------- 将 IndexedDB 中的自定义人台与自制/导入成衣合并进 ActiveCatalog ---------
+function rebuildMergedCatalog(base: ActiveCatalog, stored: StoredCustomAsset[]): ActiveCatalog {
+  const customPerson = stored.find((x) => x.assetType === "person" && x.active);
+  let effectivePerson = base.person;
+  if (customPerson) {
+    const memUrl = `memory://${customPerson.id}`;
+    viewer.registerMemoryGlb(memUrl, customPerson.glbBuffer);
+    effectivePerson = {
+      assetId: customPerson.id,
+      assetType: "person",
+      displayName: customPerson.displayName,
+      tags: ["custom"],
+      available: true,
+      slot: "body",
+      layer: 0,
+      coversSlots: [],
+      url: memUrl,
+      isCustom: true,
+    };
+  }
+
+  const baseIds = new Set(base.garments.map((g) => g.assetId));
+  const customGarments: CatalogAsset[] = stored
+    .filter((x) => x.assetType === "garment" && !baseIds.has(x.id))
+    .map((x) => {
+      const memUrl = `memory://${x.id}`;
+      viewer.registerMemoryGlb(memUrl, x.glbBuffer);
+      const short = x.displayName.slice(0, 7);
+      const mini = x.displayName.slice(0, 4);
+      return {
+        assetId: x.id,
+        assetType: "garment",
+        displayName: x.displayName,
+        tags: ["custom", x.slot],
+        available: true,
+        slot: x.slot,
+        layer: x.slot === "outerwear" ? 2 : 1,
+        coversSlots: x.slot === "outerwear" ? ["inner_top"] : [],
+        url: memUrl,
+        isCustom: true,
+        isPhotoGenerated: x.styleTag === "照片定制",
+        fitOffset: x.fitOffset || DEFAULT_FIT_OFFSET,
+        customMeta: {
+          shortName: short,
+          miniName: mini,
+          fabricNote: x.fabricNote,
+          styleTag: x.styleTag,
+          primaryColor: x.primaryColor,
+          secondaryColor: x.primaryColor,
+          hasWeave: false,
+        },
+      };
+    });
+
+  return {
+    ...base,
+    person: effectivePerson,
+    garments: [...customGarments, ...base.garments],
+  };
 }
 
 // --------- 渲染 UI 与同步 3D 场景 ---------
@@ -165,6 +288,27 @@ function getWornGarments(): CatalogAsset[] {
     .filter((id): id is string => Boolean(id))
     .map((id) => byId.get(id))
     .filter((g): g is CatalogAsset => Boolean(g));
+}
+
+function refreshFitAdjustPanel(): void {
+  const worn = getWornGarments();
+  // 优先针对穿在身上的外部自由 GLB（非标准版型贴图定制）弹出贴合微调滑块
+  const adjustable = worn.find((g) => g.isCustom && !g.isPhotoGenerated);
+  if (!adjustable) {
+    activeFitTargetId = null;
+    fitAdjustBar.hidden = true;
+    return;
+  }
+  activeFitTargetId = adjustable.assetId;
+  const off = adjustable.fitOffset || DEFAULT_FIT_OFFSET;
+  fitAdjustTitle.textContent = `贴合微调 · ${resolveGarmentMeta(adjustable).miniName}`;
+  fitYRange.value = off.y.toFixed(2);
+  fitZRange.value = off.z.toFixed(2);
+  fitScaleRange.value = off.scale.toFixed(2);
+  fitYVal.textContent = off.y.toFixed(2);
+  fitZVal.textContent = off.z.toFixed(2);
+  fitScaleVal.textContent = off.scale.toFixed(2);
+  fitAdjustBar.hidden = false;
 }
 
 async function syncStageScene(): Promise<void> {
@@ -179,8 +323,18 @@ async function syncStageScene(): Promise<void> {
       : undefined;
 
   const specs: LayerMeshSpec[] = [
-    { key: activeCatalog.person.assetId, url: activeCatalog.person.url, headers },
-    ...worn.map((g) => ({ key: g.assetId, url: g.url, headers })),
+    {
+      key: activeCatalog.person.assetId,
+      url: activeCatalog.person.url,
+      headers: activeCatalog.person.isCustom ? undefined : headers,
+      normalizePerson: Boolean(activeCatalog.person.isCustom),
+    },
+    ...worn.map((g) => ({
+      key: g.assetId,
+      url: g.url,
+      headers: g.isCustom ? undefined : headers,
+      fitOffset: g.fitOffset,
+    })),
   ];
 
   stageLoader.hidden = false;
@@ -195,6 +349,7 @@ async function syncStageScene(): Promise<void> {
     stageLoader.hidden = true;
   }
   updateStatusBadges();
+  refreshFitAdjustPanel();
 }
 
 function updateStatusBadges(): void {
@@ -277,12 +432,37 @@ function setActiveFilter(next: FilterValue): void {
   renderGarmentGrid();
 }
 
+async function handleDeleteCustomGarment(g: CatalogAsset): Promise<void> {
+  if (!baseCatalog || !activeCatalog) return;
+  if (g.isCustom) {
+    await deleteCustomAsset(g.assetId);
+    customStoredAssets = await listCustomAssets();
+  } else if (activeCatalog.source === "remote") {
+    baseCatalog = await deleteRemoteGarment(baseCatalog, g.assetId);
+  }
+  activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+  const slotKey = g.slot as SlotName;
+  if (selection[slotKey] === g.assetId) {
+    const fallback = activeCatalog.garments.find((x) => x.slot === slotKey);
+    selection[slotKey] = slotKey === "outerwear" ? null : (fallback?.assetId ?? null);
+  }
+  renderActiveOutfitStrip();
+  renderGarmentGrid();
+  renderLookbook();
+  void syncStageScene();
+  showToast(`已移除「${resolveGarmentMeta(g).shortName}」`);
+}
+
 function renderGarmentGrid(): void {
   if (!activeCatalog) return;
   const slotOrder: Record<string, number> = { inner_top: 0, outerwear: 1, bottom: 2 };
   const filtered = activeCatalog.garments
     .filter((g) => activeFilter === "all" || g.slot === activeFilter)
-    .sort((a, b) => (slotOrder[a.slot] ?? 9) - (slotOrder[b.slot] ?? 9));
+    .sort((a, b) => {
+      const customDiff = (b.isCustom ? 1 : 0) - (a.isCustom ? 1 : 0);
+      if (customDiff !== 0) return customDiff;
+      return (slotOrder[a.slot] ?? 9) - (slotOrder[b.slot] ?? 9);
+    });
 
   garmentCountMeta.textContent = `${filtered.length} 件单品`;
   garmentGrid.innerHTML = "";
@@ -315,10 +495,12 @@ function renderGarmentGrid(): void {
     const slotKey = (g.slot in SLOT_SHORT_LABELS ? g.slot : "inner_top") as SlotName;
     const isSel = selection[slotKey] === g.assetId;
     const thumb = thumbUrls.get(g.assetId);
+    const canDelete = Boolean(g.isCustom || g.assetId.startsWith("custom-"));
 
-    const card = document.createElement("button");
-    card.type = "button";
+    const card = document.createElement("div");
     card.className = `garment-card${isSel ? " is-selected" : ""}`;
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
     card.innerHTML = `
       <div class="garment-thumb-well">
         <div class="thumb-skeleton" ${thumb ? "hidden" : ""}></div>
@@ -330,6 +512,7 @@ function renderGarmentGrid(): void {
         />
         <span class="garment-slot-chip">${SLOT_SHORT_LABELS[slotKey]}</span>
         ${isSel ? '<span class="selected-check" aria-label="已上身">✓</span>' : ""}
+        ${canDelete ? '<button type="button" class="delete-custom-btn" aria-label="删除此自定义单品" title="删除">✕</button>' : ""}
       </div>
       <div class="card-body">
         <div class="card-title-row">
@@ -343,7 +526,15 @@ function renderGarmentGrid(): void {
       </div>
     `;
 
-    card.addEventListener("click", () => {
+    card.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement;
+      if (target.closest(".delete-custom-btn")) {
+        e.stopPropagation();
+        void handleDeleteCustomGarment(g).catch((err) => {
+          showToast(err instanceof Error ? err.message : "删除失败");
+        });
+        return;
+      }
       if (slotKey === "outerwear" && selection.outerwear === g.assetId) {
         selection.outerwear = null;
         showToast("已脱掉外套");
@@ -354,7 +545,81 @@ function renderGarmentGrid(): void {
       renderGarmentGrid();
       void syncStageScene();
     });
+
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        card.click();
+      }
+    });
     garmentGrid.appendChild(card);
+  }
+}
+
+function renderCustomPersonList(): void {
+  const persons = customStoredAssets.filter((x) => x.assetType === "person");
+  const hasCustomActive = persons.some((x) => x.active);
+  customPersonList.innerHTML = "";
+
+  const defaultRow = document.createElement("div");
+  defaultRow.className = `custom-person-row${!hasCustomActive ? " is-active" : ""}`;
+  defaultRow.innerHTML = `
+    <span>默认人物人台（168cm 标准体型）</span>
+    <div class="custom-person-actions">
+      ${
+        !hasCustomActive
+          ? '<span class="card-tag">使用中</span>'
+          : '<button type="button" class="text-action" data-use-default="1">切回默认</button>'
+      }
+    </div>
+  `;
+  defaultRow.querySelector("[data-use-default]")?.addEventListener("click", async () => {
+    await setActiveCustomPerson(null);
+    customStoredAssets = await listCustomAssets();
+    if (baseCatalog) {
+      activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+      void syncStageScene();
+    }
+    renderCustomPersonList();
+    showToast("已切回默认人台");
+  });
+  customPersonList.appendChild(defaultRow);
+
+  for (const p of persons) {
+    const row = document.createElement("div");
+    row.className = `custom-person-row${p.active ? " is-active" : ""}`;
+    row.innerHTML = `
+      <span>${p.displayName}</span>
+      <div class="custom-person-actions">
+        ${
+          p.active
+            ? '<span class="card-tag">使用中</span>'
+            : '<button type="button" class="text-action" data-activate="1">启用</button>'
+        }
+        <button type="button" class="text-action" data-del="1" style="color:var(--coral)">删除</button>
+      </div>
+    `;
+    row.querySelector("[data-activate]")?.addEventListener("click", async () => {
+      await setActiveCustomPerson(p.id);
+      customStoredAssets = await listCustomAssets();
+      if (baseCatalog) {
+        activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+        void syncStageScene();
+      }
+      renderCustomPersonList();
+      showToast(`已切换人台为「${p.displayName}」`);
+    });
+    row.querySelector("[data-del]")?.addEventListener("click", async () => {
+      await deleteCustomAsset(p.id);
+      customStoredAssets = await listCustomAssets();
+      if (baseCatalog) {
+        activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+        void syncStageScene();
+      }
+      renderCustomPersonList();
+      showToast(`已移除人台「${p.displayName}」`);
+    });
+    customPersonList.appendChild(row);
   }
 }
 
@@ -408,13 +673,12 @@ async function generatePosterPreview(): Promise<void> {
         }
       : undefined;
 
-  // 若仍有尚未出图的单品，按需补渲染再出海报
   const items = await Promise.all(
     worn.map(async (g) => {
       const meta = resolveGarmentMeta(g);
       let thumb = thumbUrls.get(g.assetId);
       if (!thumb) {
-        thumb = await viewer.renderGarmentThumbnail(g.url, headers).catch(() => "");
+        thumb = await viewer.renderGarmentThumbnail(g.url, g.isCustom ? undefined : headers).catch(() => "");
         if (thumb) {
           thumbUrls.set(g.assetId, thumb);
           patchThumbnailImages(g.assetId, thumb);
@@ -581,36 +845,50 @@ function saveCurrentOutfit(): void {
 }
 
 function renderCatalogInfo(cat: ActiveCatalog): void {
-  activeCatalog = cat;
-  sourceDot.className = `status-dot ${cat.source === "remote" ? "is-remote" : "is-local"}`;
-  sourceLabel.textContent = cat.source === "remote" ? "已连云端" : "设置";
+  baseCatalog = cat;
+  const merged = rebuildMergedCatalog(cat, customStoredAssets);
+  activeCatalog = merged;
+  sourceDot.className = `status-dot ${merged.source === "remote" ? "is-remote" : "is-local"}`;
+  sourceLabel.textContent = merged.source === "remote" ? "已连云端" : "设置";
 
-  // 默认穿戴：浅灰复古印花 T + 靛蓝水洗牛仔裤 + 藏青立领开襟外套
-  const byId = new Set(cat.garments.map((g) => g.assetId));
-  selection.inner_top = byId.has("top-002") ? "top-002" : cat.garments.find((g) => g.slot === "inner_top")?.assetId ?? null;
-  selection.bottom = byId.has("bottom-002") ? "bottom-002" : cat.garments.find((g) => g.slot === "bottom")?.assetId ?? null;
-  selection.outerwear = byId.has("outer-001") ? "outer-001" : null;
+  const byId = new Set(merged.garments.map((g) => g.assetId));
+  if (!selection.inner_top || !byId.has(selection.inner_top)) {
+    selection.inner_top = byId.has("top-002") ? "top-002" : merged.garments.find((g) => g.slot === "inner_top")?.assetId ?? null;
+  }
+  if (!selection.bottom || !byId.has(selection.bottom)) {
+    selection.bottom = byId.has("bottom-002") ? "bottom-002" : merged.garments.find((g) => g.slot === "bottom")?.assetId ?? null;
+  }
+  if (selection.outerwear === null && byId.has("outer-001") && merged.garments.length === cat.garments.length) {
+    selection.outerwear = "outer-001";
+  } else if (selection.outerwear && !byId.has(selection.outerwear)) {
+    selection.outerwear = byId.has("outer-001") ? "outer-001" : null;
+  }
 
   techSpecsBody.innerHTML = `
-    <div>目录版本：<strong>${cat.catalogVersion}</strong>（姿态 ${cat.poseId}）</div>
-    <div>标准人台：${cat.bodyHeightCm.toFixed(0)}cm / ${cat.bodyWeightKg.toFixed(0)}kg · 共 ${cat.garments.length} 件成衣</div>
-    <div>三维规范：glTF 2.0 二进制 GLB（多层遮挡穿戴 · ACES 影棚色域）</div>
+    <div>目录版本：<strong>${merged.catalogVersion}</strong>（姿态 ${merged.poseId}）</div>
+    <div>标准人台：${merged.bodyHeightCm.toFixed(0)}cm / ${merged.bodyWeightKg.toFixed(0)}kg · 共 ${merged.garments.length} 件成衣</div>
+    <div>三维规范：glTF 2.0 二进制 GLB（支持自定义上传 · ACES 影棚色域）</div>
   `;
 
   renderActiveOutfitStrip();
   renderGarmentGrid();
   renderLookbook();
+  renderCustomPersonList();
 
   const hdrs: Record<string, string> | undefined =
-    cat.source === "remote"
+    merged.source === "remote"
       ? {
           "ngrok-skip-browser-warning": "true",
-          ...(cat.token ? { Authorization: `Bearer ${cat.token}` } : {}),
+          ...(merged.token ? { Authorization: `Bearer ${merged.token}` } : {}),
         }
       : undefined;
 
   void syncStageScene().then(() => {
-    const garmentSpecs = cat.garments.map((g) => ({ key: g.assetId, url: g.url, headers: hdrs }));
+    const garmentSpecs = merged.garments.map((g) => ({
+      key: g.assetId,
+      url: g.url,
+      headers: g.isCustom ? undefined : hdrs,
+    }));
     viewer.prefetchModels(garmentSpecs);
     window.setTimeout(() => {
       void viewer.generateAllThumbnails(garmentSpecs, (key, dataUrl) => {
@@ -619,6 +897,42 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
       });
     }, 120);
   });
+}
+
+// --------- 照片烘焙实时预览与生成 3D 成衣逻辑 ---------
+async function refreshPhotoBakePreview(): Promise<void> {
+  if (!selectedPhotoFile) return;
+  try {
+    latestBakedPhoto = await analyzeAndBakeClothingTexture(selectedPhotoFile, {
+      mode: selectedPhotoMode,
+      zoom: Number(photoZoomInput.value) || 1,
+      offsetY: Number(photoOffsetYInput.value) || 0,
+    });
+    photoTexturePreview.src = latestBakedPhoto.previewDataUrl;
+    photoTexturePreview.hidden = false;
+    photoDropPlaceholder.hidden = true;
+    photoUploadErr.hidden = true;
+  } catch (err) {
+    photoUploadErr.textContent = err instanceof Error ? err.message : "图片处理失败";
+    photoUploadErr.hidden = false;
+  }
+}
+
+function openUploadDialog(tab: "photo" | "glb" = "photo"): void {
+  const isRemote = activeCatalog?.source === "remote";
+  photoSyncRemoteRow.hidden = !isRemote;
+  glbSyncRemoteRow.hidden = !isRemote;
+  photoUploadErr.hidden = true;
+  glbUploadErr.hidden = true;
+  renderCustomPersonList();
+
+  document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.uploadTab === tab);
+  });
+  document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
+  document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
+
+  uploadDialog.showModal();
 }
 
 // --------- 事件绑定 ---------
@@ -653,7 +967,280 @@ autoRotateBtn.addEventListener("click", () => {
 
 document.getElementById("randomLookBtn")!.addEventListener("click", pickRandomOutfit);
 
-// 生成并预览杂志风 OOTD 分享海报
+document.getElementById("openUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
+document.getElementById("inlineUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
+document.getElementById("closeUploadX")!.addEventListener("click", () => void closeTopLayer(uploadDialog));
+
+document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = (btn.dataset.uploadTab || "photo") as "photo" | "glb";
+    document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
+      b.classList.toggle("is-active", b === btn);
+    });
+    document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
+    document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>("#templateGrid .template-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedTemplateId = btn.dataset.templateId || "top-001";
+    selectedTemplateSlot = (btn.dataset.slot || "inner_top") as SlotName;
+    document.querySelectorAll("#templateGrid .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>("[data-photo-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedPhotoMode = (btn.dataset.photoMode || "full") as PhotoBakeMode;
+    document.querySelectorAll("[data-photo-mode]").forEach((b) => b.classList.toggle("is-active", b === btn));
+    void refreshPhotoBakePreview();
+  });
+});
+
+photoFileInput.addEventListener("change", () => {
+  const file = photoFileInput.files?.[0];
+  if (!file) return;
+  selectedPhotoFile = file;
+  const stem = file.name.replace(/\.[^.]+$/, "").slice(0, 12);
+  if (stem && (!photoNameInput.value.trim() || photoNameInput.value === "我的自定义上衣")) {
+    photoNameInput.value = stem;
+  }
+  void refreshPhotoBakePreview();
+});
+
+photoZoomInput.addEventListener("input", () => void refreshPhotoBakePreview());
+photoOffsetYInput.addEventListener("input", () => void refreshPhotoBakePreview());
+
+buildPhotoGarmentBtn.addEventListener("click", async () => {
+  if (!activeCatalog || !baseCatalog) return;
+  if (!selectedPhotoFile) {
+    photoUploadErr.textContent = "请先选择一张衣服照片（JPG / PNG）";
+    photoUploadErr.hidden = false;
+    return;
+  }
+  const cleanName = photoNameInput.value.trim() || "我的定制衣物";
+  photoUploadErr.hidden = true;
+  buildPhotoGarmentBtn.disabled = true;
+  buildPhotoGarmentBtn.textContent = "正在生成三维成衣…";
+
+  try {
+    if (!latestBakedPhoto) {
+      await refreshPhotoBakePreview();
+    }
+    if (!latestBakedPhoto) throw new Error("照片处理失败");
+
+    const templateAsset =
+      baseCatalog.garments.find((g) => g.assetId === selectedTemplateId) || baseCatalog.garments[0];
+    if (!templateAsset) throw new Error("未找到基础 3D 版型模板");
+
+    const headers: Record<string, string> | undefined =
+      baseCatalog.source === "remote"
+        ? {
+            "ngrok-skip-browser-warning": "true",
+            ...(baseCatalog.token ? { Authorization: `Bearer ${baseCatalog.token}` } : {}),
+          }
+        : undefined;
+
+    const templateGroup = await viewer.getLoadedTemplate(templateAsset.url, headers);
+    const glbBuffer = await buildCustomGarmentGlb(templateGroup, latestBakedPhoto.textureCanvas);
+
+    let newAssetId = `custom-${selectedTemplateSlot.replace("_", "-")}-${Date.now().toString(36)}`;
+    if (baseCatalog.source === "remote" && photoSyncRemoteChk.checked) {
+      const uploaded = await uploadAssetToServer(
+        baseCatalog,
+        {
+          assetType: "garment",
+          displayName: cleanName,
+          slot: selectedTemplateSlot,
+          tags: ["custom"],
+        },
+        glbBuffer
+      );
+      baseCatalog = uploaded.catalog;
+      newAssetId = uploaded.uploadedAssetId;
+    } else {
+      await putCustomAsset({
+        id: newAssetId,
+        assetType: "garment",
+        displayName: cleanName,
+        slot: selectedTemplateSlot,
+        styleTag: "照片定制",
+        fabricNote: `个人照片定制 · ${SLOT_SHORT_LABELS[selectedTemplateSlot]}`,
+        primaryColor: latestBakedPhoto.primaryHex,
+        glbBuffer,
+        createdAt: Date.now(),
+        fitOffset: { ...DEFAULT_FIT_OFFSET },
+      });
+      customStoredAssets = await listCustomAssets();
+    }
+
+    activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+    selection[selectedTemplateSlot] = newAssetId;
+    if (selectedTemplateSlot === "inner_top") {
+      // 单穿看清照片定制的新上衣图案，用户可随时再叠穿外套
+      selection.outerwear = null;
+    }
+
+    const createdItem = activeCatalog.garments.find((x) => x.assetId === newAssetId);
+    if (createdItem) {
+      const thumbUrl = await viewer.renderGarmentThumbnail(createdItem.url).catch(() => "");
+      if (thumbUrl) thumbUrls.set(newAssetId, thumbUrl);
+    }
+
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    await closeTopLayer(uploadDialog);
+    await syncStageScene();
+    showToast(`已生成 3D 成衣「${cleanName}」并穿上身`);
+  } catch (err) {
+    photoUploadErr.textContent = err instanceof Error ? err.message : "生成失败";
+    photoUploadErr.hidden = false;
+  } finally {
+    buildPhotoGarmentBtn.disabled = false;
+    buildPhotoGarmentBtn.textContent = "生成 3D 成衣并立即试穿";
+  }
+});
+
+// --------- 导入自定义 .glb 模型逻辑 ---------
+document.querySelectorAll<HTMLButtonElement>("#glbRoleGroup .template-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedGlbRole = (btn.dataset.glbRole || "person") as "person" | SlotName;
+    document.querySelectorAll("#glbRoleGroup .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+  });
+});
+
+glbFileInput.addEventListener("change", () => {
+  const file = glbFileInput.files?.[0];
+  if (!file) return;
+  selectedGlbFile = file;
+  const mb = (file.size / (1024 * 1024)).toFixed(2);
+  glbFileSummary.innerHTML = `<strong>${file.name}</strong><span>文件大小：${mb} MiB · 已就绪</span>`;
+  if (!glbNameInput.value.trim()) {
+    glbNameInput.value = file.name.replace(/\.glb$/i, "").slice(0, 14) || "我的三维模型";
+  }
+  glbUploadErr.hidden = true;
+});
+
+importGlbBtn.addEventListener("click", async () => {
+  if (!activeCatalog || !baseCatalog) return;
+  if (!selectedGlbFile) {
+    glbUploadErr.textContent = "请先选择一个本地 .glb 模型文件";
+    glbUploadErr.hidden = false;
+    return;
+  }
+  const cleanName = glbNameInput.value.trim() || "自定义模型";
+  glbUploadErr.hidden = true;
+  importGlbBtn.disabled = true;
+  importGlbBtn.textContent = "正在解析并载入模型…";
+
+  try {
+    const buf = await selectedGlbFile.arrayBuffer();
+    const header = new Uint8Array(buf.slice(0, 4));
+    const magic = String.fromCharCode(...header);
+    if (magic !== "glTF") {
+      throw new Error("文件不是有效的二进制 .glb（glTF 2.0）格式");
+    }
+
+    const role = selectedGlbRole;
+    const isPerson = role === "person";
+    const slot: SlotName = role === "person" ? "inner_top" : role;
+    let newId = isPerson
+      ? `custom-person-${Date.now().toString(36)}`
+      : `custom-glb-${slot.replace("_", "-")}-${Date.now().toString(36)}`;
+
+    // 先做本地加载预检，确保 Three.js 可解析再持久化
+    const probeKey = `memory://probe-${Date.now()}`;
+    viewer.registerMemoryGlb(probeKey, buf);
+    await viewer.getLoadedTemplate(probeKey);
+
+    if (baseCatalog.source === "remote" && glbSyncRemoteChk.checked) {
+      const uploaded = await uploadAssetToServer(
+        baseCatalog,
+        {
+          assetType: isPerson ? "person" : "garment",
+          displayName: cleanName,
+          slot,
+          tags: ["custom"],
+        },
+        buf
+      );
+      baseCatalog = uploaded.catalog;
+      newId = uploaded.uploadedAssetId;
+    } else {
+      if (isPerson) {
+        await setActiveCustomPerson(null);
+      }
+      await putCustomAsset({
+        id: newId,
+        assetType: isPerson ? "person" : "garment",
+        displayName: cleanName,
+        slot,
+        styleTag: "自定义 3D",
+        fabricNote: isPerson ? "个人三维人台" : `自定义 GLB · ${SLOT_SHORT_LABELS[slot]}`,
+        primaryColor: "#485264",
+        glbBuffer: buf,
+        createdAt: Date.now(),
+        fitOffset: { ...DEFAULT_FIT_OFFSET },
+        active: isPerson,
+      });
+      customStoredAssets = await listCustomAssets();
+    }
+
+    activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+    if (!isPerson) {
+      selection[slot] = newId;
+      const created = activeCatalog.garments.find((x) => x.assetId === newId);
+      if (created) {
+        const thumbUrl = await viewer.renderGarmentThumbnail(created.url).catch(() => "");
+        if (thumbUrl) thumbUrls.set(newId, thumbUrl);
+      }
+    }
+
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    renderCustomPersonList();
+    await closeTopLayer(uploadDialog);
+    await syncStageScene();
+    showToast(isPerson ? `已切换人台为「${cleanName}」` : `已导入并穿戴「${cleanName}」`);
+  } catch (err) {
+    glbUploadErr.textContent = err instanceof Error ? err.message : "模型导入失败";
+    glbUploadErr.hidden = false;
+  } finally {
+    importGlbBtn.disabled = false;
+    importGlbBtn.textContent = "导入模型并立即试穿";
+  }
+});
+
+// --------- 外部 GLB 成衣贴合微调滑块 ---------
+function onFitSliderInput(): void {
+  if (!activeFitTargetId || !activeCatalog) return;
+  const next: FitOffset = {
+    y: Number(fitYRange.value) || 0,
+    z: Number(fitZRange.value) || 0,
+    scale: Number(fitScaleRange.value) || 1,
+  };
+  fitYVal.textContent = next.y.toFixed(2);
+  fitZVal.textContent = next.z.toFixed(2);
+  fitScaleVal.textContent = next.scale.toFixed(2);
+  viewer.updateLayerFitOffset(activeFitTargetId, next);
+
+  const g = activeCatalog.garments.find((x) => x.assetId === activeFitTargetId);
+  if (g) g.fitOffset = next;
+  void updateCustomFitOffset(activeFitTargetId, next);
+}
+
+fitYRange.addEventListener("input", onFitSliderInput);
+fitZRange.addEventListener("input", onFitSliderInput);
+fitScaleRange.addEventListener("input", onFitSliderInput);
+document.getElementById("fitResetBtn")!.addEventListener("click", () => {
+  fitYRange.value = "0";
+  fitZRange.value = "0";
+  fitScaleRange.value = "1";
+  onFitSliderInput();
+});
+
+// --------- 杂志风 OOTD 海报弹窗 ---------
 document.getElementById("snapshotBtn")!.addEventListener("click", () => {
   posterDialog.showModal();
   void generatePosterPreview();
@@ -782,6 +1369,7 @@ document.getElementById("connectRemoteBtn")!.addEventListener("click", async () 
 // --------- 启动初始化 ---------
 async function bootstrap(): Promise<void> {
   renderOccasionsAndChips();
+  customStoredAssets = await listCustomAssets();
   const cfg = loadServerConfig();
   if (cfg.mode === "remote") {
     try {

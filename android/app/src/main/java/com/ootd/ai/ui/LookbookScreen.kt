@@ -52,6 +52,8 @@ import com.ootd.ai.ui.theme.OotdRose
 fun LookbookScreen(
     outfits: List<SavedOutfit>,
     assets: ActiveAssets?,
+    customThumbMap: Map<String, String> = emptyMap(),
+    customMetaMap: Map<String, GarmentVisualMeta> = emptyMap(),
     onApplyOutfit: (SavedOutfit) -> Unit,
     onDeleteOutfit: (String) -> Unit,
     onEnterTryOn: () -> Unit,
@@ -98,6 +100,8 @@ fun LookbookScreen(
             OutfitLookCard(
                 outfit = outfit,
                 garmentsById = garmentsById,
+                customThumbMap = customThumbMap,
+                customMetaMap = customMetaMap,
                 onApply = { onApplyOutfit(outfit) },
                 onDelete = { onDeleteOutfit(outfit.id) }
             )
@@ -111,6 +115,8 @@ fun LookbookScreen(
 private fun OutfitLookCard(
     outfit: SavedOutfit,
     garmentsById: Map<String, GarmentOption>,
+    customThumbMap: Map<String, String>,
+    customMetaMap: Map<String, GarmentVisualMeta>,
     onApply: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -169,7 +175,7 @@ private fun OutfitLookCard(
             ) {
                 outfit.garmentIds.take(3).forEach { gid ->
                     val option = garmentsById[gid] ?: GarmentOption(gid, gid, "")
-                    val meta = GarmentUiCatalog.resolveVisualMeta(option)
+                    val meta = GarmentUiCatalog.resolveVisualMeta(option, customMetaMap)
                     Surface(
                         color = OotdLinen,
                         shape = RoundedCornerShape(8.dp),
@@ -182,6 +188,7 @@ private fun OutfitLookCard(
                             GarmentThumbnailWell(
                                 assetId = gid,
                                 meta = meta,
+                                customThumbPath = customThumbMap[gid],
                                 imagePadding = 2.dp,
                                 modifier = Modifier.size(62.dp)
                             )

@@ -22,6 +22,7 @@
             <button type="button" class="seg-btn" data-backdrop="obsidian">暗调画廊</button>
           </div>
 
+          <button type="button" id="openUploadBtn" class="btn btn-outline">+ 上传衣物/模型</button>
           <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成 OOTD 海报</button>
           <button type="button" id="openServerBtn" class="btn btn-ghost" aria-label="数据源与技术口径设置">
             <span id="sourceDot" class="status-dot is-local" aria-hidden="true"></span>
@@ -98,6 +99,31 @@
               </div>
               <div id="activeOutfitStrip" class="active-outfit-strip"></div>
 
+              <!-- 当穿着外部导入的 GLB 成衣时自动展开贴合微调条 -->
+              <div id="fitAdjustBar" class="fit-adjust-bar" hidden>
+                <div class="fit-adjust-head">
+                  <strong id="fitAdjustTitle">外部模型贴合微调</strong>
+                  <button type="button" id="fitResetBtn" class="text-action">重置</button>
+                </div>
+                <div class="fit-sliders">
+                  <label class="fit-row">
+                    <span>上下 Y</span>
+                    <input id="fitYRange" type="range" min="-0.35" max="0.35" step="0.01" value="0" />
+                    <em id="fitYVal">0.00</em>
+                  </label>
+                  <label class="fit-row">
+                    <span>前后 Z</span>
+                    <input id="fitZRange" type="range" min="-0.25" max="0.25" step="0.01" value="0" />
+                    <em id="fitZVal">0.00</em>
+                  </label>
+                  <label class="fit-row">
+                    <span>缩放</span>
+                    <input id="fitScaleRange" type="range" min="0.7" max="1.35" step="0.01" value="1" />
+                    <em id="fitScaleVal">1.00</em>
+                  </label>
+                </div>
+              </div>
+
               <div class="wardrobe-bar">
                 <div class="filter-tabs" role="tablist" aria-label="单品分类筛选">
                   <button type="button" class="filter-btn is-active" data-filter="all">全部</button>
@@ -105,7 +131,10 @@
                   <button type="button" class="filter-btn" data-filter="outerwear">外套</button>
                   <button type="button" class="filter-btn" data-filter="bottom">下装</button>
                 </div>
-                <span id="garmentCountMeta" class="muted-note">6 件单品</span>
+                <div class="wardrobe-right-meta">
+                  <span id="garmentCountMeta" class="muted-note">6 件单品</span>
+                  <button type="button" id="inlineUploadBtn" class="text-action">+ 添加</button>
+                </div>
               </div>
 
               <div id="garmentGrid" class="garment-grid"></div>
@@ -163,6 +192,130 @@
 
       <!-- 轻提示条 -->
       <div id="toastBanner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 上传我的衣服 / 导入自定义 3D 模型弹窗 -->
+      <dialog id="uploadDialog" class="upload-dialog" closedby="any" aria-labelledby="uploadDialogTitle">
+        <div class="dialog-box upload-dialog-box">
+          <div class="dialog-header">
+            <div>
+              <h2 id="uploadDialogTitle">上传我的衣物与 3D 模型</h2>
+              <p class="poster-sub">传一张衣服照片 3 秒生成 3D 成衣，或直接导入自己的 .glb 人物 / 成衣模型</p>
+            </div>
+            <button type="button" id="closeUploadX" class="icon-close-btn" aria-label="关闭上传弹窗">✕</button>
+          </div>
+
+          <div class="upload-mode-tabs" role="tablist">
+            <button type="button" class="upload-tab-btn is-active" data-upload-tab="photo">传衣服照片 → 3D 试穿</button>
+            <button type="button" class="upload-tab-btn" data-upload-tab="glb">传自定义 3D 模型 (.glb)</button>
+          </div>
+
+          <!-- 子页 1：传衣服照片秒变 3D 成衣 -->
+          <div id="uploadTabPhoto" class="upload-pane">
+            <div class="photo-setup-grid">
+              <div class="photo-drop-col">
+                <label class="drop-zone" for="photoFileInput">
+                  <input id="photoFileInput" type="file" accept="image/*" hidden />
+                  <img id="photoTexturePreview" class="photo-preview-img" hidden alt="贴图预览" />
+                  <div id="photoDropPlaceholder" class="drop-placeholder">
+                    <strong>点击选择衣服照片</strong>
+                    <span>支持 JPG / PNG 商品图或平拍图，自动去底提取主色</span>
+                  </div>
+                </label>
+                <div class="photo-tweak-row">
+                  <label class="field">
+                    <span>图案缩放</span>
+                    <input id="photoZoomInput" type="range" min="0.7" max="1.45" step="0.05" value="1" />
+                  </label>
+                  <label class="field">
+                    <span>上下微调</span>
+                    <input id="photoOffsetYInput" type="range" min="-0.35" max="0.35" step="0.05" value="0" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="photo-form-col">
+                <label class="field">
+                  <span>单品名称</span>
+                  <input id="photoNameInput" type="text" maxlength="20" value="我的自定义上衣" placeholder="例如：格纹衬衫、纯白卫衣" />
+                </label>
+
+                <div class="field">
+                  <span>选择标准 3D 立体版型</span>
+                  <div id="templateGrid" class="template-grid">
+                    <button type="button" class="template-btn is-active" data-template-id="top-001" data-slot="inner_top">合身短袖</button>
+                    <button type="button" class="template-btn" data-template-id="top-002" data-slot="inner_top">宽松印花 T</button>
+                    <button type="button" class="template-btn" data-template-id="outer-001" data-slot="outerwear">开襟外套</button>
+                    <button type="button" class="template-btn" data-template-id="outer-002" data-slot="outerwear">拉链夹克</button>
+                    <button type="button" class="template-btn" data-template-id="bottom-001" data-slot="bottom">宽松工装裤</button>
+                    <button type="button" class="template-btn" data-template-id="bottom-002" data-slot="bottom">直筒牛仔裤</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <span>贴合模式</span>
+                  <div class="segmented-bar" role="group" aria-label="贴图覆盖模式">
+                    <button type="button" class="seg-btn is-active" data-photo-mode="full">整衣铺满</button>
+                    <button type="button" class="seg-btn" data-photo-mode="chest">胸口印花</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <label id="photoSyncRemoteRow" class="sync-checkbox" hidden>
+              <input id="photoSyncRemoteChk" type="checkbox" checked />
+              <span>同时发布到服务端目录（手机端亦可同步试穿）</span>
+            </label>
+
+            <div id="photoUploadErr" class="form-error" hidden></div>
+
+            <div class="dialog-actions">
+              <button type="button" id="buildPhotoGarmentBtn" class="btn btn-ink btn-block">生成 3D 成衣并立即试穿</button>
+            </div>
+          </div>
+
+          <!-- 子页 2：传自定义 .glb 模型 -->
+          <div id="uploadTabGlb" class="upload-pane" hidden>
+            <div class="field">
+              <span>导入用途与槽位</span>
+              <div id="glbRoleGroup" class="template-grid">
+                <button type="button" class="template-btn is-active" data-glb-role="person">我的人台分身</button>
+                <button type="button" class="template-btn" data-glb-role="inner_top">内搭成衣</button>
+                <button type="button" class="template-btn" data-glb-role="outerwear">外套成衣</button>
+                <button type="button" class="template-btn" data-glb-role="bottom">下装成衣</button>
+              </div>
+            </div>
+
+            <label class="drop-zone drop-zone-compact" for="glbFileInput">
+              <input id="glbFileInput" type="file" accept=".glb,model/gltf-binary" hidden />
+              <div id="glbFileSummary" class="drop-placeholder">
+                <strong>点击选择本地 .glb 三维文件</strong>
+                <span>人台会自动归一化身高并脚底落地；成衣导入后支持位置缩放微调</span>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>显示名称</span>
+              <input id="glbNameInput" type="text" maxlength="20" placeholder="例如：我的三维分身 / 自制夹克" />
+            </label>
+
+            <label id="glbSyncRemoteRow" class="sync-checkbox" hidden>
+              <input id="glbSyncRemoteChk" type="checkbox" checked />
+              <span>同时上传发布到服务端目录</span>
+            </label>
+
+            <div id="glbUploadErr" class="form-error" hidden></div>
+
+            <div class="dialog-actions">
+              <button type="button" id="importGlbBtn" class="btn btn-ink btn-block">导入模型并立即试穿</button>
+            </div>
+
+            <div class="custom-person-list-wrap">
+              <div class="dialog-tech-title">已导入的人台分身</div>
+              <div id="customPersonList" class="custom-person-list"></div>
+            </div>
+          </div>
+        </div>
+      </dialog>
 
       <!-- 杂志风 OOTD 海报预览与导出弹窗 -->
       <dialog id="posterDialog" class="poster-dialog" closedby="any" aria-labelledby="posterDialogTitle">

@@ -59,6 +59,7 @@ import com.ootd.ai.BuildConfig
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.ApiException
 import com.ootd.ai.data.CatalogApi
+import com.ootd.ai.data.CustomAssetStore
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.OutfitLookbookStore
@@ -162,6 +163,9 @@ fun TryOnScreen(
 
     val localRepository = remember { LocalAssetRepository(context) }
     val lookbookStore = remember { OutfitLookbookStore(context) }
+    val customStore = remember { CustomAssetStore(context) }
+    val customThumbMap = remember { customStore.thumbnailFileMap() }
+    val customMetaMap = remember { customStore.visualMetaMap() }
 
     var serverEndpoint by remember {
         mutableStateOf(
@@ -278,7 +282,9 @@ fun TryOnScreen(
         }
     }
 
-    val current = active
+    val current = remember(active, customStore) {
+        active?.let { customStore.mergeInto(it) }
+    }
     val bgTop = when (lightPreset) {
         StudioLightPreset.GALLERY -> OotdStudioColors.GalleryTop
         StudioLightPreset.MIST -> OotdStudioColors.MistTop
@@ -312,6 +318,8 @@ fun TryOnScreen(
 
             else -> TryOnContent(
                 assets = current,
+                customThumbMap = customThumbMap,
+                customMetaMap = customMetaMap,
                 launchConfig = launchConfig,
                 operationSeq = operationSeq,
                 lightPreset = lightPreset,
@@ -398,6 +406,8 @@ fun TryOnScreen(
 @Composable
 private fun TryOnContent(
     assets: ActiveAssets,
+    customThumbMap: Map<String, String>,
+    customMetaMap: Map<String, GarmentVisualMeta>,
     launchConfig: TryOnLaunchConfig,
     operationSeq: MutableIntState,
     lightPreset: StudioLightPreset,
@@ -560,7 +570,7 @@ private fun TryOnContent(
             garmentIds = picked.map { it.assetId },
             garments = garments
         )
-        val summary = picked.joinToString(" + ") { GarmentUiCatalog.resolveVisualMeta(it).miniName }
+        val summary = picked.joinToString(" + ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
         toastMessage = "随机灵感：$summary"
     }
 
@@ -570,7 +580,7 @@ private fun TryOnContent(
             toastMessage = "请先挑选要收藏的衣物"
             return
         }
-        val titleParts = visible.map { GarmentUiCatalog.resolveVisualMeta(it).miniName }
+        val titleParts = visible.map { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
         val outfitTitle = buildString {
             append(sceneText.ifBlank { "日常" })
             append(" · ")
@@ -677,9 +687,9 @@ private fun TryOnContent(
         val visibleNow = remember(selection, garments) {
             LayeredOutfitState.orderedVisibleGarments(selection, garments)
         }
-        val lookSummaryText = remember(visibleNow) {
+        val lookSummaryText = remember(visibleNow, customMetaMap) {
             if (visibleNow.isEmpty()) "尚未选定衣物"
-            else visibleNow.joinToString(" · ") { GarmentUiCatalog.resolveVisualMeta(it).miniName }
+            else visibleNow.joinToString(" · ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1041,7 +1051,7 @@ private fun TryOnContent(
                                             val isActiveTab = slot == activeSlot
                                             val assignedId = selection.idFor(slot)
                                             val assignedMeta = assignedId?.let { garmentsById[it] }?.let {
-                                                GarmentUiCatalog.resolveVisualMeta(it)
+                                                GarmentUiCatalog.resolveVisualMeta(it, customMetaMap)
                                             }
                                             val slotLabel = GarmentUiCatalog.slotSimpleTitle(slot)
                                             val tabText = assignedMeta?.let { "$slotLabel · ${it.miniName}" } ?: slotLabel
@@ -1135,12 +1145,13 @@ private fun TryOnContent(
 
                                     items(shownOptions, key = { it.assetId }) { g ->
                                         val isCurrent = selection.idFor(g.slot) == g.assetId
-                                        val meta = remember(g.assetId, g.label, g.slot) {
-                                            GarmentUiCatalog.resolveVisualMeta(g)
+                                        val meta = remember(g.assetId, g.label, g.slot, customMetaMap) {
+                                            GarmentUiCatalog.resolveVisualMeta(g, customMetaMap)
                                         }
                                         StudioGarmentTile(
                                             garment = g,
                                             meta = meta,
+                                            customThumbPath = customThumbMap[g.assetId],
                                             selected = isCurrent,
                                             isDarkStage = isDarkStage,
                                             onClick = {
@@ -1287,6 +1298,7 @@ private fun TryOnContent(
 private fun StudioGarmentTile(
     garment: GarmentOption,
     meta: GarmentVisualMeta,
+    customThumbPath: String?,
     selected: Boolean,
     isDarkStage: Boolean,
     onClick: () -> Unit
@@ -1317,6 +1329,7 @@ private fun StudioGarmentTile(
                 GarmentThumbnailWell(
                     assetId = garment.assetId,
                     meta = meta,
+                    customThumbPath = customThumbPath,
                     wellColor = wellBg,
                     imagePadding = 4.dp,
                     modifier = Modifier.matchParentSize()

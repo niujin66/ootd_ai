@@ -6,10 +6,18 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 export type StudioBackdrop = "gallery" | "mist" | "obsidian";
 export type CameraPreset = "full" | "upper" | "side" | "back";
 
+export interface FitOffset {
+  y: number;
+  z: number;
+  scale: number;
+}
+
 export interface LayerMeshSpec {
   key: string;
   url: string;
   headers?: Record<string, string>;
+  fitOffset?: FitOffset;
+  normalizePerson?: boolean;
 }
 
 interface BackdropConfig {
@@ -111,11 +119,13 @@ export class OotdStageViewer {
   private readonly rimLight: THREE.DirectionalLight;
 
   private readonly cache = new Map<string, Promise<THREE.Group>>();
+  private readonly bufferCache = new Map<string, ArrayBuffer>();
   private readonly thumbCache = new Map<string, string>();
   private thumbQueue: Promise<unknown> = Promise.resolve();
   private thumbRig: ThumbRig | null = null;
 
   private mountedByKey = new Map<string, THREE.Object3D>();
+  private activePersonKey = "";
   private currentBackdrop: StudioBackdrop = "gallery";
   private currentPreset: CameraPreset = "full";
   private loadSeq = 0;
@@ -315,13 +325,50 @@ export class OotdStageViewer {
     }
   }
 
+  public registerMemoryGlb(cacheUrlKey: string, buffer: ArrayBuffer): void {
+    this.bufferCache.set(cacheUrlKey, buffer);
+    this.cache.delete(`${cacheUrlKey}::`);
+  }
+
+  public async getLoadedTemplate(url: string, headers?: Record<string, string>): Promise<THREE.Group> {
+    return this.loadCachedModel(url, headers);
+  }
+
+  private applyLayerFitOffset(obj: THREE.Object3D, fitOffset?: FitOffset): void {
+    obj.position.set(0, 0, 0);
+    obj.scale.setScalar(1);
+    obj.updateMatrixWorld(true);
+    if (!fitOffset) return;
+    if (Math.abs(fitOffset.y) < 1e-4 && Math.abs(fitOffset.z) < 1e-4 && Math.abs(fitOffset.scale - 1) < 1e-4) {
+      return;
+    }
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const s = Math.max(0.55, Math.min(1.6, fitOffset.scale));
+    obj.scale.setScalar(s);
+    obj.position.set(
+      center.x * (1 - s),
+      center.y * (1 - s) + fitOffset.y,
+      center.z * (1 - s) + fitOffset.z
+    );
+    obj.updateMatrixWorld(true);
+  }
+
+  public updateLayerFitOffset(key: string, fitOffset: FitOffset): void {
+    const obj = this.mountedByKey.get(key);
+    if (!obj) return;
+    this.applyLayerFitOffset(obj, fitOffset);
+    this.renderer.render(this.scene, this.camera);
+  }
+
   public async setOutfitLayers(specs: LayerMeshSpec[], personKey = "person-001"): Promise<void> {
     const seq = ++this.loadSeq;
     const loadedEntries = await Promise.all(
       specs.map(async (spec) => {
         const template = await this.loadCachedModel(spec.url, spec.headers);
         const clone = template.clone(true);
-        return { key: spec.key, obj: clone };
+        return { key: spec.key, obj: clone, spec };
       })
     );
 
@@ -329,32 +376,44 @@ export class OotdStageViewer {
       return;
     }
 
-    // 首次拿到人台尺寸时，将整套模型落地归零到展台 y = 0
-    let firstMount = false;
-    const personObj = loadedEntries.find((item) => item.key === personKey)?.obj;
-    if (personObj && !this.personCentered) {
+    const personEntry = loadedEntries.find((item) => item.key === personKey);
+    const personObj = personEntry?.obj;
+    const personChanged = this.activePersonKey !== personKey;
+    if (personObj && (personChanged || !this.personCentered)) {
+      this.activePersonKey = personKey;
       personObj.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(personObj);
       if (!box.isEmpty()) {
-        const cx = (box.min.x + box.max.x) * 0.5;
-        const cz = (box.min.z + box.max.z) * 0.5;
-        this.outfitRoot.position.set(-cx, -box.min.y, -cz);
-        this.personHeight = Math.max(box.max.y - box.min.y, 1.2);
+        let scaleFactor = 1;
+        if (personEntry.spec.normalizePerson) {
+          const rawHeight = Math.max(box.max.y - box.min.y, 0.01);
+          scaleFactor = 1.7 / rawHeight;
+          personObj.scale.setScalar(scaleFactor);
+          personObj.updateMatrixWorld(true);
+        }
+        const normedBox = new THREE.Box3().setFromObject(personObj);
+        const cx = (normedBox.min.x + normedBox.max.x) * 0.5;
+        const cz = (normedBox.min.z + normedBox.max.z) * 0.5;
+        this.outfitRoot.position.set(-cx, -normedBox.min.y, -cz);
+        this.personHeight = Math.max(normedBox.max.y - normedBox.min.y, 1.2);
         this.personCentered = true;
-        firstMount = true;
         this.focusCamera("full");
       }
     }
 
-    // 原子替换已挂载图层，切换时无空白闪烁
+    // 原子替换已挂载图层，同步应用自定义成衣贴合微调与人台缩放
     for (const prev of this.mountedByKey.values()) {
       this.outfitRoot.remove(prev);
     }
     const nextMap = new Map<string, THREE.Object3D>();
     for (const entry of loadedEntries) {
+      if (entry.key !== personKey) {
+        this.applyLayerFitOffset(entry.obj, entry.spec.fitOffset);
+      }
       this.outfitRoot.add(entry.obj);
       nextMap.set(entry.key, entry.obj);
     }
+    const firstMount = !personChanged;
     this.mountedByKey = nextMap;
 
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -545,11 +604,14 @@ export class OotdStageViewer {
     if (cached) return cached;
 
     const promise = (async () => {
-      const resp = await fetch(url, { headers });
-      if (!resp.ok) {
-        throw new Error(`模型下载失败（HTTP ${resp.status}）`);
+      let buffer = this.bufferCache.get(url);
+      if (!buffer) {
+        const resp = await fetch(url, { headers });
+        if (!resp.ok) {
+          throw new Error(`模型下载失败（HTTP ${resp.status}）`);
+        }
+        buffer = await resp.arrayBuffer();
       }
-      const buffer = await resp.arrayBuffer();
       const gltf = await this.gltfLoader.parseAsync(buffer, "");
       const root = gltf.scene;
       root.traverse((child) => {

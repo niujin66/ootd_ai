@@ -1,3 +1,5 @@
+import type { FitOffset } from "./customStore";
+
 export type SlotName = "inner_top" | "outerwear" | "bottom";
 
 export interface CatalogAsset {
@@ -11,6 +13,10 @@ export interface CatalogAsset {
   coversSlots: string[];
   url: string;
   sizeBytes?: number;
+  isCustom?: boolean;
+  isPhotoGenerated?: boolean;
+  customMeta?: GarmentMeta;
+  fitOffset?: FitOffset;
 }
 
 export interface ActiveCatalog {
@@ -139,7 +145,10 @@ export const BUILTIN_LOOKS: SavedLook[] = [
   },
 ];
 
-export function resolveGarmentMeta(g: Pick<CatalogAsset, "assetId" | "displayName" | "slot">): GarmentMeta {
+export function resolveGarmentMeta(
+  g: Pick<CatalogAsset, "assetId" | "displayName" | "slot" | "customMeta">
+): GarmentMeta {
+  if (g.customMeta) return g.customMeta;
   const id = g.assetId.toLowerCase();
   const name = g.displayName;
   if (id === "top-001") {
@@ -554,4 +563,114 @@ export async function requestRecommendation(
     garmentIds: chosen.map((x) => x.assetId),
     reason: `已按「${scene} · ${preference}」为你搭配：${names}`,
   };
+}
+
+export async function uploadAssetToServer(
+  catalog: ActiveCatalog,
+  params: {
+    personId?: string;
+    assetType: "person" | "garment";
+    displayName: string;
+    slot: SlotName;
+    tags?: string[];
+    assetId?: string;
+  },
+  glbBuffer: ArrayBuffer
+): Promise<{ catalog: ActiveCatalog; uploadedAssetId: string }> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const q = new URLSearchParams({
+    person_id: params.personId || catalog.personId || "person-001",
+    asset_type: params.assetType,
+    display_name: params.displayName,
+    slot: params.slot,
+    tags: (params.tags || []).join(","),
+  });
+  if (params.assetId) q.set("asset_id", params.assetId);
+
+  const resp = await fetch(`${cleanBase}/v1/assets/upload?${q.toString()}`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token, false),
+      "Content-Type": "model/gltf-binary",
+    },
+    body: glbBuffer,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  const body = (await resp.json()) as {
+    asset_id: string;
+    catalog: {
+      person_id: string;
+      catalog_version: string;
+      pose_id: string;
+      assets: Array<{
+        asset_id: string;
+        asset_type: "person" | "garment";
+        display_name?: string;
+        tags?: string[];
+        available?: boolean;
+        slot?: string;
+        layer?: number;
+        covers_slots?: string[];
+        asset_url: string;
+        size_bytes?: number;
+      }>;
+    };
+  };
+
+  const mapped: CatalogAsset[] = body.catalog.assets.map((a) => ({
+    assetId: a.asset_id,
+    assetType: a.asset_type,
+    displayName: a.display_name || a.asset_id,
+    tags: a.tags || [],
+    available: a.available ?? true,
+    slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
+    layer: a.layer ?? (a.asset_type === "person" ? 0 : 1),
+    coversSlots: a.covers_slots || [],
+    url: resolveRemoteAssetUrl(catalog.baseUrl, a.asset_url),
+    sizeBytes: a.size_bytes,
+  }));
+  const person = mapped.find((x) => x.assetType === "person") || catalog.person;
+  return {
+    uploadedAssetId: body.asset_id,
+    catalog: {
+      ...catalog,
+      personId: body.catalog.person_id,
+      catalogVersion: body.catalog.catalog_version,
+      poseId: body.catalog.pose_id || catalog.poseId,
+      person,
+      garments: mapped.filter((x) => x.assetType === "garment" && x.available),
+    },
+  };
+}
+
+export async function deleteRemoteGarment(
+  catalog: ActiveCatalog,
+  assetId: string
+): Promise<ActiveCatalog> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const url = `${cleanBase}/v1/assets/${encodeURIComponent(catalog.personId)}/${encodeURIComponent(assetId)}`;
+  const resp = await fetch(url, {
+    method: "DELETE",
+    headers: buildHeaders(catalog.token, false),
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return fetchRemoteCatalog(catalog.baseUrl, catalog.token, catalog.personId);
 }

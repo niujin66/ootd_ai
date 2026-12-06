@@ -10,13 +10,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import secrets
 import shutil
 import tempfile
 import time
 from pathlib import Path
 
 import db
-from asset_validation import validate_package
+from asset_validation import (
+    ALLOWED_ASSET_TYPES,
+    ALLOWED_GARMENT_SLOTS,
+    SUPPORTED_SCHEMA_VERSION,
+    _check_geometry,
+    _load_glb,
+    validate_package,
+)
+
+MAX_UPLOAD_GLB_BYTES = 50 * 1024 * 1024
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
 class PackageInvalidError(Exception):
@@ -179,3 +191,312 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
         catalog_version=catalog_version,
         storage_dir=str(destination),
     )
+
+
+def validate_single_glb_bytes(glb_bytes: bytes) -> dict:
+    """Validate an uploaded raw .glb payload and return geometry metadata."""
+    if not glb_bytes or len(glb_bytes) < 20:
+        raise PackageInvalidError("上传的 GLB 文件为空或格式不完整")
+    if len(glb_bytes) > MAX_UPLOAD_GLB_BYTES:
+        raise PackageInvalidError(f"GLB 文件超过上限（最大 {MAX_UPLOAD_GLB_BYTES // (1024 * 1024)} MiB）")
+    if glb_bytes[:4] != b"glTF":
+        raise PackageInvalidError("上传文件不是有效的二进制 glTF 2.0 (.glb) 格式")
+
+    with tempfile.NamedTemporaryFile(suffix=".glb", delete=False) as tmp:
+        tmp.write(glb_bytes)
+        tmp_path = Path(tmp.name)
+    try:
+        mesh, err = _load_glb(tmp_path)
+        if err or mesh is None:
+            raise PackageInvalidError(err or "无法解析 GLB 网格")
+        geom, geom_errors, _ = _check_geometry(mesh)
+        if geom_errors or geom is None:
+            raise PackageInvalidError("；".join(geom_errors) if geom_errors else "GLB 网格几何校验失败")
+        return geom
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def _new_user_version() -> str:
+    return f"user-{time.strftime('%Y%m%d%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
+
+
+def _ensure_safe_id(value: str, field_name: str) -> str:
+    cleaned = (value or "").strip()
+    if not _SAFE_ID_RE.fullmatch(cleaned):
+        raise PackageInvalidError(f"{field_name} 须为 1–64 位字母、数字、下划线或短横线，且以字母或数字开头")
+    return cleaned
+
+
+def _copy_existing_assets(existing_rows, src_dir: str, staging: Path, skip_id: str) -> list[dict]:
+    records: list[dict] = []
+    for row in existing_rows:
+        if row["asset_id"] == skip_id:
+            continue
+        rel = row["relative_file"]
+        src_file = Path(src_dir) / rel
+        if not src_file.is_file():
+            raise PackageInvalidError(f"旧版本资产文件缺失：{rel}")
+        dst_file = staging / rel
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, dst_file)
+        raw = dst_file.read_bytes()
+        records.append(
+            {
+                "asset_id": row["asset_id"],
+                "asset_type": row["asset_type"],
+                "relative_file": rel,
+                "source": row["source"] or "existing",
+                "display_name": row["display_name"],
+                "tags": json.loads(row["tags"]),
+                "available": bool(row["available"]),
+                "slot": row["slot"],
+                "layer": int(row["layer"]),
+                "covers_slots": json.loads(row["covers_slots"]),
+                "size_bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+    return records
+
+
+def _finalize_version_tx(
+    conn,
+    staging: Path,
+    destination: Path,
+    pid: str,
+    new_version: str,
+    pose_id: str,
+    next_records: list[dict],
+) -> None:
+    manifest_assets = []
+    for rec in next_records:
+        entry = {
+            "asset_type": rec["asset_type"],
+            "asset_id": rec["asset_id"],
+            "relative_file": rec["relative_file"],
+            "source": rec["source"],
+        }
+        if rec["asset_type"] == "garment":
+            entry.update(
+                {
+                    "display_name": rec["display_name"],
+                    "tags": rec["tags"],
+                    "available": rec["available"],
+                    "slot": rec["slot"],
+                    "layer": rec["layer"],
+                    "covers_slots": rec["covers_slots"],
+                }
+            )
+        manifest_assets.append(entry)
+
+    manifest_obj = {
+        "schema_version": SUPPORTED_SCHEMA_VERSION,
+        "person_id": pid,
+        "catalog_version": new_version,
+        "pose_id": pose_id,
+        "assets": manifest_assets,
+    }
+    (staging / "manifest.json").write_text(
+        json.dumps(manifest_obj, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    digest_calc = hashlib.sha256()
+    digest_calc.update(json.dumps(manifest_obj, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    for rec in sorted(next_records, key=lambda x: x["relative_file"]):
+        digest_calc.update(rec["relative_file"].encode("utf-8"))
+        digest_calc.update(rec["sha256"].encode("ascii"))
+    content_digest = digest_calc.hexdigest()
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging.rename(destination)
+
+    published_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    conn.execute(
+        "INSERT INTO catalog_versions"
+        " (person_id, catalog_version, pose_id, content_digest, storage_dir, published_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (pid, new_version, pose_id, content_digest, str(destination), published_at),
+    )
+    for rec in next_records:
+        conn.execute(
+            "INSERT INTO assets"
+            " (person_id, catalog_version, asset_id, asset_type, relative_file, source,"
+            "  display_name, tags, available, slot, layer, covers_slots, size_bytes, sha256)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                pid,
+                new_version,
+                rec["asset_id"],
+                rec["asset_type"],
+                rec["relative_file"],
+                rec["source"],
+                rec["display_name"],
+                json.dumps(rec["tags"], ensure_ascii=False),
+                1 if rec["available"] else 0,
+                rec["slot"],
+                rec["layer"],
+                json.dumps(rec["covers_slots"], ensure_ascii=False),
+                rec["size_bytes"],
+                rec["sha256"],
+            ),
+        )
+    conn.execute("COMMIT")
+
+
+def publish_uploaded_asset(
+    conn,
+    assets_root,
+    *,
+    person_id: str,
+    asset_type: str,
+    glb_bytes: bytes,
+    display_name: str,
+    slot: str = "inner_top",
+    tags: list[str] | None = None,
+    asset_id: str | None = None,
+) -> dict:
+    """Validate and atomically publish a new or updated user-uploaded GLB asset."""
+    pid = _ensure_safe_id(person_id, "person_id")
+    if asset_type not in ALLOWED_ASSET_TYPES:
+        raise PackageInvalidError(f"不支持的资产类型：{asset_type}")
+    clean_name = (display_name or "").strip()
+    if not clean_name:
+        raise PackageInvalidError("display_name 不能为空")
+
+    if asset_type == "person":
+        effective_id = pid
+        effective_slot = "body"
+        effective_layer = 0
+        covers_slots: list[str] = []
+    else:
+        if slot not in ALLOWED_GARMENT_SLOTS:
+            raise PackageInvalidError(f"不支持的服装槽位：{slot}")
+        effective_slot = slot
+        effective_layer = 2 if slot == "outerwear" else 1
+        covers_slots = ["inner_top"] if slot == "outerwear" else []
+        raw_id = asset_id.strip() if asset_id else f"custom-{slot.replace('_', '-')}-{secrets.token_hex(3)}"
+        effective_id = _ensure_safe_id(raw_id, "asset_id")
+        if effective_id == pid:
+            raise PackageInvalidError("成衣 asset_id 不能与 person_id 相同")
+
+    validate_single_glb_bytes(glb_bytes)
+
+    root = Path(assets_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    new_version = _new_user_version()
+    destination = (root / pid / new_version).resolve()
+    if not destination.is_relative_to(root) or destination == root:
+        raise PackageInvalidError("目标路径越界")
+
+    clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+    staging = Path(tempfile.mkdtemp(prefix=".upload-", dir=root)).resolve()
+    created_destination = False
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cur_ver = db.get_current_version(conn, pid)
+        existing_rows = db.get_assets(conn, pid, cur_ver["catalog_version"]) if cur_ver else []
+
+        if cur_ver is None and asset_type != "person":
+            raise PackageInvalidError(f"人物 {pid} 尚未初始化，请先上传人台或导入基础目录")
+
+        pose_id = cur_ver["pose_id"] if cur_ver else "standing-001"
+        next_records = (
+            _copy_existing_assets(existing_rows, cur_ver["storage_dir"], staging, effective_id)
+            if cur_ver is not None
+            else []
+        )
+
+        new_rel = f"{effective_id}.glb"
+        new_file = staging / new_rel
+        new_file.parent.mkdir(parents=True, exist_ok=True)
+        new_file.write_bytes(glb_bytes)
+        new_records_item = {
+            "asset_id": effective_id,
+            "asset_type": asset_type,
+            "relative_file": new_rel,
+            "source": "user-upload",
+            "display_name": clean_name,
+            "tags": clean_tags,
+            "available": True,
+            "slot": effective_slot,
+            "layer": effective_layer,
+            "covers_slots": covers_slots,
+            "size_bytes": len(glb_bytes),
+            "sha256": hashlib.sha256(glb_bytes).hexdigest(),
+        }
+        next_records.append(new_records_item)
+
+        _finalize_version_tx(conn, staging, destination, pid, new_version, pose_id, next_records)
+        staging = None
+        created_destination = True
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        cleanup = destination if created_destination else staging
+        if cleanup is not None and cleanup.resolve().is_relative_to(root) and cleanup.resolve() != root:
+            shutil.rmtree(cleanup, ignore_errors=True)
+        raise
+
+    return {
+        "person_id": pid,
+        "catalog_version": new_version,
+        "pose_id": pose_id,
+        "asset_id": effective_id,
+        "asset_type": asset_type,
+        "asset_url": f"/v1/assets/{pid}/{new_version}/{effective_id}",
+    }
+
+
+def delete_published_garment(
+    conn,
+    assets_root,
+    *,
+    person_id: str,
+    asset_id: str,
+) -> dict:
+    """Publish a new catalog version with a single garment removed (cannot remove person or last garment)."""
+    pid = _ensure_safe_id(person_id, "person_id")
+    aid = _ensure_safe_id(asset_id, "asset_id")
+    root = Path(assets_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    new_version = _new_user_version()
+    destination = (root / pid / new_version).resolve()
+    if not destination.is_relative_to(root) or destination == root:
+        raise PackageInvalidError("目标路径越界")
+
+    staging = Path(tempfile.mkdtemp(prefix=".delete-", dir=root)).resolve()
+    created_destination = False
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cur_ver = db.get_current_version(conn, pid)
+        if cur_ver is None:
+            raise LookupError(f"人物不存在：{pid}")
+        existing_rows = db.get_assets(conn, pid, cur_ver["catalog_version"])
+        target_row = next((r for r in existing_rows if r["asset_id"] == aid), None)
+        if target_row is None:
+            raise LookupError(f"未找到成衣：{aid}")
+        if target_row["asset_type"] != "garment":
+            raise PackageInvalidError("不允许删除人台模型，如需更换请上传新人台")
+
+        remaining_garments = [
+            r for r in existing_rows if r["asset_type"] == "garment" and r["asset_id"] != aid
+        ]
+        if not remaining_garments:
+            raise PackageInvalidError("至少保留一件成衣，不能删除最后一件")
+
+        pose_id = cur_ver["pose_id"]
+        next_records = _copy_existing_assets(existing_rows, cur_ver["storage_dir"], staging, aid)
+        _finalize_version_tx(conn, staging, destination, pid, new_version, pose_id, next_records)
+        staging = None
+        created_destination = True
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        cleanup = destination if created_destination else staging
+        if cleanup is not None and cleanup.resolve().is_relative_to(root) and cleanup.resolve() != root:
+            shutil.rmtree(cleanup, ignore_errors=True)
+        raise
+
+    return {"person_id": pid, "catalog_version": new_version, "deleted_asset_id": aid}

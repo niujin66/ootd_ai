@@ -1,5 +1,6 @@
 package com.ootd.ai
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,6 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.CatalogApi
+import com.ootd.ai.data.CustomAssetStore
+import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.OutfitLookbookStore
 import com.ootd.ai.data.RemotePackageRepository
@@ -34,8 +37,8 @@ import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
 import com.ootd.ai.ui.CaptureGuideScreen
-import com.ootd.ai.ui.GarmentUiCatalog
 import com.ootd.ai.ui.HomeScreen
+import com.ootd.ai.ui.LayeredOutfitState
 import com.ootd.ai.ui.LookbookScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
@@ -49,7 +52,10 @@ import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
 import com.ootd.ai.ui.theme.OotdPaper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 「衣序」主入口与三 Tab 工作室壳层：
@@ -92,8 +98,12 @@ private fun OotdAppRoot() {
 
     val lookbookStore = remember(context) { OutfitLookbookStore(context) }
     val localRepo = remember(context) { LocalAssetRepository(context) }
+    val customStore = remember(context) { CustomAssetStore(context) }
 
     var activeAssets by remember { mutableStateOf<ActiveAssets?>(null) }
+    var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
+    var customMetaMap by remember { mutableStateOf(customStore.visualMetaMap()) }
+    var customPersons by remember { mutableStateOf(customStore.loadAll().filter { it.assetType == "person" }) }
     var lookbookOutfits by remember { mutableStateOf(lookbookStore.loadAll()) }
     var syncing by remember { mutableStateOf(false) }
     var syncMsg by remember { mutableStateOf<String?>(null) }
@@ -101,12 +111,16 @@ private fun OotdAppRoot() {
 
     fun refreshShellSnapshot() {
         lookbookOutfits = lookbookStore.loadAll()
+        customThumbMap = customStore.thumbnailFileMap()
+        customMetaMap = customStore.visualMetaMap()
+        customPersons = customStore.loadAll().filter { it.assetType == "person" }
         scope.launch {
             val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
             val remoteRepo = RemotePackageRepository(context, CatalogApi(endpoint.baseUrl, endpoint.token))
             val restored = runCatchingNotCancelling { remoteRepo.restoreLast() }.getOrNull()
-            activeAssets = restored?.toActiveAssets()
+            val base = restored?.toActiveAssets()
                 ?: runCatching { localRepo.loadActiveAssets() }.getOrNull()
+            activeAssets = base?.let { customStore.mergeInto(it) }
         }
     }
 
@@ -125,8 +139,8 @@ private fun OotdAppRoot() {
             runCatchingNotCancelling {
                 repo.sync(personId = "person-001") { syncMsg = it }
             }.onSuccess { pkg ->
-                activeAssets = pkg.toActiveAssets()
-                syncMsg = "已同步 ${pkg.catalog.catalogVersion}（共 ${pkg.catalog.garments.size} 件）"
+                activeAssets = customStore.mergeInto(pkg.toActiveAssets())
+                syncMsg = "已同步云端衣橱（共 ${pkg.catalog.garments.size} 件）"
             }.onFailure { t ->
                 syncErr = t.message?.takeIf { it.isNotBlank() } ?: "连接服务端失败"
                 syncMsg = null
@@ -203,6 +217,9 @@ private fun OotdAppRoot() {
 
                 MainTab.WARDROBE -> WardrobeScreen(
                     assets = activeAssets,
+                    customThumbMap = customThumbMap,
+                    customMetaMap = customMetaMap,
+                    customPersons = customPersons,
                     syncing = syncing,
                     syncMessage = syncMsg,
                     syncError = syncErr,
@@ -216,12 +233,94 @@ private fun OotdAppRoot() {
                         )
                     },
                     onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    onCreateFromPhoto = { templateId, slot, displayName, chestOnly, photoUri, syncToServer ->
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val base = activeAssets
+                                    ?: throw IllegalStateException("请先等待衣橱基础资产加载完成")
+                                val templatePath = base.garments.firstOrNull { it.assetId == templateId }?.path
+                                    ?: base.garments.firstOrNull()?.path
+                                    ?: throw IllegalStateException("找不到基础 3D 成衣模板")
+                                val bmp = context.contentResolver.openInputStream(photoUri)?.use {
+                                    BitmapFactory.decodeStream(it)
+                                } ?: throw IllegalStateException("无法解码选择的衣服照片")
+
+                                val created = customStore.createGarmentFromPhoto(
+                                    templatePath = templatePath,
+                                    photoBitmap = bmp,
+                                    displayName = displayName,
+                                    slot = slot,
+                                    chestPrintOnly = chestOnly
+                                )
+                                bmp.recycle()
+                                if (syncToServer) {
+                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                    val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+                                    api.uploadAsset(
+                                        personId = base.personId,
+                                        assetType = "garment",
+                                        displayName = displayName,
+                                        slot = slot,
+                                        tags = listOf("custom"),
+                                        glbBytes = File(created.glbPath).readBytes()
+                                    )
+                                }
+                                refreshShellSnapshot()
+                                GarmentOption(
+                                    assetId = created.assetId,
+                                    label = created.displayName,
+                                    path = created.glbPath,
+                                    slot = created.slot,
+                                    layer = if (created.slot == LayeredOutfitState.SLOT_OUTERWEAR) 2 else 1
+                                )
+                            }
+                        }
+                    },
+                    onImportCustomGlb = { assetType, slot, displayName, glbUri, syncToServer ->
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val raw = context.contentResolver.openInputStream(glbUri)?.use { it.readBytes() }
+                                    ?: throw IllegalStateException("无法读取所选 .glb 文件")
+                                val item = customStore.importCustomGlb(
+                                    rawBytes = raw,
+                                    assetType = assetType,
+                                    displayName = displayName,
+                                    slot = slot
+                                )
+                                if (syncToServer) {
+                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                    val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+                                    val pid = activeAssets?.personId ?: "person-001"
+                                    api.uploadAsset(
+                                        personId = pid,
+                                        assetType = assetType,
+                                        displayName = displayName,
+                                        slot = slot,
+                                        tags = listOf("custom"),
+                                        glbBytes = File(item.glbPath).readBytes()
+                                    )
+                                }
+                                refreshShellSnapshot()
+                                item.assetId
+                            }
+                        }
+                    },
+                    onActivateCustomPerson = { pid ->
+                        customStore.setActivePerson(pid)
+                        refreshShellSnapshot()
+                    },
+                    onDeleteCustomAsset = { aid ->
+                        customStore.deleteItem(aid)
+                        refreshShellSnapshot()
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
 
                 MainTab.LOOKBOOK -> LookbookScreen(
                     outfits = lookbookOutfits,
                     assets = activeAssets,
+                    customThumbMap = customThumbMap,
+                    customMetaMap = customMetaMap,
                     onApplyOutfit = { outfit ->
                         route = AppRoute.TryOn(
                             TryOnLaunchConfig(

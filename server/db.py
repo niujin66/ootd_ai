@@ -102,3 +102,30 @@ def get_asset(
         "SELECT * FROM assets WHERE person_id=? AND catalog_version=? AND asset_id=?",
         (person_id, catalog_version, asset_id),
     ).fetchone()
+
+
+def list_persons(conn: sqlite3.Connection) -> list[dict]:
+    """List each published person with their latest catalog_version and garment count."""
+    person_rows = conn.execute(
+        "SELECT DISTINCT person_id FROM catalog_versions ORDER BY person_id"
+    ).fetchall()
+    result: list[dict] = []
+    for p in person_rows:
+        pid = p["person_id"]
+        ver = get_current_version(conn, pid)
+        if ver is None:
+            continue
+        assets = get_assets(conn, pid, ver["catalog_version"])
+        garment_count = sum(
+            1 for a in assets if a["asset_type"] == "garment" and bool(a["available"])
+        )
+        result.append(
+            {
+                "person_id": pid,
+                "catalog_version": ver["catalog_version"],
+                "pose_id": ver["pose_id"],
+                "published_at": ver["published_at"],
+                "garment_count": garment_count,
+            }
+        )
+    return result

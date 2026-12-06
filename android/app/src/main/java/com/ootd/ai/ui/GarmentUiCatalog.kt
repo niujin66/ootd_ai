@@ -80,7 +80,11 @@ object GarmentUiCatalog {
         )
     )
 
-    fun resolveVisualMeta(garment: GarmentOption): GarmentVisualMeta {
+    fun resolveVisualMeta(
+        garment: GarmentOption,
+        customMetaMap: Map<String, GarmentVisualMeta> = emptyMap()
+    ): GarmentVisualMeta {
+        customMetaMap[garment.assetId]?.let { return it }
         val id = garment.assetId.lowercase()
         val label = garment.label
         return when {

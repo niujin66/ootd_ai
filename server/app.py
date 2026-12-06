@@ -23,6 +23,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from importer import PackageInvalidError, delete_published_garment, publish_uploaded_asset
 from pydantic import BaseModel, Field
 from recommender import (
     InvalidModelOutputError,
@@ -229,7 +230,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=["*"],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-Id", "ngrok-skip-browser-warning"],
     )
 
@@ -262,38 +263,100 @@ def create_app(
     def health():
         return {"status": "ok"}
 
+    @app.get("/v1/persons", dependencies=[Depends(require_auth)])
+    def persons():
+        conn = db.connect(db_location)
+        try:
+            return {"persons": db.list_persons(conn)}
+        finally:
+            conn.close()
+
+    def _build_catalog_payload(conn, person_id: str) -> dict:
+        version = db.get_current_version(conn, person_id)
+        if version is None:
+            raise HTTPException(404, f"人物不存在或未发布：{person_id}")
+        assets = []
+        for row in db.get_assets(conn, person_id, version["catalog_version"]):
+            assets.append(
+                {
+                    "asset_id": row["asset_id"],
+                    "asset_type": row["asset_type"],
+                    "display_name": row["display_name"],
+                    "tags": json.loads(row["tags"]),
+                    "available": bool(row["available"]),
+                    "slot": row["slot"],
+                    "layer": row["layer"],
+                    "covers_slots": json.loads(row["covers_slots"]),
+                    "asset_url": (
+                        f"/v1/assets/{person_id}/{version['catalog_version']}/{row['asset_id']}"
+                    ),
+                    "size_bytes": row["size_bytes"],
+                    "sha256": row["sha256"],
+                }
+            )
+        return {
+            "person_id": person_id,
+            "catalog_version": version["catalog_version"],
+            "pose_id": version["pose_id"],
+            "assets": assets,
+        }
+
     @app.get("/v1/catalog", dependencies=[Depends(require_auth)])
     def catalog(person_id: str = Query(..., min_length=1)):
         conn = db.connect(db_location)
         try:
-            version = db.get_current_version(conn, person_id)
-            if version is None:
-                raise HTTPException(404, f"人物不存在或未发布：{person_id}")
-            assets = []
-            for row in db.get_assets(conn, person_id, version["catalog_version"]):
-                assets.append(
-                    {
-                        "asset_id": row["asset_id"],
-                        "asset_type": row["asset_type"],
-                        "display_name": row["display_name"],
-                        "tags": json.loads(row["tags"]),
-                        "available": bool(row["available"]),
-                        "slot": row["slot"],
-                        "layer": row["layer"],
-                        "covers_slots": json.loads(row["covers_slots"]),
-                        "asset_url": (
-                            f"/v1/assets/{person_id}/{version['catalog_version']}/{row['asset_id']}"
-                        ),
-                        "size_bytes": row["size_bytes"],
-                        "sha256": row["sha256"],
-                    }
-                )
-            return {
-                "person_id": person_id,
-                "catalog_version": version["catalog_version"],
-                "pose_id": version["pose_id"],
-                "assets": assets,
-            }
+            return _build_catalog_payload(conn, person_id)
+        finally:
+            conn.close()
+
+    @app.post("/v1/assets/upload", dependencies=[Depends(require_auth)])
+    async def upload_asset(
+        request: Request,
+        person_id: str = Query("person-001", min_length=1),
+        asset_type: Literal["person", "garment"] = Query(...),
+        display_name: str = Query(..., min_length=1),
+        slot: Literal["inner_top", "outerwear", "bottom"] = Query("inner_top"),
+        tags: str = Query(""),
+        asset_id: str | None = Query(default=None),
+    ):
+        glb_bytes = await request.body()
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+        conn = db.connect(db_location)
+        try:
+            meta = publish_uploaded_asset(
+                conn,
+                storage_root,
+                person_id=person_id,
+                asset_type=asset_type,
+                glb_bytes=glb_bytes,
+                display_name=display_name,
+                slot=slot,
+                tags=tag_list,
+                asset_id=asset_id,
+            )
+            cat_payload = _build_catalog_payload(conn, meta["person_id"])
+            return {**meta, "catalog": cat_payload}
+        except PackageInvalidError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.delete("/v1/assets/{person_id}/{asset_id}", dependencies=[Depends(require_auth)])
+    def delete_asset(person_id: str, asset_id: str):
+        conn = db.connect(db_location)
+        try:
+            meta = delete_published_garment(
+                conn,
+                storage_root,
+                person_id=person_id,
+                asset_id=asset_id,
+            )
+            cat_payload = _build_catalog_payload(conn, meta["person_id"])
+            return {**meta, "catalog": cat_payload}
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except PackageInvalidError as exc:
+            raise HTTPException(422, str(exc))
         finally:
             conn.close()
 
