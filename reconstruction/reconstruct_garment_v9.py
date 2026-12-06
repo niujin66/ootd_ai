@@ -115,6 +115,19 @@ def _grabcut_center_fallback(bgr: np.ndarray) -> np.ndarray:
         return out
 
 
+def _downscale_bgr_if_needed(bgr: np.ndarray, max_dim: int) -> np.ndarray:
+    if max_dim <= 0:
+        return bgr
+    h, w = bgr.shape[:2]
+    long_side = max(h, w)
+    if long_side <= max_dim:
+        return bgr
+    scale = float(max_dim) / float(long_side)
+    nh = max(8, int(round(h * scale / 2.0)) * 2)
+    nw = max(8, int(round(w * scale / 2.0)) * 2)
+    return cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+
+
 # ---------------------------------------------------------------------------
 # Stage 1: Frame Extraction & Blur Filtering
 # ---------------------------------------------------------------------------
@@ -126,6 +139,7 @@ def stage_extract(args, out_dir: Path) -> Path:
         shutil.rmtree(cand_dir)
     cand_dir.mkdir(parents=True, exist_ok=True)
 
+    max_dim = int(getattr(args, "max_dim", 1440))
     candidates: list[Path] = []
     if args.video:
         cap = cv2.VideoCapture(str(args.video))
@@ -140,6 +154,7 @@ def stage_extract(args, out_dir: Path) -> Path:
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(fidx))
             ok, bgr = cap.read()
             if ok and bgr is not None:
+                bgr = _downscale_bgr_if_needed(bgr, max_dim)
                 p = cand_dir / f"cand-{k:05d}.jpg"
                 cv2.imwrite(str(p), bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
                 candidates.append(p)
@@ -153,6 +168,7 @@ def stage_extract(args, out_dir: Path) -> Path:
         for k, sp in enumerate(src_imgs):
             bgr = cv2.imread(str(sp), cv2.IMREAD_COLOR)
             if bgr is not None:
+                bgr = _downscale_bgr_if_needed(bgr, max_dim)
                 p = cand_dir / f"cand-{k:05d}.jpg"
                 cv2.imwrite(str(p), bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
                 candidates.append(p)
@@ -345,6 +361,10 @@ def stage_sfm(args, raw_images_dir: Path, priors_dir: Path, out_dir: Path) -> Pa
         reader_opts.camera_params = f"{1.2 * max(W, H):.6f},{0.5 * W:.2f},{0.5 * H:.2f},0.0"
 
     ext_opts = pycolmap.FeatureExtractionOptions()
+    if hasattr(ext_opts, "num_threads"):
+        ext_opts.num_threads = 4
+    if hasattr(ext_opts, "max_image_size"):
+        ext_opts.max_image_size = int(getattr(args, "max_dim", 1440))
     ext_opts.sift.max_num_features = 512
     pycolmap.extract_features(
         str(db_path), str(raw_images_dir),
@@ -851,20 +871,30 @@ def stage_mesh(args, data_g: Path, model_dir: Path, out_dir: Path) -> Path:
             arm_ban = cv2.dilate((np.isin(sem, ARM_SKIN_CLASSES) & (~np.isin(sem, GARMENT_CLASS_MAP[args.garment_part]))).astype(np.uint8) * 255, k_arm7) > 127
             mask = mask & (~arm_ban)
         fg_ok = np.isfinite(d) & (d > 0) & (alpha > 0.5) & mask
+        med_d = None
         if fg_ok.sum() > 100:
             med_d = float(np.median(d[fg_ok]))
             p95s.append(float(np.percentile(d[fg_ok], 95)))
             d_f = cv2.bilateralFilter(np.where(fg_ok, d, med_d).astype(np.float32), 5, float(max(0.025, 0.02 * med_d)), 2.0)
             d = np.where(fg_ok, d_f, d)
-        frames.append({"depth": d, "rgb": rgb, "alpha": alpha, "mask": mask, "K": cu.intrinsics(cam), "R": np.array(pose["R_refined"]), "t": np.array(pose["t_refined"])})
+        frames.append({"depth": d, "rgb": rgb, "alpha": alpha, "mask": mask, "med_d": med_d, "K": cu.intrinsics(cam), "R": np.array(pose["R_refined"]), "t": np.array(pose["t_refined"])})
 
-    depth_trunc = float(np.median(p95s)) * 1.15
+    depth_trunc = float(np.median(p95s)) * 1.08
+    for f in frames:
+        if f["med_d"] is not None:
+            lo_d = 0.45 * f["med_d"]
+            hi_d = min(depth_trunc, 1.45 * f["med_d"])
+            f["mask"] = f["mask"] & np.isfinite(f["depth"]) & (f["depth"] > lo_d) & (f["depth"] < hi_d)
+
     pts = [cu.backproject(np.stack([xs[ok], ys[ok]], axis=1).astype(np.float64), f["depth"][ys, xs][ok], f["K"], f["R"], f["t"])
            for f in frames
            for ys, xs in [np.meshgrid(np.arange(0, f["depth"].shape[0], 3), np.arange(0, f["depth"].shape[1], 3), indexing="ij")]
            for ok in [np.isfinite(f["depth"][ys, xs]) & (f["depth"][ys, xs] > 0) & (f["depth"][ys, xs] < depth_trunc) & (f["alpha"][ys, xs] > 0.5) & f["mask"][ys, xs]] if ok.sum() >= 30]
     pts_all = np.concatenate(pts, axis=0)
-    vol = FusionVolume(np.percentile(pts_all, 1.0, axis=0), np.percentile(pts_all, 99.0, axis=0), resolution=288, sdf_trunc_voxels=3.5)
+    b_lo = np.percentile(pts_all, 3.0, axis=0)
+    b_hi = np.percentile(pts_all, 97.0, axis=0)
+    b_pad = np.maximum((b_hi - b_lo) * 0.06, 1e-3)
+    vol = FusionVolume(b_lo - b_pad, b_hi + b_pad, resolution=288, sdf_trunc_voxels=3.5)
     for f in frames:
         vol.integrate(f["depth"], f["rgb"], f["K"], f["R"], f["t"], mask=f["mask"], alpha=f["alpha"], max_depth=depth_trunc)
     verts, faces, vcol, _ = vol.extract_mesh(min_weight=0.35, drop_unknown_border=True)
@@ -875,15 +905,18 @@ def stage_mesh(args, data_g: Path, model_dir: Path, out_dir: Path) -> Path:
 
     pcd = o3d.geometry.PointCloud()
     pcd.points, pcd.normals, pcd.colors = o3m.vertices, o3m.vertex_normals, o3m.vertex_colors
-    m_p, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=8, linear_fit=False)
+    m_p, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=8, linear_fit=False)
+    dens_np = np.asarray(densities)
     tree = cKDTree(np.asarray(o3m.vertices))
     dists, _ = tree.query(np.asarray(m_p.vertices), k=1)
-    m_p.remove_vertices_by_mask(dists > max(0.20, float(np.percentile(dists, 98)) * 1.6))
+    max_dist = max(3.5 * float(vol.voxel), float(np.percentile(dists, 75)) * 2.5)
+    low_dens = dens_np < float(np.percentile(dens_np, 6.0)) if len(dens_np) else np.zeros(len(dists), dtype=bool)
+    m_p.remove_vertices_by_mask((dists > max_dist) | low_dens)
     tri_clusters, cluster_n_tris, _ = m_p.cluster_connected_triangles()
     tri_clusters_np = np.asarray(tri_clusters)
     cluster_n_np = np.asarray(cluster_n_tris)
     if len(cluster_n_np):
-        min_tris = int(0.05 * int(cluster_n_np.max()))
+        min_tris = int(0.15 * int(cluster_n_np.max()))
         drop_tris = np.isin(tri_clusters_np, np.nonzero(cluster_n_np < min_tris)[0])
         if drop_tris.any():
             m_p.remove_triangles_by_mask(drop_tris)
@@ -903,8 +936,10 @@ def stage_mesh(args, data_g: Path, model_dir: Path, out_dir: Path) -> Path:
     _, cidx = tree.query(np.asarray(m_p.vertices), k=1)
     m_p.vertex_colors = o3d.utility.Vector3dVector(np.clip(np.asarray(o3m.vertex_colors)[cidx], 0.0, 1.0))
     o3d.io.write_triangle_mesh(str(mesh_dir / "garment-clean.ply"), m_p)
+    v_arr = np.asarray(m_p.vertices)
+    bbox_extent = [round(float(x), 6) for x in (v_arr.max(axis=0) - v_arr.min(axis=0))] if len(v_arr) else [0.0, 0.0, 0.0]
     with open(mesh_dir / "mesh_stats.json", "w", encoding="utf-8") as fh:
-        json.dump({"voxel_size": round(float(vol.voxel), 6), "final_verts": len(m_p.vertices), "final_faces": len(m_p.triangles)}, fh, indent=2)
+        json.dump({"voxel_size": round(float(vol.voxel), 6), "bbox_extent": bbox_extent, "final_verts": len(m_p.vertices), "final_faces": len(m_p.triangles)}, fh, indent=2)
     print(f"[Mesh] 衣物网格提取完成: {len(m_p.triangles)} 面", flush=True)
     return mesh_dir
 
@@ -1199,6 +1234,7 @@ def main() -> int:
     parser.add_argument("--stages", type=str, default="all", help="extract,priors,sfm,train,mesh,bake,preview")
     parser.add_argument("--garment-part", choices=tuple(GARMENT_CLASS_MAP), default="upper")
     parser.add_argument("--target-frames", type=int, default=90)
+    parser.add_argument("--max-dim", type=int, default=1440)
     parser.add_argument("--iterations", type=int, default=15000)
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--use-da2", dest="use_da2", action="store_true", default=False)

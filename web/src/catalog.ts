@@ -196,6 +196,17 @@ export function resolveGarmentMeta(
     };
   }
   if (id === "outer-001") {
+    if (name.includes("卫衣") || name.includes("连帽") || name.includes("2DGS")) {
+      return {
+        shortName: "2DGS 藏青连帽卫衣",
+        miniName: "藏青卫衣",
+        fabricNote: "4K 实拍 2DGS 三维重建 · 重磅卫衣棉",
+        styleTag: "2DGS 实拍",
+        primaryColor: "#1d3258",
+        secondaryColor: "#12213b",
+        hasWeave: true,
+      };
+    }
     return {
       shortName: "藏青开襟外套",
       miniName: "藏青外套",
@@ -673,4 +684,79 @@ export async function deleteRemoteGarment(
     throw new Error(detail);
   }
   return fetchRemoteCatalog(catalog.baseUrl, catalog.token, catalog.personId);
+}
+
+export interface ReconstructJobStatus {
+  job_id: string;
+  mode: "garment" | "head";
+  person_id: string;
+  asset_id: string;
+  display_name: string;
+  slot: string;
+  fast: boolean;
+  status: "queued" | "running" | "succeeded" | "failed";
+  stage: string;
+  progress: number;
+  message: string;
+  catalog_version: string | null;
+  published_asset_id: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function submitReconstructJob(
+  catalog: ActiveCatalog,
+  params: {
+    mode: "garment" | "head";
+    displayName: string;
+    slot: SlotName;
+    fast?: boolean;
+    tags?: string[];
+  },
+  videoFile: File
+): Promise<ReconstructJobStatus> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const q = new URLSearchParams({
+    mode: params.mode,
+    person_id: catalog.personId || "person-001",
+    display_name: params.displayName,
+    slot: params.slot,
+    tags: (params.tags || ["2dgs", "custom"]).join(","),
+    fast: String(Boolean(params.fast)),
+  });
+  const videoBytes = await videoFile.arrayBuffer();
+  const resp = await fetch(`${cleanBase}/v1/reconstruct/jobs?${q.toString()}`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token, false),
+      "Content-Type": videoFile.type || "video/mp4",
+    },
+    body: videoBytes,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return (await resp.json()) as ReconstructJobStatus;
+}
+
+export async function fetchReconstructJob(
+  catalog: ActiveCatalog,
+  jobId: string
+): Promise<ReconstructJobStatus> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const resp = await fetch(`${cleanBase}/v1/reconstruct/jobs/${encodeURIComponent(jobId)}`, {
+    headers: buildHeaders(catalog.token, false),
+  });
+  if (!resp.ok) {
+    throw new Error(`查询重建进度失败（HTTP ${resp.status}）`);
+  }
+  return (await resp.json()) as ReconstructJobStatus;
 }

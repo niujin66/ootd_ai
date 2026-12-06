@@ -207,6 +207,7 @@
           <div class="upload-mode-tabs" role="tablist">
             <button type="button" class="upload-tab-btn is-active" data-upload-tab="photo">传衣服照片 → 3D 试穿</button>
             <button type="button" class="upload-tab-btn" data-upload-tab="glb">传自定义 3D 模型 (.glb)</button>
+            <button type="button" class="upload-tab-btn" data-upload-tab="scan">3DGS 视频扫描</button>
           </div>
 
           <!-- 子页 1：传衣服照片秒变 3D 成衣 -->
@@ -312,6 +313,66 @@
             <div class="custom-person-list-wrap">
               <div class="dialog-tech-title">已导入的人台分身</div>
               <div id="customPersonList" class="custom-person-list"></div>
+            </div>
+          </div>
+
+          <!-- 子页 3：上传环拍视频调度 GPU 2DGS/3DGS 重建 -->
+          <div id="uploadTabScan" class="upload-pane" hidden>
+            <div id="scanRemoteNotice" class="scan-notice-box" hidden>
+              <span>3DGS 视频重建需要连接后端 GPU 服务（如 <code>/api</code>）。</span>
+              <button type="button" id="scanOpenServerBtn" class="text-action">立即连接服务 →</button>
+            </div>
+
+            <div class="field">
+              <span>扫描目标类型</span>
+              <div id="scanModeGroup" class="template-grid">
+                <button type="button" class="template-btn is-active" data-scan-mode="garment">真实衣物 (2DGS)</button>
+                <button type="button" class="template-btn" data-scan-mode="head">真人头像 (2DGS)</button>
+              </div>
+            </div>
+
+            <div id="scanSlotRow" class="field">
+              <span>成衣归属槽位</span>
+              <div id="scanSlotGroup" class="template-grid">
+                <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套成衣</button>
+                <button type="button" class="template-btn" data-scan-slot="inner_top">内搭上衣</button>
+                <button type="button" class="template-btn" data-scan-slot="bottom">下装成衣</button>
+              </div>
+            </div>
+
+            <label class="drop-zone drop-zone-compact" for="scanVideoInput">
+              <input id="scanVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden />
+              <div id="scanFileSummary" class="drop-placeholder">
+                <strong>点击选择 360° 环拍视频 (.mp4 / .mov)</strong>
+                <span>建议绕拍 20–45 秒、光线均匀；后端将自动抽帧、分割、LightGlue SfM、2DGS 重建与贴合上架</span>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>资产显示名称</span>
+              <input id="scanNameInput" type="text" maxlength="20" placeholder="例如：实拍连帽卫衣 / 我的头像扫描" />
+            </label>
+
+            <label class="sync-checkbox">
+              <input id="scanFastChk" type="checkbox" checked />
+              <span>启用快速重建模式（48 帧 / 8,000 步 2DGS，更快出图）</span>
+            </label>
+
+            <div id="scanProgressCard" class="scan-progress-card" hidden>
+              <div class="scan-progress-head">
+                <span id="scanStageText">准备中</span>
+                <strong id="scanProgressPct">0%</strong>
+              </div>
+              <div class="scan-progress-track">
+                <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>
+              </div>
+              <p id="scanMessageText" class="scan-progress-msg"></p>
+            </div>
+
+            <div id="scanUploadErr" class="form-error" hidden></div>
+
+            <div class="dialog-actions">
+              <button type="button" id="submitScanJobBtn" class="btn btn-ink btn-block">上传视频并启动 2DGS 重建</button>
             </div>
           </div>
         </div>

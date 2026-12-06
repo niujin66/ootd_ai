@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
-const DEMO_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-real-03-fixed");
+const V4_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-2dgs-v4");
+const FALLBACK_DEMO_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-real-03-fixed");
+const DEMO_ASSETS_DIR = fs.existsSync(path.join(V4_ASSETS_DIR, "manifest.json"))
+  ? V4_ASSETS_DIR
+  : FALLBACK_DEMO_ASSETS_DIR;
 
 function demoAssetsMiddleware(): Plugin {
   const mountHandler = (reqPath: string | undefined, res: import("node:http").ServerResponse, next: () => void) => {

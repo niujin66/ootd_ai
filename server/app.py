@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from importer import PackageInvalidError, delete_published_garment, publish_uploaded_asset
 from pydantic import BaseModel, Field
+from reconstruct_jobs import ReconstructJobManager
 from recommender import (
     InvalidModelOutputError,
     RateLimitError,
@@ -49,6 +50,10 @@ def _default_db_path() -> Path:
 
 def _default_assets_root() -> Path:
     return Path(os.environ.get("OOTD_ASSETS_ROOT") or str(REPO_DIR / "outputs" / "server-assets"))
+
+
+def _default_jobs_root() -> Path:
+    return Path(os.environ.get("OOTD_JOBS_ROOT") or str(REPO_DIR / "outputs" / "reconstruct-jobs"))
 
 
 class RecommendationRequest(BaseModel):
@@ -208,6 +213,8 @@ def create_app(
     token: str | None = None,
     recommender=None,
     capture_guide=None,
+    jobs_root=None,
+    reconstruct_runner=None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
@@ -217,6 +224,7 @@ def create_app(
     """
     db_location = Path(db_path or _default_db_path())
     storage_root = Path(assets_root or _default_assets_root())
+    jobs_location = Path(jobs_root or _default_jobs_root())
     auth_token = token if token is not None else os.environ.get("OOTD_AUTH_TOKEN", "")
     minute_window: list[float] = []
 
@@ -224,6 +232,13 @@ def create_app(
     conn = db.connect(db_location)
     db.init_db(conn)
     conn.close()
+
+    recon_manager = ReconstructJobManager(
+        db_path=db_location,
+        assets_root=storage_root,
+        jobs_root=jobs_location,
+        runner=reconstruct_runner,
+    )
 
     app = FastAPI(title="OOTD AI 服务端", version="0.1.0")
     app.add_middleware(
@@ -559,6 +574,45 @@ def create_app(
             }
         finally:
             conn.close()
+
+    @app.post("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
+    async def submit_reconstruct_job(
+        request: Request,
+        mode: Literal["garment", "head"] = Query("garment"),
+        person_id: str = Query("person-001", min_length=1),
+        display_name: str = Query(..., min_length=1),
+        slot: Literal["inner_top", "outerwear", "bottom"] = Query("outerwear"),
+        tags: str = Query(""),
+        asset_id: str | None = Query(default=None),
+        fast: bool = Query(False),
+    ):
+        video_bytes = await request.body()
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+        try:
+            job = recon_manager.submit_job(
+                video_bytes=video_bytes,
+                mode=mode,
+                person_id=person_id,
+                display_name=display_name,
+                slot=slot,
+                tags=tag_list,
+                asset_id=asset_id,
+                fast=fast,
+            )
+            return job
+        except PackageInvalidError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.get("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
+    def list_reconstruct_jobs(limit: int = Query(20, ge=1, le=100)):
+        return {"jobs": recon_manager.list_jobs(limit=limit)}
+
+    @app.get("/v1/reconstruct/jobs/{job_id}", dependencies=[Depends(require_auth)])
+    def get_reconstruct_job(job_id: str):
+        job = recon_manager.get_job(job_id)
+        if job is None:
+            raise HTTPException(404, f"重建任务不存在：{job_id}")
+        return job
 
     return app
 

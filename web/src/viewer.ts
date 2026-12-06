@@ -598,6 +598,26 @@ export class OotdStageViewer {
     return this.thumbRig;
   }
 
+  private tuneLoadedMaterial(mat: THREE.Material): void {
+    const maxAniso = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+    mat.side = THREE.DoubleSide;
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      if (mat.map) {
+        mat.map.anisotropy = maxAniso;
+        mat.map.needsUpdate = true;
+      }
+      if (mat.normalMap) {
+        mat.normalMap.anisotropy = maxAniso;
+        mat.normalScale.set(1.05, 1.05);
+        mat.normalMap.needsUpdate = true;
+      }
+      // 防止皮肤与棉质织物在影棚环境光下出现塑料反光或曝光冲白
+      mat.roughness = Math.max(mat.roughness ?? 0.8, 0.68);
+      mat.metalness = Math.min(mat.metalness ?? 0, 0.08);
+      mat.envMapIntensity = 0.62;
+    }
+  }
+
   private loadCachedModel(url: string, headers?: Record<string, string>): Promise<THREE.Group> {
     const cacheKey = `${url}::${headers?.Authorization ?? ""}`;
     const cached = this.cache.get(cacheKey);
@@ -618,6 +638,11 @@ export class OotdStageViewer {
         if (child instanceof THREE.Mesh) {
           child.castShadow = true;
           child.receiveShadow = true;
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => this.tuneLoadedMaterial(m));
+          } else if (child.material) {
+            this.tuneLoadedMaterial(child.material);
+          }
         }
       });
       return root;

@@ -124,15 +124,27 @@ object GarmentUiCatalog {
                 secondaryColorArgb = 0xFF21334F,
                 hasWeavePattern = true
             )
-            id == "outer-001" -> GarmentVisualMeta(
-                shortName = "藏青开襟外套",
-                miniName = "藏青外套",
-                fabricNote = "立体翻领前襟 · 叠穿层次剪裁",
-                styleTag = "开襟叠穿",
-                primaryColorArgb = 0xFF1D3762,
-                secondaryColorArgb = 0xFF122341,
-                hasWeavePattern = true
-            )
+            id == "outer-001" -> if (label.contains("卫衣") || label.contains("连帽") || label.contains("2DGS")) {
+                GarmentVisualMeta(
+                    shortName = "2DGS 藏青连帽卫衣",
+                    miniName = "藏青卫衣",
+                    fabricNote = "4K 实拍 2DGS 三维重建 · 重磅卫衣棉",
+                    styleTag = "2DGS 实拍",
+                    primaryColorArgb = 0xFF1D3258,
+                    secondaryColorArgb = 0xFF12213B,
+                    hasWeavePattern = true
+                )
+            } else {
+                GarmentVisualMeta(
+                    shortName = "藏青开襟外套",
+                    miniName = "藏青外套",
+                    fabricNote = "立体翻领前襟 · 叠穿层次剪裁",
+                    styleTag = "开襟叠穿",
+                    primaryColorArgb = 0xFF1D3762,
+                    secondaryColorArgb = 0xFF122341,
+                    hasWeavePattern = true
+                )
+            }
             id == "outer-002" -> GarmentVisualMeta(
                 shortName = "深灰拉链夹克",
                 miniName = "深灰夹克",
