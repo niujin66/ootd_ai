@@ -692,114 +692,35 @@ private fun TryOnContent(
             else visibleNow.joinToString(" · ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            // 1. 3D Filament 试衣舞台（折叠控制面板时自动释放更多底部画幅）
-            SceneView(
-                modifier = Modifier.fillMaxSize(),
-                engine = engine,
-                modelLoader = modelLoader,
-                isOpaque = false,
-                framingPadding = 0.08f,
-                contentPadding = PaddingValues(
-                    top = 64.dp,
-                    bottom = if (panelCollapsed) 88.dp else 296.dp
-                ),
-                mainLightNode = mainLightNode,
-                fillLightNode = fillLightNode
-            ) {
-                (personState as? ModelLoadState.Ready)?.let { ModelNode(modelInstance = it.instance) }
-                val renderOrder = if (multiSlot) {
-                    listOf(
-                        Triple(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState),
-                        Triple(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState),
-                        Triple(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
-                    )
-                } else {
-                    val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
-                    listOf(Triple(singleSlot, fallbackSingleReq, innerState))
-                }
-                renderOrder.forEach { (slotKey, reqG, slotState) ->
-                    val nodeState = if (reqG != null) {
-                        (slotState as? ModelLoadState.Ready) ?: appliedStates[slotKey]
-                    } else null
-                    nodeState?.let { ModelNode(modelInstance = it.instance) }
-                }
-            }
-
-            if (personState is ModelLoadState.Loading || personState == null) {
-                CenteredCard(text = "正在准备试衣造型…", isDarkStage = isDarkStage)
-            }
-
-            (personState as? ModelLoadState.Failed)?.let { failed ->
-                FailedCard(
-                    title = "试衣模型加载失败",
-                    detail = failed.error.message ?: "无法读取模型资产",
-                    isDarkStage = isDarkStage,
-                    onRetry = { sceneRetry++ },
-                    onBack = onBack
-                )
-            }
-
-            // 2. 顶部悬浮杂志风工具栏（零工程版本号泄露）
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. 顶部杂志风工具栏（独立固定顶栏区，避免 3D SurfaceView 与 UI 叠压遮挡）
             var menuExpanded by remember { mutableStateOf(false) }
-            Row(
+            Column(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StudioPillButton(
-                    bg = chromeBg,
-                    border = chromeBorder,
-                    onClick = onBack
-                ) {
-                    Text("‹ 返回", color = chromeInk, style = MaterialTheme.typography.labelLarge)
-                }
-
-                // 中央杂志风 LOOK 胶囊
-                Surface(
-                    color = chromeBg,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, chromeBorder),
-                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "LOOK",
-                            color = chromeMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(10.dp)
-                                .background(chromeBorder)
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = lookSummaryText,
-                            color = chromeInk,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // 右侧：光影预设切换 + 收藏 + 折叠 + 更多设置
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    StudioPillButton(
+                        bg = chromeBg,
+                        border = chromeBorder,
+                        onClick = onBack
+                    ) {
+                        Text("‹ 返回", color = chromeInk, style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    // 右侧：光影预设切换 + 收藏 + 折叠 + 更多设置
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     StudioPillButton(
                         bg = chromeBg,
                         border = chromeBorder,
@@ -889,35 +810,123 @@ private fun TryOnContent(
                         }
                     }
                 }
+                }
+
+                // 第二行：独立居中的杂志风 LOOK 摘要胶囊
+                Surface(
+                    color = chromeBg,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, chromeBorder),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "LOOK",
+                            color = chromeMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(10.dp)
+                                .background(chromeBorder)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = lookSummaryText,
+                            color = chromeInk,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            // 顶部轻提示胶囊
-            toastMessage?.let { msg ->
-                Surface(
-                    color = OotdInk,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+            // 2. 中部独立 3D Filament 试衣舞台（严格限制在顶栏与底栏之间，折叠面板时自动放大画幅）
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                SceneView(
+                    modifier = Modifier.fillMaxSize(),
+                    engine = engine,
+                    modelLoader = modelLoader,
+                    isOpaque = false,
+                    framingPadding = 0.08f,
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+                    mainLightNode = mainLightNode,
+                    fillLightNode = fillLightNode
                 ) {
-                    Text(
-                        text = msg,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
+                    (personState as? ModelLoadState.Ready)?.let { ModelNode(modelInstance = it.instance) }
+                    val renderOrder = if (multiSlot) {
+                        listOf(
+                            Triple(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState),
+                            Triple(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState),
+                            Triple(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
+                        )
+                    } else {
+                        val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
+                        listOf(Triple(singleSlot, fallbackSingleReq, innerState))
+                    }
+                    renderOrder.forEach { (slotKey, reqG, slotState) ->
+                        val nodeState = if (reqG != null) {
+                            (slotState as? ModelLoadState.Ready) ?: appliedStates[slotKey]
+                        } else null
+                        nodeState?.let { ModelNode(modelInstance = it.instance) }
+                    }
+                }
+
+                if (personState is ModelLoadState.Loading || personState == null) {
+                    CenteredCard(text = "正在准备试衣造型…", isDarkStage = isDarkStage)
+                }
+
+                (personState as? ModelLoadState.Failed)?.let { failed ->
+                    FailedCard(
+                        title = "试衣模型加载失败",
+                        detail = failed.error.message ?: "无法读取模型资产",
+                        isDarkStage = isDarkStage,
+                        onRetry = { sceneRetry++ },
+                        onBack = onBack
                     )
                 }
             }
 
-            // 3. 底部可折叠画廊风试衣间抽屉
+            // 3. 轻提示胶囊（位于底栏上方，不被 3D 视口或顶栏遮挡）
+            toastMessage?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = OotdInk,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = msg,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            // 4. 底部可折叠画廊风试衣间抽屉
             Surface(
                 color = drawerBg,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 border = BorderStroke(1.dp, chromeBorder),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
