@@ -1,0 +1,14 @@
+{
+  "total_frames": 64,
+  "registered_frames": 64,
+  "pass1_registered_frames": 23,
+  "sfm_keypoint_mode": "full_frame_fallback",
+  "num_points3D": 6530,
+  "mean_reprojection_error_px": 1.2771,
+  "mean_track_length": 4.754,
+  "kept_match_pairs": 1310,
+  "median_matches_per_pair": 35,
+  "min_garment_kp": 67,
+  "median_garment_kp": 125,
+  "intrinsics_mode": "estimated_simple_radial_undistorted"
+}

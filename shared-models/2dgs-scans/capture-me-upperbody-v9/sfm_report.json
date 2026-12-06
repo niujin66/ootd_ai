@@ -1,0 +1,8 @@
+{
+  "total_frames": 90,
+  "registered_frames": 90,
+  "num_points3D": 8445,
+  "mean_reprojection_error_px": 1.4935,
+  "kept_match_pairs": 1684,
+  "intrinsics_mode": "estimated_simple_radial_undistorted"
+}

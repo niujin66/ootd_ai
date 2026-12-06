@@ -1,0 +1,10 @@
+{
+  "voxel_size": 0.024071,
+  "bbox_extent": [
+    6.568767,
+    5.006238,
+    6.61944
+  ],
+  "final_verts": 52084,
+  "final_faces": 99999
+}
