@@ -4,54 +4,70 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.ootd.ai.data.ActiveAssets
+import com.ootd.ai.data.CatalogApi
+import com.ootd.ai.data.LocalAssetRepository
+import com.ootd.ai.data.OutfitLookbookStore
+import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.ServerEndpointPrefs
+import com.ootd.ai.data.runCatchingNotCancelling
+import com.ootd.ai.data.toActiveAssets
 import com.ootd.ai.ui.CaptureGuideScreen
+import com.ootd.ai.ui.GarmentUiCatalog
+import com.ootd.ai.ui.HomeScreen
+import com.ootd.ai.ui.LookbookScreen
+import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
+import com.ootd.ai.ui.WardrobeScreen
+import com.ootd.ai.ui.components.OotdBookmarkIcon
+import com.ootd.ai.ui.components.OotdCompassIcon
+import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.theme.AndroidTheme
+import com.ootd.ai.ui.theme.OotdChampagneSoft
+import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInkMuted
+import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdPaper
+import kotlinx.coroutines.launch
 
 /**
- * 「衣序」入口。
- *
- * 首页负责「第一次打开就知道这个应用怎么用」：#27 要求给出三步引导，
- * 让用户从「选场合」开始，而不是进来只看到一个「进入试衣」按钮不知道干什么。
- * 三维场景与衣物切换在 TryOnScreen 里，这里不持有渲染逻辑。
+ * 「衣序」主入口与三 Tab 工作室壳层：
+ * - 灵感首页（场景卡 + 3D 入口 + 三步引导）
+ * - 数字衣橱（L1/L2 分槽位成衣展示与一键试穿）
+ * - 搭配灵感集（精选与收藏穿搭一键上身）
+ * - 全屏 3D 试衣工作室（TryOnScreen）与 3D 采集引导（CaptureGuideScreen）
  */
-private enum class AppRoute {
-    HOME,
-    TRY_ON,
-    CAPTURE_GUIDE
+private sealed interface AppRoute {
+    data object MainShell : AppRoute
+    data class TryOn(val config: TryOnLaunchConfig = TryOnLaunchConfig()) : AppRoute
+    data object CaptureGuide : AppRoute
+}
+
+private enum class MainTab(val title: String) {
+    HOME("灵感"),
+    WARDROBE("衣橱"),
+    LOOKBOOK("搭配")
 }
 
 class MainActivity : ComponentActivity() {
@@ -60,164 +76,169 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AndroidTheme {
-                var route by remember { mutableStateOf(AppRoute.HOME) }
+                OotdAppRoot()
+            }
+        }
+    }
+}
 
-                when (route) {
-                    AppRoute.TRY_ON -> TryOnScreen(onBack = { route = AppRoute.HOME })
-                    AppRoute.CAPTURE_GUIDE -> CaptureGuideScreen(onBack = { route = AppRoute.HOME })
-                    AppRoute.HOME -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                        HomeScreen(
-                            onEnterTryOn = { route = AppRoute.TRY_ON },
-                            onEnterCaptureGuide = { route = AppRoute.CAPTURE_GUIDE },
-                            modifier = Modifier.padding(innerPadding)
-                        )
+@Composable
+private fun OotdAppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var route by remember { mutableStateOf<AppRoute>(AppRoute.MainShell) }
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+
+    val lookbookStore = remember(context) { OutfitLookbookStore(context) }
+    val localRepo = remember(context) { LocalAssetRepository(context) }
+
+    var activeAssets by remember { mutableStateOf<ActiveAssets?>(null) }
+    var lookbookOutfits by remember { mutableStateOf(lookbookStore.loadAll()) }
+    var syncing by remember { mutableStateOf(false) }
+    var syncMsg by remember { mutableStateOf<String?>(null) }
+    var syncErr by remember { mutableStateOf<String?>(null) }
+
+    fun refreshShellSnapshot() {
+        lookbookOutfits = lookbookStore.loadAll()
+        scope.launch {
+            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            val remoteRepo = RemotePackageRepository(context, CatalogApi(endpoint.baseUrl, endpoint.token))
+            val restored = runCatchingNotCancelling { remoteRepo.restoreLast() }.getOrNull()
+            activeAssets = restored?.toActiveAssets()
+                ?: runCatching { localRepo.loadActiveAssets() }.getOrNull()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshShellSnapshot()
+    }
+
+    fun syncRemoteFromShell() {
+        if (syncing) return
+        syncing = true
+        syncErr = null
+        syncMsg = "正在连接服务端…"
+        scope.launch {
+            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            val repo = RemotePackageRepository(context, CatalogApi(endpoint.baseUrl, endpoint.token))
+            runCatchingNotCancelling {
+                repo.sync(personId = "person-001") { syncMsg = it }
+            }.onSuccess { pkg ->
+                activeAssets = pkg.toActiveAssets()
+                syncMsg = "已同步 ${pkg.catalog.catalogVersion}（共 ${pkg.catalog.garments.size} 件）"
+            }.onFailure { t ->
+                syncErr = t.message?.takeIf { it.isNotBlank() } ?: "连接服务端失败"
+                syncMsg = null
+            }
+            syncing = false
+        }
+    }
+
+    when (val r = route) {
+        is AppRoute.TryOn -> TryOnScreen(
+            onBack = {
+                route = AppRoute.MainShell
+                refreshShellSnapshot()
+            },
+            launchConfig = r.config
+        )
+
+        is AppRoute.CaptureGuide -> CaptureGuideScreen(
+            onBack = {
+                route = AppRoute.MainShell
+                refreshShellSnapshot()
+            }
+        )
+
+        is AppRoute.MainShell -> Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            bottomBar = {
+                Column {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = OotdHairline
+                    )
+                    NavigationBar(
+                        containerColor = OotdPaper,
+                        tonalElevation = 0.dp
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = tab == currentTab
+                            val iconColor = if (selected) OotdNavy else OotdInkMuted
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = OotdNavy,
+                                    selectedTextColor = OotdNavy,
+                                    indicatorColor = OotdChampagneSoft,
+                                    unselectedIconColor = OotdInkMuted,
+                                    unselectedTextColor = OotdInkMuted
+                                ),
+                                icon = {
+                                    when (tab) {
+                                        MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(22.dp))
+                                        MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(22.dp))
+                                        MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(22.dp))
+                                    }
+                                },
+                                label = { Text(tab.title) }
+                            )
+                        }
                     }
                 }
             }
-        }
-    }
-}
+        ) { innerPadding ->
+            when (currentTab) {
+                MainTab.HOME -> HomeScreen(
+                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    onEnterCaptureGuide = { route = AppRoute.CaptureGuide },
+                    onLaunchTryOnWithConfig = { cfg -> route = AppRoute.TryOn(cfg) },
+                    onOpenWardrobe = { currentTab = MainTab.WARDROBE },
+                    activeAssets = activeAssets,
+                    savedLookCount = lookbookOutfits.size,
+                    modifier = Modifier.padding(innerPadding)
+                )
 
-/**
- * 首页：应用名 + 三步引导 + 进入试衣入口。
- *
- * 两条硬要求（#27）：
- * 1. 小屏 / 大字号下**入口按钮必须还在**。所以按钮固定在底部，不跟着内容滚走；
- * 2. 内容本身可以滚动，字放大到 2 倍也不会被裁掉。
- */
-@Composable
-fun HomeScreen(
-    onEnterTryOn: () -> Unit = {},
-    onEnterCaptureGuide: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    Box(modifier = modifier.fillMaxSize()) {
-        // 引导内容：超出屏幕时可滚动；底部留出按钮的高度，避免最后一步被按钮压住
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 112.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "衣序",
-                style = MaterialTheme.typography.headlineLarge,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "本人三维人物 · 换装查看",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center
-            )
+                MainTab.WARDROBE -> WardrobeScreen(
+                    assets = activeAssets,
+                    syncing = syncing,
+                    syncMessage = syncMsg,
+                    syncError = syncErr,
+                    onSyncRemote = { syncRemoteFromShell() },
+                    onTryGarment = { g ->
+                        route = AppRoute.TryOn(
+                            TryOnLaunchConfig(
+                                initialGarmentIds = listOf(g.assetId),
+                                openAiTab = false
+                            )
+                        )
+                    },
+                    onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    modifier = Modifier.padding(innerPadding)
+                )
 
-            Spacer(Modifier.height(32.dp))
-
-            GuideStep(
-                index = 1,
-                title = "选择场合与偏好",
-                detail = "先说要穿去哪儿，比如约会、上班；再挑喜欢的色调，浅色或深色都行"
-            )
-            Spacer(Modifier.height(20.dp))
-            GuideStep(
-                index = 2,
-                title = "查看推荐并换衣",
-                detail = "看它推荐哪一件，点一下就换上；也可以自己从列表里挑"
-            )
-            Spacer(Modifier.height(20.dp))
-            GuideStep(
-                index = 3,
-                title = "拖动查看正侧背",
-                detail = "单指拖动转视角，正面侧面背面都看一眼，确认颜色和版型"
-            )
-        }
-
-        // 入口固定在底部：无论内容多长、字多大，它都在
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            tonalElevation = 3.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onEnterCaptureGuide,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text("3D 采集引导")
-                }
-                Button(
-                    onClick = onEnterTryOn,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text("进入试衣")
-                }
+                MainTab.LOOKBOOK -> LookbookScreen(
+                    outfits = lookbookOutfits,
+                    assets = activeAssets,
+                    onApplyOutfit = { outfit ->
+                        route = AppRoute.TryOn(
+                            TryOnLaunchConfig(
+                                initialScene = outfit.scene.ifBlank { "上班" },
+                                initialPreference = outfit.preference.ifBlank { "优先浅色" },
+                                initialGarmentIds = outfit.garmentIds,
+                                openAiTab = false
+                            )
+                        )
+                    },
+                    onDeleteOutfit = { id ->
+                        lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
+                    },
+                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    modifier = Modifier.padding(innerPadding)
+                )
             }
         }
-    }
-}
-
-/** 一条引导：左边序号，右边标题和一句说明。 */
-@Composable
-private fun GuideStep(
-    index: Int,
-    title: String,
-    detail: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = index.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Preview(showBackground = true, name = "正常字号")
-@Composable
-fun HomeScreenPreview() {
-    AndroidTheme {
-        HomeScreen()
-    }
-}
-
-/** 大字号预览：验证字号放大到 2 倍时按钮仍在、内容可滚。 */
-@Preview(showBackground = true, name = "大字号", fontScale = 2f, heightDp = 480)
-@Composable
-fun HomeScreenLargeFontPreview() {
-    AndroidTheme {
-        HomeScreen()
     }
 }

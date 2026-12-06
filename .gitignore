@@ -12,6 +12,10 @@ local.properties
 *.jks
 *.keystore
 
+# Web 前端依赖与构建产物
+web/node_modules/
+web/dist/
+
 # Android / Gradle
 .gradle/
 .kotlin/

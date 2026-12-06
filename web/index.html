@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>衣序 · OOTD ATELIER — 试衣工作室</title>
+  </head>
+  <body>
+    <div id="app" class="studio-shell">
+      <!-- 极简画廊风单行顶栏 -->
+      <header class="top-bar">
+        <div class="brand-cluster">
+          <strong class="brand-name">衣序</strong>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <span class="brand-tag">OOTD ATELIER</span>
+        </div>
+
+        <div class="bar-actions">
+          <div class="segmented-bar" role="group" aria-label="摄影棚光影">
+            <button type="button" class="seg-btn is-active" data-backdrop="gallery">柔光暖白</button>
+            <button type="button" class="seg-btn" data-backdrop="mist">雾面冷灰</button>
+            <button type="button" class="seg-btn" data-backdrop="obsidian">暗调画廊</button>
+          </div>
+
+          <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成 OOTD 海报</button>
+          <button type="button" id="openServerBtn" class="btn btn-ghost" aria-label="数据源与技术口径设置">
+            <span id="sourceDot" class="status-dot is-local" aria-hidden="true"></span>
+            <span id="sourceLabel">设置</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 主工作区：左侧 70% 无接缝 3D 影棚 + 右侧 420px 试衣工作室 -->
+      <main class="workspace">
+        <section
+          id="stagePane"
+          class="stage-pane"
+          data-stage-theme="light"
+          data-backdrop-mode="gallery"
+          aria-label="三维试衣影棚"
+        >
+          <div id="stageMount" class="stage-canvas-wrap"></div>
+
+          <!-- 左上角极轻单行杂志穿搭标题 -->
+          <div class="stage-overlay-top">
+            <div id="wornSummaryBadge" class="look-caption-pill">
+              <span class="caption-label">LOOK</span>
+              <span id="wornSummaryText">正在准备今日穿搭…</span>
+            </div>
+          </div>
+
+          <!-- 极轻手势引导（首次拖拽旋转后自动淡出） -->
+          <div id="gestureHint" class="gesture-hint">拖拽旋转 · 滚轮缩放</div>
+
+          <!-- 加载提示 -->
+          <div id="stageLoader" class="stage-loader" aria-live="polite">
+            <div class="loader-card">
+              <span class="spinner" aria-hidden="true"></span>
+              <span id="stageLoaderText">正在准备试衣造型…</span>
+            </div>
+          </div>
+
+          <!-- 底部极轻磨砂相机控制台 -->
+          <div class="stage-controls">
+            <div class="camera-pills" role="group" aria-label="视角预设">
+              <button type="button" class="cam-btn is-active" data-cam="full">全身</button>
+              <button type="button" class="cam-btn" data-cam="upper">细节</button>
+              <button type="button" class="cam-btn hide-mobile" data-cam="side">侧面</button>
+              <button type="button" class="cam-btn hide-mobile" data-cam="back">背面</button>
+            </div>
+            <span class="ctrl-sep" aria-hidden="true"></span>
+            <button type="button" id="autoRotateBtn" class="cam-btn" aria-pressed="false">360° 旋转</button>
+            <button type="button" id="randomLookBtn" class="cam-btn">随机灵感</button>
+            <button type="button" id="bookmarkLookBtn" class="cam-btn cam-ink">收藏造型</button>
+          </div>
+        </section>
+
+        <!-- 右侧极简杂志风工作室面板 -->
+        <aside class="studio-sidebar" aria-label="试衣与搭配工作室">
+          <nav class="panel-tabs" role="tablist" aria-label="工作室栏目">
+            <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="layers">
+              试衣间
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="ai">
+              AI 搭配师
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="lookbook">
+              灵感集
+            </button>
+          </nav>
+
+          <div class="panel-scroll">
+            <!-- Tab 1: 试衣间（顶部当前造型 3 槽位条 + 全部单品网格） -->
+            <section id="tab-layers" class="tab-panel" role="tabpanel">
+              <div class="section-head">
+                <h2>当前造型</h2>
+                <span id="outfitCountNote" class="muted-note">已搭 3 件</span>
+              </div>
+              <div id="activeOutfitStrip" class="active-outfit-strip"></div>
+
+              <div class="wardrobe-bar">
+                <div class="filter-tabs" role="tablist" aria-label="单品分类筛选">
+                  <button type="button" class="filter-btn is-active" data-filter="all">全部</button>
+                  <button type="button" class="filter-btn" data-filter="inner_top">内搭</button>
+                  <button type="button" class="filter-btn" data-filter="outerwear">外套</button>
+                  <button type="button" class="filter-btn" data-filter="bottom">下装</button>
+                </div>
+                <span id="garmentCountMeta" class="muted-note">6 件单品</span>
+              </div>
+
+              <div id="garmentGrid" class="garment-grid"></div>
+            </section>
+
+            <!-- Tab 2: AI 搭配师 -->
+            <section id="tab-ai" class="tab-panel" role="tabpanel" hidden>
+              <div class="section-head">
+                <h2>场景一键搭配</h2>
+                <span class="muted-note">轻点即时上身</span>
+              </div>
+              <div id="occasionGrid" class="occasion-grid"></div>
+
+              <div class="section-head">
+                <h2>自定义场合与风格</h2>
+              </div>
+              <div id="quickChips" class="chip-wrap"></div>
+
+              <form id="recommendForm" class="recommend-form">
+                <div class="input-row">
+                  <label class="field">
+                    <span>场合</span>
+                    <input id="sceneInput" type="text" required minlength="1" value="上班" placeholder="例如：上班、约会" />
+                  </label>
+                  <label class="field">
+                    <span>风格偏好</span>
+                    <input id="prefInput" type="text" required minlength="1" value="优先浅色" placeholder="例如：深色稳重" />
+                  </label>
+                </div>
+                <button type="submit" id="recommendSubmitBtn" class="btn btn-ink btn-block">
+                  生成今日搭配方案
+                </button>
+              </form>
+
+              <div id="aiResultCard" class="ai-result-card" hidden>
+                <div class="ai-result-head">
+                  <span id="aiModeBadge" class="ai-badge">搭配建议</span>
+                  <button type="button" id="saveAiLookBtn" class="text-action">收藏这套</button>
+                </div>
+                <p id="aiReasonText" class="ai-reason"></p>
+              </div>
+            </section>
+
+            <!-- Tab 3: 灵感集 -->
+            <section id="tab-lookbook" class="tab-panel" role="tabpanel" hidden>
+              <div class="section-head">
+                <h2>精选与收藏造型</h2>
+                <button type="button" id="quickSaveLookBtn" class="text-action">+ 收藏当前造型</button>
+              </div>
+              <div id="lookbookList" class="lookbook-list"></div>
+            </section>
+          </div>
+        </aside>
+      </main>
+
+      <!-- 轻提示条 -->
+      <div id="toastBanner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 杂志风 OOTD 海报预览与导出弹窗 -->
+      <dialog id="posterDialog" class="poster-dialog" closedby="any" aria-labelledby="posterDialogTitle">
+        <div class="dialog-box poster-dialog-box">
+          <div class="dialog-header">
+            <div>
+              <h2 id="posterDialogTitle">OOTD 杂志海报</h2>
+              <p class="poster-sub">3:4 高清画报排版 · 含 3D 全身定妆与单品拆解</p>
+            </div>
+            <button type="button" id="closePosterX" class="icon-close-btn" aria-label="关闭海报弹窗">✕</button>
+          </div>
+
+          <div class="poster-toolbar">
+            <div class="segmented-bar" role="group" aria-label="海报版式主题">
+              <button type="button" class="seg-btn is-active" data-poster-theme="editorial">暖白画廊版</button>
+              <button type="button" class="seg-btn" data-poster-theme="monograph">暗调特辑版</button>
+            </div>
+          </div>
+
+          <div class="poster-preview-wrap">
+            <img id="posterPreviewImg" class="poster-preview-img" alt="OOTD 杂志分享海报预览" />
+          </div>
+
+          <div class="dialog-actions poster-actions">
+            <button type="button" id="downloadRawSnapshotBtn" class="btn btn-outline">仅存纯试衣照</button>
+            <button type="button" id="downloadPosterBtn" class="btn btn-ink">下载高清海报 PNG</button>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- 设置与技术参数弹窗 -->
+      <dialog id="serverDialog" closedby="any" aria-labelledby="serverDialogTitle">
+        <div class="dialog-box">
+          <div class="dialog-header">
+            <h2 id="serverDialogTitle">工作室设置与技术口径</h2>
+            <button type="button" id="closeDialogX" class="icon-close-btn" aria-label="关闭设置弹窗">✕</button>
+          </div>
+          <p class="dialog-desc">
+            当前默认载入本地高保真试衣资产包；若已启动远端 FastAPI 服务，可在下方接入以启用云端目录与大模型搭配推荐。
+          </p>
+
+          <form id="serverForm" class="server-form" method="dialog">
+            <label class="field">
+              <span>服务端 Base URL</span>
+              <input id="serverUrlInput" type="url" placeholder="https://example.ngrok-free.dev 或留空走 /api" />
+            </label>
+            <label class="field">
+              <span>访问令牌 Bearer Token（可选）</span>
+              <input id="serverTokenInput" type="password" placeholder="未配置鉴权时留空" />
+            </label>
+            <div id="serverDialogError" class="form-error" hidden></div>
+
+            <div class="dialog-actions">
+              <button type="button" id="useLocalBtn" class="btn btn-outline">使用本地资产包</button>
+              <button type="button" id="connectRemoteBtn" class="btn btn-ink">连接服务端目录</button>
+            </div>
+          </form>
+
+          <div class="dialog-tech-box">
+            <div class="dialog-tech-title">资产校验与人台口径</div>
+            <div id="techSpecsBody" class="tech-specs-body">正在读取目录摘要…</div>
+          </div>
+        </div>
+      </dialog>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

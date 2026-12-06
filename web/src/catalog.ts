@@ -1,0 +1,557 @@
+export type SlotName = "inner_top" | "outerwear" | "bottom";
+
+export interface CatalogAsset {
+  assetId: string;
+  assetType: "person" | "garment";
+  displayName: string;
+  tags: string[];
+  available: boolean;
+  slot: string;
+  layer: number;
+  coversSlots: string[];
+  url: string;
+  sizeBytes?: number;
+}
+
+export interface ActiveCatalog {
+  source: "local" | "remote";
+  baseUrl: string;
+  token: string;
+  personId: string;
+  catalogVersion: string;
+  poseId: string;
+  bodyHeightCm: number;
+  bodyWeightKg: number;
+  person: CatalogAsset;
+  garments: CatalogAsset[];
+}
+
+export interface GarmentMeta {
+  shortName: string;
+  miniName: string;
+  fabricNote: string;
+  styleTag: string;
+  primaryColor: string;
+  secondaryColor: string;
+  hasWeave: boolean;
+}
+
+export interface OccasionCard {
+  id: string;
+  title: string;
+  subtitle: string;
+  scene: string;
+  preference: string;
+  garmentIds: string[];
+}
+
+export interface SavedLook {
+  id: string;
+  title: string;
+  scene: string;
+  preference: string;
+  garmentIds: string[];
+  reason: string;
+  isBuiltIn: boolean;
+}
+
+export interface RecommendationReply {
+  mode: "ai" | "mock" | "local-demo";
+  status: "ok" | "no_match";
+  garmentIds: string[];
+  reason: string;
+}
+
+export interface ServerConfig {
+  mode: "local" | "remote";
+  baseUrl: string;
+  token: string;
+}
+
+const SERVER_CFG_KEY = "ootd_web_server_cfg_v1";
+const LOOKBOOK_KEY = "ootd_web_lookbook_v1";
+
+export const QUICK_SCENES = ["上班", "约会", "休闲", "聚会"];
+export const QUICK_PREFERENCES = ["优先浅色", "深色稳重", "清爽简约", "层次叠穿"];
+
+export const OCCASION_CARDS: OccasionCard[] = [
+  {
+    id: "occ-commute",
+    title: "职场通勤",
+    subtitle: "立领夹克 · 利落深色",
+    scene: "上班",
+    preference: "深色稳重",
+    garmentIds: ["top-001", "bottom-002", "outer-002"],
+  },
+  {
+    id: "occ-bright",
+    title: "清透日常",
+    subtitle: "开襟叠穿 · 浅色层次",
+    scene: "上班",
+    preference: "优先浅色",
+    garmentIds: ["top-002", "bottom-001", "outer-001"],
+  },
+  {
+    id: "occ-casual",
+    title: "周末出街",
+    subtitle: "纯棉白 T · 靛蓝牛仔",
+    scene: "休闲",
+    preference: "清爽简约",
+    garmentIds: ["top-002", "bottom-002"],
+  },
+  {
+    id: "occ-date",
+    title: "质感约会",
+    subtitle: "藏青开襟 · 呼吸感前襟",
+    scene: "约会",
+    preference: "层次叠穿",
+    garmentIds: ["top-002", "bottom-002", "outer-001"],
+  },
+];
+
+export const BUILTIN_LOOKS: SavedLook[] = [
+  {
+    id: "builtin-navy-layered",
+    title: "通勤叠穿 · 藏青层次",
+    scene: "上班",
+    preference: "优先浅色",
+    garmentIds: ["top-002", "bottom-001", "outer-001"],
+    reason: "藏青立领开襟外套叠穿浅灰印花短袖与米白工装裤，领口与前襟保留通透呼吸感。",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin-charcoal-zip",
+    title: "都市利落 · 深灰夹克",
+    scene: "通勤",
+    preference: "深色稳重",
+    garmentIds: ["top-001", "bottom-002", "outer-002"],
+    reason: "深灰防风拉链夹克搭配炭黑短袖与靛蓝水洗直筒牛仔，线条干脆耐看。",
+    isBuiltIn: true,
+  },
+  {
+    id: "builtin-minimal-denim",
+    title: "清透日常 · 白 T 牛仔",
+    scene: "休闲",
+    preference: "清爽简约",
+    garmentIds: ["top-002", "bottom-002"],
+    reason: "双纱纯棉浅灰短袖搭原色靛蓝直筒牛仔裤，轻量耐看，不显冗余。",
+    isBuiltIn: true,
+  },
+];
+
+export function resolveGarmentMeta(g: Pick<CatalogAsset, "assetId" | "displayName" | "slot">): GarmentMeta {
+  const id = g.assetId.toLowerCase();
+  const name = g.displayName;
+  if (id === "top-001") {
+    return {
+      shortName: "炭黑重磅短袖",
+      miniName: "炭黑短袖",
+      fabricNote: "240g 精梳纯棉 · 利落合身剪裁",
+      styleTag: "经典百搭",
+      primaryColor: "#1b2230",
+      secondaryColor: "#2d374b",
+      hasWeave: false,
+    };
+  }
+  if (id === "top-002") {
+    return {
+      shortName: "浅灰印花 T",
+      miniName: "印花白 T",
+      fabricNote: "双纱纯棉 · 立体罗纹领口",
+      styleTag: "清透日常",
+      primaryColor: "#ece9e2",
+      secondaryColor: "#d6d1c6",
+      hasWeave: false,
+    };
+  }
+  if (id === "bottom-001") {
+    return {
+      shortName: "米白工装裤",
+      miniName: "米白工装",
+      fabricNote: "水洗斜纹卡其棉 · 垂坠直筒",
+      styleTag: "松弛廓形",
+      primaryColor: "#dad3c4",
+      secondaryColor: "#c2b9a7",
+      hasWeave: true,
+    };
+  }
+  if (id === "bottom-002") {
+    return {
+      shortName: "靛蓝牛仔裤",
+      miniName: "靛蓝牛仔",
+      fabricNote: "竹节斜纹丹宁 · 挺括直筒",
+      styleTag: "复古丹宁",
+      primaryColor: "#334d74",
+      secondaryColor: "#21334f",
+      hasWeave: true,
+    };
+  }
+  if (id === "outer-001") {
+    return {
+      shortName: "藏青开襟外套",
+      miniName: "藏青外套",
+      fabricNote: "立体翻领前襟 · 叠穿层次剪裁",
+      styleTag: "开襟叠穿",
+      primaryColor: "#1d3762",
+      secondaryColor: "#122341",
+      hasWeave: true,
+    };
+  }
+  if (id === "outer-002") {
+    return {
+      shortName: "深灰拉链夹克",
+      miniName: "深灰夹克",
+      fabricNote: "防风哑光面料 · 极简金属门襟",
+      styleTag: "都市利落",
+      primaryColor: "#363c46",
+      secondaryColor: "#232831",
+      hasWeave: true,
+    };
+  }
+  if (name.includes("工装") || name.includes("米白")) {
+    return {
+      shortName: "米白工装裤",
+      miniName: "米白工装",
+      fabricNote: "水洗斜纹卡其棉 · 垂坠直筒",
+      styleTag: "松弛廓形",
+      primaryColor: "#dad3c4",
+      secondaryColor: "#c2b9a7",
+      hasWeave: true,
+    };
+  }
+  if (name.includes("牛仔")) {
+    return {
+      shortName: "靛蓝牛仔裤",
+      miniName: "靛蓝牛仔",
+      fabricNote: "竹节斜纹丹宁 · 挺括直筒",
+      styleTag: "复古丹宁",
+      primaryColor: "#334d74",
+      secondaryColor: "#21334f",
+      hasWeave: true,
+    };
+  }
+  if (name.includes("炭黑")) {
+    return {
+      shortName: "炭黑重磅短袖",
+      miniName: "炭黑短袖",
+      fabricNote: "240g 精梳纯棉 · 利落合身剪裁",
+      styleTag: "经典百搭",
+      primaryColor: "#1b2230",
+      secondaryColor: "#2d374b",
+      hasWeave: false,
+    };
+  }
+  if (name.includes("浅灰") || name.includes("印花短袖")) {
+    return {
+      shortName: "浅灰印花 T",
+      miniName: "印花白 T",
+      fabricNote: "双纱纯棉 · 立体罗纹领口",
+      styleTag: "清透日常",
+      primaryColor: "#ece9e2",
+      secondaryColor: "#d6d1c6",
+      hasWeave: false,
+    };
+  }
+  if (name.includes("藏青") || name.includes("开襟")) {
+    return {
+      shortName: "藏青开襟外套",
+      miniName: "藏青外套",
+      fabricNote: "立体翻领前襟 · 叠穿层次剪裁",
+      styleTag: "开襟叠穿",
+      primaryColor: "#1d3762",
+      secondaryColor: "#122341",
+      hasWeave: true,
+    };
+  }
+  if (name.includes("深灰") || name.includes("拉链")) {
+    return {
+      shortName: "深灰拉链夹克",
+      miniName: "深灰夹克",
+      fabricNote: "防风哑光面料 · 极简金属门襟",
+      styleTag: "都市利落",
+      primaryColor: "#363c46",
+      secondaryColor: "#232831",
+      hasWeave: true,
+    };
+  }
+  const short = name.slice(0, 8) || id;
+  return {
+    shortName: short,
+    miniName: name.slice(0, 4) || id.slice(0, 4),
+    fabricNote: g.slot === "outerwear" ? "外搭外套" : g.slot === "bottom" ? "基础下装" : "贴身内搭",
+    styleTag: g.slot === "outerwear" ? "外套" : g.slot === "bottom" ? "下装" : "内搭",
+    primaryColor: "#303846",
+    secondaryColor: "#1f2530",
+    hasWeave: g.slot !== "inner_top",
+  };
+}
+
+export function loadServerConfig(): ServerConfig {
+  try {
+    const raw = localStorage.getItem(SERVER_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ServerConfig>;
+      return {
+        mode: parsed.mode === "remote" ? "remote" : "local",
+        baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : "/api",
+        token: typeof parsed.token === "string" ? parsed.token.trim() : "",
+      };
+    }
+  } catch {
+    // 忽略损坏缓存
+  }
+  return { mode: "local", baseUrl: "/api", token: "" };
+}
+
+export function saveServerConfig(cfg: ServerConfig): void {
+  localStorage.setItem(SERVER_CFG_KEY, JSON.stringify(cfg));
+}
+
+export function loadSavedLooks(): SavedLook[] {
+  let custom: SavedLook[] = [];
+  try {
+    const raw = localStorage.getItem(LOOKBOOK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SavedLook[];
+      if (Array.isArray(parsed)) {
+        custom = parsed.filter((x) => x && x.id && Array.isArray(x.garmentIds) && x.garmentIds.length > 0);
+      }
+    }
+  } catch {
+    custom = [];
+  }
+  return [...custom, ...BUILTIN_LOOKS];
+}
+
+export function saveCustomLook(look: Omit<SavedLook, "isBuiltIn">): SavedLook[] {
+  const current = loadSavedLooks().filter((x) => !x.isBuiltIn);
+  const sig = [...new Set(look.garmentIds)].sort().join("|");
+  const filtered = current.filter((x) => [...new Set(x.garmentIds)].sort().join("|") !== sig && x.id !== look.id);
+  const nextCustom = [{ ...look, garmentIds: [...new Set(look.garmentIds)], isBuiltIn: false }, ...filtered].slice(0, 16);
+  localStorage.setItem(LOOKBOOK_KEY, JSON.stringify(nextCustom));
+  return [...nextCustom, ...BUILTIN_LOOKS];
+}
+
+export function deleteCustomLook(id: string): SavedLook[] {
+  const nextCustom = loadSavedLooks().filter((x) => !x.isBuiltIn && x.id !== id);
+  localStorage.setItem(LOOKBOOK_KEY, JSON.stringify(nextCustom));
+  return [...nextCustom, ...BUILTIN_LOOKS];
+}
+
+function buildHeaders(token: string, jsonBody = false): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "ngrok-skip-browser-warning": "true",
+  };
+  if (jsonBody) headers["Content-Type"] = "application/json; charset=utf-8";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+export function resolveRemoteAssetUrl(baseUrl: string, assetUrl: string): string {
+  if (/^https?:\/\//i.test(assetUrl)) return assetUrl;
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const cleanPath = assetUrl.startsWith("/") ? assetUrl : `/${assetUrl}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
+export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
+  const resp = await fetch("/demo-assets/manifest.json", { cache: "no-store" });
+  if (!resp.ok) throw new Error(`内置示范清单加载失败（HTTP ${resp.status}）`);
+  const data = (await resp.json()) as {
+    person_id: string;
+    catalog_version: string;
+    pose_id: string;
+    body_measurements?: { target?: { height_cm?: number; weight_kg?: number } };
+    assets: Array<{
+      asset_id: string;
+      asset_type: "person" | "garment";
+      relative_file: string;
+      display_name?: string;
+      tags?: string[];
+      available?: boolean;
+      slot?: string;
+      layer?: number;
+      covers_slots?: string[];
+    }>;
+  };
+
+  const mapped: CatalogAsset[] = data.assets.map((a) => ({
+    assetId: a.asset_id,
+    assetType: a.asset_type,
+    displayName: a.display_name || a.asset_id,
+    tags: a.tags || [],
+    available: a.available ?? true,
+    slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
+    layer: a.layer ?? (a.asset_type === "person" ? 0 : 1),
+    coversSlots: a.covers_slots || [],
+    url: `/demo-assets/${a.relative_file}`,
+  }));
+
+  const person = mapped.find((x) => x.assetType === "person");
+  if (!person) throw new Error("本地清单缺少 person 资产");
+
+  return {
+    source: "local",
+    baseUrl: "",
+    token: "",
+    personId: data.person_id,
+    catalogVersion: data.catalog_version,
+    poseId: data.pose_id || "standing-001",
+    bodyHeightCm: data.body_measurements?.target?.height_cm ?? 168,
+    bodyWeightKg: data.body_measurements?.target?.weight_kg ?? 60,
+    person,
+    garments: mapped.filter((x) => x.assetType === "garment" && x.available),
+  };
+}
+
+export async function fetchRemoteCatalog(baseUrl: string, token: string, personId = "person-001"): Promise<ActiveCatalog> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/v1/catalog?person_id=${encodeURIComponent(personId)}`;
+  const resp = await fetch(url, { headers: buildHeaders(token) });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // keep status text
+    }
+    throw new Error(detail);
+  }
+  const data = (await resp.json()) as {
+    person_id: string;
+    catalog_version: string;
+    pose_id: string;
+    assets: Array<{
+      asset_id: string;
+      asset_type: "person" | "garment";
+      display_name?: string;
+      tags?: string[];
+      available?: boolean;
+      slot?: string;
+      layer?: number;
+      covers_slots?: string[];
+      asset_url: string;
+      size_bytes?: number;
+    }>;
+  };
+
+  const mapped: CatalogAsset[] = data.assets.map((a) => ({
+    assetId: a.asset_id,
+    assetType: a.asset_type,
+    displayName: a.display_name || a.asset_id,
+    tags: a.tags || [],
+    available: a.available ?? true,
+    slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
+    layer: a.layer ?? (a.asset_type === "person" ? 0 : 1),
+    coversSlots: a.covers_slots || [],
+    url: resolveRemoteAssetUrl(baseUrl, a.asset_url),
+    sizeBytes: a.size_bytes,
+  }));
+
+  const person = mapped.find((x) => x.assetType === "person");
+  if (!person) throw new Error("远端目录缺少 person 资产");
+
+  return {
+    source: "remote",
+    baseUrl,
+    token,
+    personId: data.person_id,
+    catalogVersion: data.catalog_version,
+    poseId: data.pose_id || "standing-001",
+    bodyHeightCm: 168,
+    bodyWeightKg: 60,
+    person,
+    garments: mapped.filter((x) => x.assetType === "garment" && x.available),
+  };
+}
+
+export async function requestRecommendation(
+  catalog: ActiveCatalog,
+  scene: string,
+  preference: string
+): Promise<RecommendationReply> {
+  if (catalog.source === "remote") {
+    const requestId = `web-${crypto.randomUUID().slice(0, 8)}`;
+    const url = `${catalog.baseUrl.replace(/\/+$/, "")}/v1/recommendations`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...buildHeaders(catalog.token, true),
+        "X-Request-Id": requestId,
+      },
+      body: JSON.stringify({
+        request_id: requestId,
+        person_id: catalog.personId,
+        catalog_version: catalog.catalogVersion,
+        scene,
+        preference,
+      }),
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errBody = await resp.json();
+        detail = errBody?.error?.message || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const body = (await resp.json()) as {
+      status: "ok" | "no_match";
+      garment_id?: string | null;
+      outfit_garment_ids?: string[];
+      reason?: string;
+      mode?: "ai" | "mock";
+    };
+    const ids = body.outfit_garment_ids?.length
+      ? body.outfit_garment_ids
+      : body.garment_id
+        ? [body.garment_id]
+        : [];
+    return {
+      mode: body.mode === "ai" ? "ai" : "mock",
+      status: body.status,
+      garmentIds: ids,
+      reason: body.reason || "",
+    };
+  }
+
+  // 本地演示规则（明确标注 local-demo，不冒充远程真实 AI）
+  const query = `${scene} ${preference}`;
+  if (/(红|粉|绿|紫)/.test(preference)) {
+    return {
+      mode: "local-demo",
+      status: "no_match",
+      garmentIds: [],
+      reason: `本地示范衣橱（6 件定稿成衣）暂未包含「${preference}」色系单品；连接服务端后可调用大模型推荐。`,
+    };
+  }
+  const wantDark = /(深|黑|暗|酷|稳重)/.test(query);
+  const wantLight = /(浅|白|亮|清透)/.test(query);
+  const wantOuter = /(外套|夹克|上班|通勤|约会|聚会|风|冷|叠穿|层次)/.test(query);
+
+  const pick = (slot: SlotName, preferDark: boolean): CatalogAsset | undefined => {
+    const pool = catalog.garments.filter((g) => g.slot === slot);
+    if (!pool.length) return undefined;
+    const hit = pool.find((g) =>
+      preferDark
+        ? g.tags.some((t) => t === "dark" || t === "black" || t === "blue")
+        : g.tags.some((t) => t === "white" || t === "light" || t === "khaki")
+    );
+    return hit ?? pool[0];
+  };
+
+  const inner = pick("inner_top", wantDark && !wantLight);
+  const bottom = pick("bottom", wantDark || /牛仔/.test(query));
+  const outer = wantOuter ? pick("outerwear", !wantLight) : undefined;
+  const chosen = [inner, bottom, outer].filter((x): x is CatalogAsset => Boolean(x));
+  const names = chosen.map((x) => resolveGarmentMeta(x).shortName).join(" + ");
+  return {
+    mode: "local-demo",
+    status: "ok",
+    garmentIds: chosen.map((x) => x.assetId),
+    reason: `已按「${scene} · ${preference}」为你搭配：${names}`,
+  };
+}

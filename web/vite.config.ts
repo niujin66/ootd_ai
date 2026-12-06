@@ -1,0 +1,59 @@
+import fs from "node:fs";
+import path from "node:path";
+import { defineConfig, type Plugin } from "vite";
+
+const DEMO_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-real-03-fixed");
+
+function demoAssetsMiddleware(): Plugin {
+  const mountHandler = (reqPath: string | undefined, res: import("node:http").ServerResponse, next: () => void) => {
+    if (!reqPath || !reqPath.startsWith("/demo-assets/")) {
+      next();
+      return;
+    }
+    const rawRel = decodeURIComponent(reqPath.slice("/demo-assets/".length).split("?")[0]);
+    const cleanRel = path.posix.normalize(rawRel).replace(/^(\.\.(\/|\\|$))+/, "");
+    const absPath = path.resolve(DEMO_ASSETS_DIR, cleanRel);
+    if (!absPath.startsWith(DEMO_ASSETS_DIR) || !fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+      res.statusCode = 404;
+      res.end("Not found");
+      return;
+    }
+    const ext = path.extname(absPath).toLowerCase();
+    const mime =
+      ext === ".glb"
+        ? "model/gltf-binary"
+        : ext === ".json"
+          ? "application/json; charset=utf-8"
+          : ext === ".png"
+            ? "image/png"
+            : "application/octet-stream";
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Cache-Control", "no-store");
+    fs.createReadStream(absPath).pipe(res);
+  };
+
+  return {
+    name: "ootd-demo-assets",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => mountHandler(req.url, res, next));
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => mountHandler(req.url, res, next));
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [demoAssetsMiddleware()],
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8000",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api/, ""),
+      },
+    },
+  },
+});
