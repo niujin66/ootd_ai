@@ -2,6 +2,7 @@
 
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -112,6 +113,119 @@ class ReconstructJobsApiTests(unittest.TestCase):
     def test_unknown_job_returns_404(self):
         resp = self.client.get("/v1/reconstruct/jobs/recon-nonexistent", headers=self.auth_headers)
         self.assertEqual(resp.status_code, 404)
+
+    # ------------------------------------------------------------------ #
+    # Cancellation / concurrency isolation / failure rollback
+    # ------------------------------------------------------------------ #
+    def _wait(self, job_id, client=None, tries=80):
+        c = client or self.client
+        final = None
+        for _ in range(tries):
+            final = c.get(f"/v1/reconstruct/jobs/{job_id}", headers=self.auth_headers).json()
+            if final["status"] in ("succeeded", "failed", "cancelled"):
+                return final
+            time.sleep(0.05)
+        return final
+
+    def _submit(self, client, display_name, slot="inner_top"):
+        return client.post(
+            f"/v1/reconstruct/jobs?mode=garment&person_id=person-001&display_name={display_name}&slot={slot}&fast=true",
+            headers=self.auth_headers,
+            content=self.fake_mp4,
+        )
+
+    def _sub_app(self, name, runner):
+        return create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.root / name,
+            token="secret-token",
+            reconstruct_runner=runner,
+        )
+
+    def test_two_jobs_run_and_publish_distinct_assets(self):
+        ids = []
+        for nm in ("并发甲卫衣", "并发乙卫衣"):
+            r = self._submit(self.client, nm)
+            self.assertEqual(r.status_code, 200, r.text)
+            ids.append(r.json()["job_id"])
+        finals = [self._wait(j) for j in ids]
+        for f in finals:
+            self.assertEqual(f["status"], "succeeded", f)
+            self.assertEqual(f["progress"], 100)
+        pubs = {f["published_asset_id"] for f in finals}
+        self.assertEqual(len(pubs), 2, "两个任务应各自发布不同资产，互不覆盖")
+        cat = self.client.get("/v1/catalog?person_id=person-001", headers=self.auth_headers).json()
+        cat_ids = {a["asset_id"] for a in cat["assets"]}
+        self.assertTrue(pubs <= cat_ids)
+
+    def test_cancel_queued_job_never_runs(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def gated_runner(job, video_path, on_progress):
+            started.set()
+            release.wait(5)
+            on_progress("fit", 90, "贴合完成")
+            return self.minimal_glb
+
+        client = TestClient(self._sub_app("jobsQ", gated_runner))
+        r1 = self._submit(client, "占位任务")
+        self.assertEqual(r1.status_code, 200, r1.text)
+        self.assertTrue(started.wait(5), "第一个任务应已开始运行")
+        r2 = self._submit(client, "排队任务")
+        jid2 = r2.json()["job_id"]
+        cr = client.post(f"/v1/reconstruct/jobs/{jid2}/cancel", headers=self.auth_headers)
+        self.assertEqual(cr.status_code, 200)
+        self.assertEqual(cr.json()["status"], "cancelled")
+        release.set()
+        f1 = self._wait(r1.json()["job_id"], client=client)
+        self.assertEqual(f1["status"], "succeeded", f1)
+        f2 = client.get(f"/v1/reconstruct/jobs/{jid2}", headers=self.auth_headers).json()
+        self.assertEqual(f2["status"], "cancelled")
+        self.assertIsNone(f2["published_asset_id"])
+
+    def test_cancel_running_job_marked_cancelled_without_publish(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def gated_runner(job, video_path, on_progress):
+            started.set()
+            release.wait(5)
+            return self.minimal_glb
+
+        client = TestClient(self._sub_app("jobsR", gated_runner))
+        r = self._submit(client, "运行中取消")
+        self.assertTrue(started.wait(5))
+        cr = client.post(f"/v1/reconstruct/jobs/{r.json()['job_id']}/cancel", headers=self.auth_headers)
+        self.assertEqual(cr.status_code, 200)
+        self.assertIn(cr.json()["status"], ("running", "cancelling", "cancelled"))
+        release.set()
+        f = self._wait(r.json()["job_id"], client=client)
+        self.assertEqual(f["status"], "cancelled", f)
+        self.assertIsNone(f["published_asset_id"], "取消的任务不得发布资产")
+        cat = client.get("/v1/catalog?person_id=person-001", headers=self.auth_headers).json()
+        self.assertNotIn("运行中取消", {a["display_name"] for a in cat["assets"]})
+
+    def test_failed_job_marks_failed_without_publish(self):
+        def boom_runner(job, video_path, on_progress):
+            on_progress("train", 50, "训练中")
+            raise RuntimeError("GPU 显存不足")
+
+        client = TestClient(self._sub_app("jobsF", boom_runner))
+        r = self._submit(client, "失败任务")
+        f = self._wait(r.json()["job_id"], client=client)
+        self.assertEqual(f["status"], "failed", f)
+        self.assertIn("显存", f["error"])
+        self.assertIsNone(f["published_asset_id"])
+
+    def test_cancel_unknown_job_returns_404(self):
+        r = self.client.post("/v1/reconstruct/jobs/recon-nope/cancel", headers=self.auth_headers)
+        self.assertEqual(r.status_code, 404)
+
+    def test_cancel_requires_auth(self):
+        r = self.client.post("/v1/reconstruct/jobs/recon-x/cancel")
+        self.assertEqual(r.status_code, 401)
 
 
 if __name__ == "__main__":
