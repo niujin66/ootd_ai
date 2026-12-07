@@ -63,6 +63,19 @@ def _load_font(size: int):
     return ImageFont.load_default()
 
 
+def _downscale_bgr_if_needed(bgr: np.ndarray, max_dim: int) -> np.ndarray:
+    """Resize huge 4K frames before writing candidates to keep SIFT/PyCOLMAP fast & stable."""
+    if max_dim <= 0:
+        return bgr
+    h, w = bgr.shape[:2]
+    m = max(h, w)
+    if m <= max_dim:
+        return bgr
+    scale = float(max_dim) / float(m)
+    nw, nh = max(2, int(round(w * scale))), max(2, int(round(h * scale)))
+    return cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+
+
 # ---------------------------------------------------------------------------
 # Stage 1: Video / Image Extraction & Quality Filtering
 # ---------------------------------------------------------------------------
@@ -74,6 +87,7 @@ def stage_extract(args, out_dir: Path) -> Path:
         shutil.rmtree(cand_dir)
     cand_dir.mkdir(parents=True, exist_ok=True)
 
+    max_dim = int(getattr(args, "max_dim", 1600))
     candidates: list[Path] = []
     if args.video:
         cap = cv2.VideoCapture(str(args.video))
@@ -90,6 +104,7 @@ def stage_extract(args, out_dir: Path) -> Path:
             ok, bgr = cap.read()
             if not ok or bgr is None:
                 continue
+            bgr = _downscale_bgr_if_needed(bgr, max_dim)
             p = cand_dir / f"cand-{k:05d}.jpg"
             cv2.imwrite(str(p), bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
             candidates.append(p)
@@ -104,6 +119,7 @@ def stage_extract(args, out_dir: Path) -> Path:
             bgr = cv2.imread(str(sp), cv2.IMREAD_COLOR)
             if bgr is None:
                 continue
+            bgr = _downscale_bgr_if_needed(bgr, max_dim)
             p = cand_dir / f"cand-{k:05d}.jpg"
             cv2.imwrite(str(p), bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
             candidates.append(p)
@@ -485,6 +501,8 @@ def stage_sfm(args, raw_images_dir: Path, priors_dir: Path, out_dir: Path) -> Pa
         reader_opts.camera_params = f"{1.2 * max(W, H):.6f},{0.5 * W:.2f},{0.5 * H:.2f},0.0"
 
     ext_opts = pycolmap.FeatureExtractionOptions()
+    ext_opts.num_threads = 4
+    ext_opts.max_image_size = max(1600, int(getattr(args, "max_dim", 1600)))
     ext_opts.sift.max_num_features = 512
     pycolmap.extract_features(str(db_path), str(sfm_imgs_dir), camera_mode=pycolmap.CameraMode.SINGLE, reader_options=reader_opts, extraction_options=ext_opts)
 
@@ -986,6 +1004,138 @@ def _keep_main_components(o3m: o3d.geometry.TriangleMesh, min_area_ratio: float 
     return res
 
 
+def _seal_upper_crown_holes(
+    o3m: o3d.geometry.TriangleMesh,
+    up_vec: np.ndarray,
+    min_proj_thresh: float,
+) -> o3d.geometry.TriangleMesh:
+    """Seal upper crown boundary loops on a manifold mesh with smoothly domed concentric rings."""
+    from collections import Counter
+
+    V = np.asarray(o3m.vertices, dtype=np.float64).copy()
+    F = np.asarray(o3m.triangles, dtype=np.int64).copy()
+    if len(V) == 0 or len(F) == 0:
+        return o3m
+
+    half_edge_cnt: Counter[tuple[int, int]] = Counter()
+    undir_cnt: Counter[tuple[int, int]] = Counter()
+    for a, b, c in F.tolist():
+        if a == b or b == c or c == a:
+            continue
+        for u, v in ((a, b), (b, c), (c, a)):
+            half_edge_cnt[(u, v)] += 1
+            undir_cnt[(min(u, v), max(u, v))] += 1
+
+    # Boundary half-edges have undirected edge count == 1; reverse direction (v -> u) follows the hole CCW outward
+    rev_next: dict[int, list[int]] = {}
+    for (u, v), cnt in half_edge_cnt.items():
+        if cnt == 1 and undir_cnt[(min(u, v), max(u, v))] == 1:
+            rev_next.setdefault(v, []).append(u)
+
+    if not rev_next:
+        return o3m
+
+    visited_edges: set[tuple[int, int]] = set()
+    loops: list[list[int]] = []
+    for start_v, nexts in rev_next.items():
+        for nxt in nexts:
+            if (start_v, nxt) in visited_edges:
+                continue
+            loop = [start_v]
+            visited_edges.add((start_v, nxt))
+            cur = nxt
+            steps = 0
+            while cur != start_v and steps < len(V):
+                loop.append(cur)
+                cand = [w for w in rev_next.get(cur, []) if (cur, w) not in visited_edges]
+                if not cand:
+                    break
+                w = cand[0]
+                visited_edges.add((cur, w))
+                cur = w
+                steps += 1
+            if cur == start_v and len(loop) >= 3:
+                loops.append(loop)
+
+    if len(loops) <= 1:
+        return o3m
+
+    # Identify bottom-most / largest boundary loop so we never seal the lower torso neck/shoulder opening
+    loop_projs = [float(np.mean(V[lp] @ up_vec)) for lp in loops]
+    bottom_idx = int(np.argmax([len(lp) for lp in loops]))
+
+    o3m.compute_vertex_normals()
+    vnorms = np.asarray(o3m.vertex_normals, dtype=np.float64)
+    V_list = [V]
+    new_faces: list[list[int]] = []
+    v_offset = len(V)
+
+    for idx_l, loop in enumerate(loops):
+        if idx_l == bottom_idx or loop_projs[idx_l] < min_proj_thresh:
+            continue
+        pts_ring = V[loop]
+        ctr = pts_ring.mean(axis=0)
+        rad = float(np.mean(np.linalg.norm(pts_ring - ctr[None, :], axis=1)))
+        mean_n = vnorms[loop].mean(axis=0)
+        if float(np.linalg.norm(mean_n)) < 1e-6 or float(np.dot(mean_n, up_vec)) < 0.0:
+            dome_dir = up_vec
+        else:
+            dome_dir = mean_n / float(np.linalg.norm(mean_n))
+
+        apex = ctr + dome_dir * (0.14 * rad)
+        n_pts = len(loop)
+        ring_indices: list[list[int]] = [loop]
+        for rf in (0.30, 0.62, 0.86):
+            pts_r = pts_ring * (1.0 - rf) + apex[None, :] * rf
+            pts_r += dome_dir[None, :] * (0.14 * rad * math.sin(rf * math.pi * 0.5) * 0.45)
+            ring_indices.append(list(range(v_offset, v_offset + n_pts)))
+            V_list.append(pts_r)
+            v_offset += n_pts
+        apex_idx = v_offset
+        V_list.append(apex[None, :])
+        v_offset += 1
+
+        patch_faces: list[list[int]] = []
+        for rk in range(len(ring_indices) - 1):
+            r_out = ring_indices[rk]
+            r_in = ring_indices[rk + 1]
+            for i in range(n_pts):
+                j = (i + 1) % n_pts
+                patch_faces.append([r_out[i], r_out[j], r_in[j]])
+                patch_faces.append([r_out[i], r_in[j], r_in[i]])
+        r_last = ring_indices[-1]
+        for i in range(n_pts):
+            j = (i + 1) % n_pts
+            patch_faces.append([r_last[i], r_last[j], apex_idx])
+
+        # Verify patch normals align with outward dome_dir
+        V_tmp = np.vstack(V_list)
+        pf = np.array(patch_faces, dtype=np.int64)
+        p0, p1, p2 = V_tmp[pf[:, 0]], V_tmp[pf[:, 1]], V_tmp[pf[:, 2]]
+        fn = np.cross(p1 - p0, p2 - p0)
+        if float(np.sum(fn * dome_dir[None, :])) < 0.0:
+            pf = pf[:, ::-1]
+        new_faces.extend(pf.tolist())
+
+    if not new_faces:
+        return o3m
+
+    V_out = np.vstack(V_list)
+    F_out = np.vstack([F, np.array(new_faces, dtype=np.int64)])
+    res = o3d.geometry.TriangleMesh(
+        o3d.utility.Vector3dVector(V_out.astype(np.float64)),
+        o3d.utility.Vector3iVector(F_out.astype(np.int32)),
+    )
+    if o3m.has_vertex_colors():
+        vc_old = np.asarray(o3m.vertex_colors, dtype=np.float64)
+        pad_c = np.tile(np.median(vc_old, axis=0, keepdims=True), (len(V_out) - len(V), 1))
+        res.vertex_colors = o3d.utility.Vector3dVector(np.vstack([vc_old, pad_c]))
+    res.remove_duplicated_triangles()
+    res.remove_degenerate_triangles()
+    res.compute_vertex_normals()
+    return res
+
+
 def _row_norm_lap(n_verts: int, faces: np.ndarray):
     r = np.concatenate([faces[:, 0], faces[:, 1], faces[:, 1], faces[:, 2], faces[:, 2], faces[:, 0]])
     c = np.concatenate([faces[:, 1], faces[:, 0], faces[:, 2], faces[:, 1], faces[:, 0], faces[:, 2]])
@@ -1093,22 +1243,62 @@ def stage_mesh(args, data_fg: Path, priors_dir: Path, model_dir: Path, out_dir: 
     o3m.compute_vertex_normals()
 
     tsdf_v, tsdf_c, tsdf_n = np.asarray(o3m.vertices), np.asarray(o3m.vertex_colors), np.asarray(o3m.vertex_normals)
+    refined_ups = [-np.array(v["R_refined"], dtype=np.float64).T @ np.array([0.0, 1.0, 0.0]) for v in refined.values()]
+    up_vec = np.mean(refined_ups, axis=0)
+    up_vec /= max(float(np.linalg.norm(up_vec)), 1e-12)
+    proj_tsdf = tsdf_v @ up_vec
+    tsdf_min, tsdf_max = np.percentile(proj_tsdf, [1.0, 99.0])
+    tsdf_span = max(float(tsdf_max - tsdf_min), 1e-4)
+
     pcd = o3d.geometry.PointCloud()
     pcd.points, pcd.normals, pcd.colors = o3d.utility.Vector3dVector(tsdf_v), o3d.utility.Vector3dVector(tsdf_n), o3d.utility.Vector3dVector(tsdf_c)
     m_p, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=9, linear_fit=False)
     tree = cKDTree(tsdf_v)
-    dists, _ = tree.query(np.asarray(m_p.vertices), k=1)
-    m_p.remove_vertices_by_mask(dists > max(0.20, float(np.percentile(dists, 98)) * 1.6))
+    V_p_raw = np.asarray(m_p.vertices, dtype=np.float64)
+    dists, _ = tree.query(V_p_raw, k=1)
+    proj_p = V_p_raw @ up_vec
+    dist_thresh = max(0.20, float(np.percentile(dists, 98)) * 1.6)
+    # Keep the enclosed Poisson crown cap 100% watertight at top; only clip lower torso cap
+    remove_mask = (proj_p < float(tsdf_min) + 0.14 * tsdf_span) & (dists > dist_thresh)
+    m_p.remove_vertices_by_mask(remove_mask)
     m_p = _keep_main_components(m_p)
     target_tris = 140000 if getattr(args, "mode", "head") == "upper_body" else 100000
     if len(m_p.triangles) > target_tris:
         m_p = _keep_main_components(m_p.simplify_quadric_decimation(target_number_of_triangles=target_tris))
     m_p, _ = _orient_outward(m_p, cam_centers_np)
+    n_pre_seal = len(m_p.vertices)
+    m_p = _seal_upper_crown_holes(m_p, up_vec, float(tsdf_min) + 0.35 * tsdf_span)
+    m_p, _ = _orient_outward(m_p, cam_centers_np)
+
+    # Region-aware Taubin fairing: smooth hair, back-of-head bumps & crown cap while keeping face/ears crisp
+    V_cur = np.asarray(m_p.vertices, dtype=np.float64).copy()
+    F_m = np.asarray(m_p.triangles, dtype=np.int64)
+    dists_v, cidx = tree.query(V_cur, k=1)
+    sem_v = sem_tsdf[cidx].copy()
+    proj_v = V_cur @ up_vec
+    crown_fill = ((proj_v > float(np.percentile(proj_tsdf, 75.0))) & (dists_v > float(np.percentile(dists_v, 75.0)))) | (np.arange(len(V_cur)) >= n_pre_seal)
+    sem_v[crown_fill] = 2
+
+    W_p = _row_norm_lap(len(V_cur), F_m)
+    w_hair = (sem_v == 2).astype(np.float64)
+    for _ in range(3):
+        w_hair = np.clip(W_p @ w_hair, 0.0, 1.0)
+    w_crown = np.clip((proj_v - float(np.percentile(proj_tsdf, 72.0))) / max(0.24 * tsdf_span, 1e-4), 0.0, 1.0)
+    V_h18 = np.asarray(o3d.geometry.TriangleMesh(m_p).filter_smooth_taubin(number_of_iterations=18).vertices, dtype=np.float64)
+    V_h32 = np.asarray(o3d.geometry.TriangleMesh(m_p).filter_smooth_taubin(number_of_iterations=32).vertices, dtype=np.float64)
+    V_hair_blend = (1.0 - w_crown[:, None]) * V_h18 + w_crown[:, None] * V_h32
+    V = (1.0 - w_hair[:, None]) * V_cur + w_hair[:, None] * V_hair_blend
+    # Softly flatten any residual Poisson cone overshoot above top hair contour into a natural cranial dome
+    proj_after = V @ up_vec
+    crown_cap_limit = float(tsdf_max + 0.015 * tsdf_span)
+    excess = np.maximum(proj_after - crown_cap_limit, 0.0)
+    if np.any(excess > 0.0):
+        V = V - (excess * 0.72)[:, None] * up_vec[None, :]
+    m_p.vertices = o3d.utility.Vector3dVector(V)
 
     # Gentle eye socket fairing anchored by auto-detected pupils
     ref_stem = anchors["ref_stem"]
     ref_cam = next(c for c in cams if Path(c.image_name).stem == ref_stem)
-    V, F_m = np.asarray(m_p.vertices, dtype=np.float64).copy(), np.asarray(m_p.triangles, dtype=np.int64)
     Rr, tr = np.array(refined[ref_stem]["R_refined"]), np.array(refined[ref_stem]["t_refined"])
     Cr, Kr = -Rr.T @ tr, cu.intrinsics(ref_cam)
     Wi, Hi = int(ref_cam.image_width), int(ref_cam.image_height)
@@ -1133,7 +1323,33 @@ def stage_mesh(args, data_fg: Path, priors_dir: Path, model_dir: Path, out_dir: 
     _, cidx = tree.query(V, k=1)
     m_p.vertex_colors = o3d.utility.Vector3dVector(np.clip(tsdf_c[cidx], 0.0, 1.0))
     m_p, _ = _orient_outward(m_p, cam_centers_np)
-    np.save(mesh_dir / "vertex_sem.npy", sem_tsdf[cidx])
+    from collections import Counter, defaultdict
+    q_chk = np.rint(V * 1e4).astype(np.int64)
+    _, inv_chk = np.unique(q_chk, axis=0, return_inverse=True)
+    ec_chk = Counter()
+    for a, b, c in inv_chk[F_m]:
+        if a != b and b != c and c != a:
+            ec_chk[(min(a, b), max(a, b))] += 1
+            ec_chk[(min(b, c), max(b, c))] += 1
+            ec_chk[(min(c, a), max(c, a))] += 1
+    b_edges_chk = [e for e, cnt in ec_chk.items() if cnt == 1]
+    nm_chk = sum(1 for cnt in ec_chk.values() if cnt > 2)
+    b_adj_chk = defaultdict(list)
+    for u_e, v_e in b_edges_chk:
+        b_adj_chk[u_e].append(v_e); b_adj_chk[v_e].append(u_e)
+    vis_chk, loop_cnt_chk = set(), 0
+    for nd in b_adj_chk:
+        if nd in vis_chk:
+            continue
+        loop_cnt_chk += 1
+        stk = [nd]; vis_chk.add(nd)
+        while stk:
+            cur_n = stk.pop()
+            for nb_n in b_adj_chk[cur_n]:
+                if nb_n not in vis_chk:
+                    vis_chk.add(nb_n); stk.append(nb_n)
+    print(f"[Mesh] 焊接拓扑检查: loops={loop_cnt_chk}, boundary_edges={len(b_edges_chk)}, nonmanifold={nm_chk}", flush=True)
+    np.save(mesh_dir / "vertex_sem.npy", sem_v)
     o3d.io.write_triangle_mesh(str(mesh_dir / "head-clean.ply"), m_p)
     with open(mesh_dir / "mesh_stats.json", "w", encoding="utf-8") as fh:
         json.dump({"voxel_size": round(float(vol.voxel), 6), "final_verts": len(V), "final_faces": len(F_m)}, fh, indent=2)
@@ -1192,7 +1408,7 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     B_o = handed[:, None] * np.cross(N64, T_o)
     B_o /= np.maximum(np.linalg.norm(B_o, axis=1, keepdims=True), 1e-8)
 
-    TEX = 2048
+    TEX = int(getattr(args, "tex_size", 2048))
     pos_m, norm_m, tan_m, bitan_m, vcol_m = np.zeros((TEX, TEX, 3), np.float32), np.zeros((TEX, TEX, 3), np.float32), np.zeros((TEX, TEX, 3), np.float32), np.zeros((TEX, TEX, 3), np.float32), np.zeros((TEX, TEX, 3), np.float32)
     hair_m, face_m, valid_m = np.zeros((TEX, TEX), np.float32), np.zeros((TEX, TEX), np.float32), np.zeros((TEX, TEX), bool)
     pxa, pya = uvs[:, 0] * (TEX - 1), (1.0 - uvs[:, 1]) * (TEX - 1)
@@ -1341,8 +1557,8 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     Xc3 = P @ R3.T + t3; z3 = Xc3[:, 2]; ok3 = z3 > 0.2
     u3 = np.where(ok3, K3[0, 0] * Xc3[:, 0] / np.maximum(z3, 0.2) + K3[0, 2], -1.0)
     v3 = np.where(ok3, K3[1, 1] * Xc3[:, 1] / np.maximum(z3, 0.2) + K3[1, 2], -1.0)
-    r_eye = np.minimum(np.sqrt(((u3 - uR) / (rx * 1.25)) ** 2 + ((v3 - vR) / (ry * 1.3)) ** 2), np.sqrt(((u3 - uL) / (rx * 1.25)) ** 2 + ((v3 - vL) / (ry * 1.3)) ** 2))
-    eye_zone = ok3 & (u3 >= 0) & (u3 < W3 - 1) & (v3 >= 0) & (v3 < H3 - 1) & (r_eye <= 1.30) & (~tex_hair)
+    r_eye = np.minimum(np.sqrt(((u3 - uR) / (rx * 1.05)) ** 2 + ((v3 - vR) / (ry * 1.08)) ** 2), np.sqrt(((u3 - uL) / (rx * 1.05)) ** 2 + ((v3 - vL) / (ry * 1.08)) ** 2))
+    eye_zone = ok3 & (u3 >= 0) & (u3 < W3 - 1) & (v3 >= 0) & (v3 < H3 - 1) & (r_eye <= 1.12) & (~tex_hair)
     ez_idx = np.nonzero(eye_zone)[0]; P_ez, Nm_ez = P[ez_idx], Nm[ez_idx]
     ea, ew = np.zeros((len(ez_idx), 3), np.float64), np.zeros(len(ez_idx), np.float64)
     for rgb_h, mh, Kh, Rh, th, Ch, zbh, swh, shh, Wh, Hh, si in hero_data:
@@ -1356,9 +1572,15 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
         ov = mh[np.rint(vh[sub]).astype(np.int32), np.rint(uh[sub]).astype(np.int32)] & np.isfinite(zm) & (zh[sub] <= zm + 0.045)
         if not ov.any():
             continue
-        sub = sub[ov]; vdh = Ch[None, :] - P_ez[sub]; vdh /= np.maximum(np.linalg.norm(vdh, axis=1, keepdims=True), 1e-12)
+        sub = sub[ov]
+        col_h = _bilerp(rgb_h, uh[sub], vh[sub])
+        ok_c = np.mean(np.abs(col_h - C_base[ez_idx[sub]]), axis=1) <= 0.14
+        if not ok_c.any():
+            continue
+        sub, col_h = sub[ok_c], col_h[ok_c]
+        vdh = Ch[None, :] - P_ez[sub]; vdh /= np.maximum(np.linalg.norm(vdh, axis=1, keepdims=True), 1e-12)
         wh = ((np.maximum((Nm_ez[sub] * vdh).sum(axis=1), 0.05) ** 4) / (np.maximum(zh[sub], 0.35) ** 3.0)) * sw_body[si]
-        ea[sub] += wh[:, None] * _bilerp(rgb_h, uh[sub], vh[sub]); ew[sub] += wh
+        ea[sub] += wh[:, None] * col_h; ew[sub] += wh
 
     C_merged = C_base.copy()
     if (ew > 1e-8).any():
@@ -1366,10 +1588,11 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
         base_uv = vcol_m.copy(); base_uv[vy, vx] = C_base
         eye_uv, eye_msk = np.zeros((TEX, TEX, 3), np.float32), np.zeros((TEX, TEX), np.float32)
         eye_uv[vy[hg], vx[hg]] = np.clip(ea[ez_hit] / ew[ez_hit, None], 0.0, 1.0); eye_msk[vy[hg], vx[hg]] = 1.0
-        den = np.maximum(cv2.GaussianBlur(eye_msk, (0, 0), 24.0), 1e-4)[:, :, None]
-        matched = np.clip(eye_uv + (cv2.GaussianBlur(base_uv * eye_msk[:, :, None], (0, 0), 24.0) - cv2.GaussianBlur(eye_uv * eye_msk[:, :, None], (0, 0), 24.0)) / den, 0.0, 1.0)
-        rr = np.clip((r_eye[hg] - 0.75) / 0.55, 0.0, 1.0)
-        ae = np.where(r_eye[hg] <= 0.75, 1.0, 0.5 * (1.0 + np.cos(np.pi * rr))).astype(np.float32)[:, None]
+        blur_sigma = 24.0 * (float(TEX) / 2048.0)
+        den = np.maximum(cv2.GaussianBlur(eye_msk, (0, 0), blur_sigma), 1e-4)[:, :, None]
+        matched = np.clip(eye_uv + (cv2.GaussianBlur(base_uv * eye_msk[:, :, None], (0, 0), blur_sigma) - cv2.GaussianBlur(eye_uv * eye_msk[:, :, None], (0, 0), blur_sigma)) / den, 0.0, 1.0)
+        rr = np.clip((r_eye[hg] - 0.60) / 0.52, 0.0, 1.0)
+        ae = np.where(r_eye[hg] <= 0.60, 1.0, 0.5 * (1.0 + np.cos(np.pi * rr))).astype(np.float32)[:, None]
         C_merged[hg] = (1.0 - ae) * C_base[hg] + ae * matched[vy[hg], vx[hg]]
 
     # Smooth hair bake + crown background-bleed outlier rejection
@@ -1403,6 +1626,23 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     C_merged[hh1 & (hw2 <= 1e-12)] = H1[hh1 & (hw2 <= 1e-12)]
     C_merged[hw2 > 1e-12] = np.clip(ha2[hw2 > 1e-12] / hw2[hw2 > 1e-12, None], 0.0, 1.0).astype(np.float32)
 
+    # Fill enclosed crown-cap hair texels unobserved by horizontal cameras using nearest observed hair colors
+    seen_hair = hair_mask & (hh1 | (hw2 > 1e-12))
+    unseen_hair = hair_mask & (~seen_hair)
+    if unseen_hair.any() and seen_hair.any():
+        k_use = min(16, int(seen_hair.sum()))
+        htree = cKDTree(P[seen_hair])
+        dk, ik = htree.query(P[unseen_hair], k=k_use)
+        if k_use == 1:
+            dk, ik = dk[:, None], ik[:, None]
+        inv_w = 1.0 / np.maximum(dk, 1e-4)
+        inv_w /= inv_w.sum(axis=1, keepdims=True)
+        seen_cols = C_merged[seen_hair]
+        fill_cols = np.sum(seen_cols[ik] * inv_w[:, :, None], axis=1)
+        pu = P[unseen_hair]
+        mod = (1.0 + 0.04 * np.sin(pu[:, 0] * 320.0) * np.cos(pu[:, 2] * 280.0))[:, None]
+        C_merged[unseen_hair] = np.clip(fill_cols * mod, 0.0, 1.0).astype(np.float32)
+
     def _dilate(tex, val, iters=8):
         out, fld = tex.copy(), val.copy()
         h, w = fld.shape
@@ -1433,7 +1673,7 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
         x[:, :, 1] *= 0.985
         x[:, :, 2] *= 0.99
         tex_final = np.clip(x / 255.0, 0.0, 1.0).astype(np.float32)
-    albedo_path = final_dir / "albedo_2048.png"
+    albedo_path = final_dir / f"albedo_{TEX}.png"
     Image.fromarray((np.clip(tex_final, 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB").save(albedo_path)
 
     # Tangent-space normal map from Sapiens2 world normals + hair micro-relief
@@ -1455,7 +1695,7 @@ def stage_bake(args, data_fg: Path, priors_dir: Path, model_dir: Path, mesh_dir:
     ntan = np.stack([np.sum(N_bw * Tm, axis=1) - gx[vy, vx] * rel, np.sum(N_bw * Bm, axis=1) + gy[vy, vx] * rel, np.maximum(np.sum(N_bw * Nm, axis=1), 0.25)], axis=1)
     ntan /= np.maximum(np.linalg.norm(ntan, axis=1, keepdims=True), 1e-8)
     n_uv = np.zeros((TEX, TEX, 3), np.float32); n_uv[:, :] = [0.5, 0.5, 1.0]; n_uv[vy, vx] = np.clip(ntan * 0.5 + 0.5, 0.0, 1.0)
-    normal_path = final_dir / "normal_2048.png"
+    normal_path = final_dir / f"normal_{TEX}.png"
     Image.fromarray((np.clip(_dilate(n_uv, valid_m, 6), 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB").save(normal_path)
 
     mat = PBRMaterial(name="head_v9_mat", baseColorTexture=Image.open(albedo_path), normalTexture=Image.open(normal_path), baseColorFactor=[1.0, 1.0, 1.0, 1.0], metallicFactor=0.0, roughnessFactor=0.72, doubleSided=True)
@@ -1592,6 +1832,8 @@ def main() -> int:
     parser.add_argument("--output-dir", type=str, required=True, help="Isolated output directory")
     parser.add_argument("--stages", type=str, default="all", help="Comma-separated stages: extract,priors,sfm,train,mesh,bake,preview")
     parser.add_argument("--target-frames", type=int, default=85)
+    parser.add_argument("--max-dim", type=int, default=1600, help="Downscale long edge before SfM/training")
+    parser.add_argument("--tex-size", type=int, default=2048, help="Output UV albedo/normal texture resolution (e.g. 2048 or 4096)")
     parser.add_argument("--iterations", type=int, default=15000)
     parser.add_argument("--fast", action="store_true", help="Fast 10,000-iteration mode")
     parser.add_argument("--no-sapiens", action="store_true", help="Skip Sapiens2-Normal-0.4B (uses DA2 depth/grad only)")

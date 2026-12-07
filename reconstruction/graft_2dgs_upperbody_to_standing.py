@@ -65,16 +65,93 @@ def _subtle_dehaze_head_albedo(albedo: np.ndarray) -> np.ndarray:
     return np.clip(out, 0.0, 255.0)
 
 
+def _natural_tone_balance_head_albedo(
+    albedo: np.ndarray,
+    V_head: np.ndarray,
+    uv_head: np.ndarray,
+    y_head_bot: float,
+) -> np.ndarray:
+    """Gently lift dim indoor facial shadows toward natural standing daylight without washing out dark hair."""
+    out = np.clip(albedo, 0.0, 255.0).astype(np.float64, copy=True)
+    head_cols = _sample_uv_colors(uv_head, out)
+    z_thresh = float(np.percentile(V_head[:, 2], 62))
+    face_m = (
+        (V_head[:, 1] >= y_head_bot + 0.035)
+        & (V_head[:, 1] <= float(V_head[:, 1].max()) - 0.08)
+        & (np.abs(V_head[:, 0]) < 0.065)
+        & (V_head[:, 2] >= z_thresh)
+        & (head_cols[:, 0] > head_cols[:, 2] + 8.0)
+        & (head_cols.mean(axis=1) > 75.0)
+        & (head_cols.mean(axis=1) < 225.0)
+    )
+    if int(face_m.sum()) < 20:
+        return out
+    med_lum = float(np.median(head_cols[face_m].mean(axis=1)))
+    if med_lum >= 158.0:
+        return out
+
+    # Compute smooth midtone gamma with extra warmth boost on skin pixels while leaving dark hair rich black
+    target_lum = 178.0
+    gamma = float(np.clip(math.log(target_lum / 255.0) / math.log(max(med_lum, 30.0) / 255.0), 0.68, 0.95))
+    norm = out / 255.0
+    lifted = np.power(np.clip(norm, 1e-6, 1.0), gamma) * 255.0
+    pix_lum = out.mean(axis=2, keepdims=True)
+    # Apply stronger lift on warm skin hues (including under-chin shadow) and gently preserve pure black hair
+    warm_chroma = np.clip(((out[:, :, 0] - out[:, :, 2]) - 4.0) / 14.0, 0.0, 1.0)[:, :, None]
+    w_lum = np.clip((pix_lum - 36.0) / 38.0, 0.0, 1.0)
+    w_mid = np.clip(w_lum * (0.10 + 0.90 * warm_chroma), 0.0, 1.0)
+    balanced = out * (1.0 - w_mid) + lifted * w_mid
+    # Soft highlight roll-off above 218 and subtle warm healthy skin balance on skin pixels
+    balanced = np.where(balanced > 218.0, 218.0 + (balanced - 218.0) * 0.48, balanced)
+    tint = np.array([1.032, 0.992, 0.972], dtype=np.float64)[None, None, :]
+    balanced = balanced * (1.0 - warm_chroma * 0.7) + (balanced * tint) * (warm_chroma * 0.7)
+    return np.clip(balanced, 0.0, 255.0)
+
+
 def canonicalize_upperbody_scan(
     verts: np.ndarray,
     uv: np.ndarray,
     tex_rgb: np.ndarray,
+    refined_poses_path: Path | None = None,
+    anchors_json_path: Path | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Orient an arbitrary-frame 2DGS upperbody mesh to +Y up, +Z face-front, +X anat-left.
+    """Orient an arbitrary-frame 2DGS upperbody/head mesh to +Y up, +Z face-front, +X anat-left.
 
+    When ``refined_poses_path`` (and optionally ``anchors_json_path`` with ``ref_stem``) is
+    provided, uses true SfM/2DGS camera orientations instead of PCA so close-up head scans whose
+    shoulder width exceeds height are never tilted sideways.
     Returns (V_canon, R_canon_3x3) where V_canon = verts @ R_canon_3x3.T.
     """
     v64 = np.asarray(verts, dtype=np.float64)
+
+    if refined_poses_path is not None and refined_poses_path.is_file():
+        refined = json.loads(refined_poses_path.read_text(encoding="utf-8"))
+        ups = [-np.array(v["R_refined"], dtype=np.float64).T @ np.array([0.0, 1.0, 0.0]) for v in refined.values()]
+        up_axis = np.mean(ups, axis=0)
+        up_axis /= max(float(np.linalg.norm(up_axis)), 1e-12)
+
+        ref_stem = None
+        if anchors_json_path is not None and anchors_json_path.is_file():
+            ref_stem = json.loads(anchors_json_path.read_text(encoding="utf-8")).get("ref_stem")
+        if ref_stem and ref_stem in refined:
+            R_ref = np.array(refined[ref_stem]["R_refined"], dtype=np.float64)
+            t_ref = np.array(refined[ref_stem]["t_refined"], dtype=np.float64)
+            cam_ref = -R_ref.T @ t_ref
+            fwd_raw = cam_ref - v64.mean(axis=0)
+        else:
+            first_pose = next(iter(refined.values()))
+            cam0 = -np.array(first_pose["R_refined"], dtype=np.float64).T @ np.array(first_pose["t_refined"], dtype=np.float64)
+            fwd_raw = cam0 - v64.mean(axis=0)
+
+        fwd_axis = fwd_raw - np.dot(fwd_raw, up_axis) * up_axis
+        fwd_axis /= max(float(np.linalg.norm(fwd_axis)), 1e-12)
+        lat_axis = np.cross(up_axis, fwd_axis)
+        lat_axis /= max(float(np.linalg.norm(lat_axis)), 1e-12)
+        if float(np.dot(np.cross(lat_axis, up_axis), fwd_axis)) < 0.0:
+            lat_axis = -lat_axis
+        R_canon = np.stack([lat_axis, up_axis, fwd_axis], axis=0)
+        return v64 @ R_canon.T, R_canon
+
     vcol = _sample_uv_colors(uv, tex_rgb)
 
     centered = v64 - v64.mean(axis=0)
@@ -120,7 +197,7 @@ def canonicalize_upperbody_scan(
     proj_y = v64 @ up_axis
     y_max = float(proj_y.max())
     y_min = float(proj_y.min())
-    head_band = proj_y >= (y_max - 0.30 * (y_max - y_min))
+    head_band = proj_y >= (y_max - 0.55 * (y_max - y_min))
     skin_mask = head_band & (vcol[:, 0] > vcol[:, 2] + 10.0) & (vcol[:, 0] > 90.0)
     hair_mask = head_band & (vcol.mean(axis=1) < 95.0)
     if int(skin_mask.sum()) > 20 and int(hair_mask.sum()) > 20:
@@ -145,7 +222,7 @@ def detect_collar_and_fit_to_person(
     uv_scan: np.ndarray,
     tex_scan: np.ndarray,
     V_person: np.ndarray,
-    y_neck_cut_person: float = 1.412,
+    y_neck_cut_person: float = 1.415,
     y_head_bot_target: float = 1.428,
 ) -> tuple[np.ndarray, float, dict]:
     """Scale, rigidly align (via ICP + neck-ring match), and locate clean bare-neck cut on 2DGS scan."""
@@ -155,33 +232,48 @@ def detect_collar_and_fit_to_person(
     # In canonical orientation, head/neck is top ~25..30% of upperbody scan.
     span_raw = float(y_crown_raw - V_scan[:, 1].min())
 
-    # Locate chin & collar boundary on V_scan using skin vs dark T-shirt color transition
+    # Locate head-max -> narrow bare-neck waist -> shoulder/collar expansion top-down
     slice_step = span_raw / 90.0
-    collar_y_raw = y_crown_raw - 0.28 * span_raw
-    neck_y_raw = y_crown_raw - 0.22 * span_raw
-    prev_skin_frac = 0.0
-    best_neck_y = neck_y_raw
+    collar_y_raw = None
+    best_neck_y = y_crown_raw - 0.35 * span_raw
     best_neck_w = 1e9
-    for k in range(8, 38):
+    head_max_w = 0.0
+    in_neck_waist = False
+    for k in range(6, 84):
         yy = y_crown_raw - k * slice_step
-        m = (V_scan[:, 1] >= yy - slice_step * 0.6) & (V_scan[:, 1] <= yy + slice_step * 0.6)
-        if int(m.sum()) < 40:
+        m = (V_scan[:, 1] >= yy - slice_step * 0.65) & (V_scan[:, 1] <= yy + slice_step * 0.65)
+        if int(m.sum()) < 30:
             continue
         pts = V_scan[m]
         cols = vcol[m]
         skin_f = float(((cols[:, 0] > cols[:, 2] + 9.0) & (cols[:, 0] > 88.0)).mean())
         dark_tee_f = float(((cols.mean(axis=1) < 62.0) & (cols[:, 2] >= cols[:, 0] - 2.0)).mean())
+        neutral_light_f = float(
+            ((cols.mean(axis=1) > 142.0) & (np.abs(cols[:, 0] - cols[:, 2]) < 20.0) & (cols[:, 0] <= cols[:, 2] + 9.0)).mean()
+        )
+        cloth_f = max(dark_tee_f, neutral_light_f)
         x_w = float(pts[:, 0].max() - pts[:, 0].min())
-        if skin_f > 0.25 and x_w < best_neck_w:
-            best_neck_w = x_w
-            best_neck_y = yy
-        if prev_skin_frac > 0.28 and dark_tee_f > 0.45:
-            collar_y_raw = yy
-            break
-        prev_skin_frac = max(prev_skin_frac * 0.5, skin_f)
 
-    # Cut strictly above collar so zero black shirt pixels leak onto the neck
-    y_cut_raw = max(collar_y_raw + 0.025 * span_raw, best_neck_y - 0.012 * span_raw)
+        # Track widest cranium/ear/hair band before narrowing into neck
+        if not in_neck_waist and x_w > head_max_w:
+            head_max_w = x_w
+        if head_max_w > 1e-4 and x_w < 0.85 * head_max_w:
+            in_neck_waist = True
+
+        if in_neck_waist:
+            if x_w < best_neck_w:
+                best_neck_w = x_w
+                best_neck_y = yy
+            # Shoulder flare or solid cloth band below bare-neck waist marks the collar
+            if x_w > 1.24 * best_neck_w or (cloth_f > 0.50 and skin_f < 0.25 and x_w > 1.08 * best_neck_w):
+                collar_y_raw = yy
+                break
+
+    if collar_y_raw is None:
+        collar_y_raw = best_neck_y - 0.015 * span_raw
+
+    # Cut strictly above collar so zero sweater/shirt pixels leak onto the neck
+    y_cut_raw = max(collar_y_raw + 0.014 * span_raw, best_neck_y - 0.008 * span_raw)
     head_height_raw = max(y_crown_raw - y_cut_raw, 1e-4)
 
     # Target head height on person-001 from y_head_bot_target (1.428) to crown (~1.685)
@@ -234,21 +326,24 @@ def detect_collar_and_fit_to_person(
         V_aligned = V_init
         rot_deg = 0.0
 
-    # Lock final X/Y bottom seam accurately above the collar cut
-    # Find actual collar boundary in aligned space so no tee edge survives
-    col_pts = V_scan[vcol.mean(axis=1) > 0]  # full count check
-    _ = col_pts
-    # Re-evaluate collar height after transform
-    V_head_cand = V_aligned
+    # Lock final X/Y bottom seam accurately above front collar cut (ignore back-of-neck hair tips)
+    collar_col_m = (
+        ((vcol.mean(axis=1) < 62.0) & (vcol[:, 2] >= vcol[:, 0] - 2.0))
+        | ((vcol.mean(axis=1) > 142.0) & (np.abs(vcol[:, 0] - vcol[:, 2]) < 20.0) & (vcol[:, 0] <= vcol[:, 2] + 9.0))
+    )
+    near_cut_collar = (
+        (V_aligned[:, 1] < y_head_bot_target + 0.03)
+        & (V_aligned[:, 1] > y_head_bot_target - 0.08)
+        & (V_aligned[:, 2] >= -0.01)
+        & collar_col_m
+    )
     y_bot_aligned = float(
         max(
-            y_head_bot_target,
-            np.percentile(V_aligned[(V_aligned[:, 1] < y_head_bot_target + 0.05) & ((vcol.mean(axis=1) < 62.0) & (vcol[:, 2] >= vcol[:, 0] - 2.0))], 95) + 0.010
-            if np.any((V_aligned[:, 1] < y_head_bot_target + 0.05) & (vcol.mean(axis=1) < 62.0) & (vcol[:, 2] >= vcol[:, 0] - 2.0))
-            else y_head_bot_target,
+            y_head_bot_target + 0.0095,
+            np.percentile(V_aligned[near_cut_collar, 1], 90) + 0.008 if np.any(near_cut_collar) else (y_head_bot_target + 0.0095),
         )
     )
-    y_bot_aligned = float(np.clip(y_bot_aligned, y_neck_cut_person + 0.012, y_neck_cut_person + 0.036))
+    y_bot_aligned = float(np.clip(y_bot_aligned, y_neck_cut_person + 0.021, y_neck_cut_person + 0.026))
 
     meta = {
         "scale": round(scale, 5),
@@ -260,6 +355,40 @@ def detect_collar_and_fit_to_person(
     return V_aligned, y_bot_aligned, meta
 
 
+def _periodic_gaussian_smooth_rgb(seq: np.ndarray, sigma: float = 1.6) -> np.ndarray:
+    """Apply periodic Gaussian smoothing along a closed angular ring of RGB samples."""
+    n = len(seq)
+    if n < 3 or sigma <= 0.0:
+        return seq.copy()
+    half = max(1, int(math.ceil(sigma * 3.0)))
+    xs = np.arange(-half, half + 1, dtype=np.float64)
+    k = np.exp(-0.5 * (xs / sigma) ** 2)
+    k /= k.sum()
+    padded = np.concatenate([seq[-half:], seq, seq[:half]], axis=0)
+    out = np.empty_like(seq, dtype=np.float64)
+    for c in range(seq.shape[1]):
+        out[:, c] = np.convolve(padded[:, c], k, mode="valid")
+    return out
+
+
+def _sample_ring_tex_colors(
+    ring_pts: np.ndarray,
+    surf_pts: np.ndarray,
+    surf_cols: np.ndarray,
+    fallback_rgb: np.ndarray,
+    k_nn: int = 10,
+) -> np.ndarray:
+    """Sample median RGB colors on a mesh rim near each polar ring point."""
+    if len(surf_pts) == 0:
+        return np.tile(fallback_rgb[None, :], (len(ring_pts), 1))
+    k_use = min(k_nn, len(surf_pts))
+    tree = cKDTree(surf_pts)
+    _, idx = tree.query(ring_pts, k=k_use)
+    if k_use == 1:
+        return surf_cols[idx].copy()
+    return np.median(surf_cols[idx], axis=1)
+
+
 def _build_uv_textured_neck_bridge(
     V_body: np.ndarray,
     F_body: np.ndarray,
@@ -267,18 +396,23 @@ def _build_uv_textured_neck_bridge(
     body_tex_rgb: np.ndarray,
     V_head: np.ndarray,
     F_head: np.ndarray,
+    skin_rgb: np.ndarray,
     y_body_top: float,
     y_head_bot: float,
-    skin_rgb: np.ndarray,
+    uv_head: np.ndarray | None = None,
+    head_tex_rgb: np.ndarray | None = None,
     n_rings: int = 6,
     n_samples: int = 96,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Loft watertight neck bridge and assign UVs to a smooth skin patch in body texture."""
+    """Loft watertight neck bridge with 2D angular-height gradient UV patch and seam-safe UV wrap."""
     ring_b, cx_b, cz_b = _extract_polar_ring_pts(V_body, F_body, y_body_top)
     ring_h, cx_h, cz_h = _extract_polar_ring_pts(V_head, F_head, y_head_bot)
 
     b_res = _resample_ring_by_angle(ring_b, cx_b, cz_b, n_samples)
     h_res = _resample_ring_by_angle(ring_h, cx_h, cz_h, n_samples)
+
+    theta_q = np.linspace(-math.pi, math.pi, n_samples, endpoint=False)
+    fwd_w = np.clip(np.sin(theta_q), 0.0, 1.0) ** 1.5
 
     verts_add: list[np.ndarray] = [ring_b]
     b_base = len(V_body)
@@ -291,6 +425,18 @@ def _build_uv_textured_neck_bridge(
         s = t * t * (3.0 - 2.0 * t)
         pts_k = (1.0 - s) * b_res + s * h_res
         pts_k[:, 1] = (1.0 - t) * y_body_top + t * y_head_bot
+        cx_k = float(pts_k[:, 0].mean())
+        cz_k = float(pts_k[:, 2].mean())
+        # Anatomical neck waist tapering (-3.5%) & gentle anterior throat hollowing (-2.5 mm) to eliminate cylinder look
+        dx_k = pts_k[:, 0] - cx_k
+        dz_k = pts_k[:, 2] - cz_k
+        rad_k = np.hypot(dx_k, dz_k)
+        waist_scale = 1.0 - 0.035 * math.sin(math.pi * t)
+        throat_hollow = 0.0025 * math.sin(math.pi * (t ** 0.7)) * fwd_w
+        rad_new = np.maximum(rad_k * waist_scale - throat_hollow, 0.015)
+        r_fac = rad_new / np.maximum(rad_k, 1e-8)
+        pts_k[:, 0] = cx_k + dx_k * r_fac
+        pts_k[:, 2] = cz_k + dz_k * r_fac
         cx_k = float(pts_k[:, 0].mean())
         cz_k = float(pts_k[:, 2].mean())
         verts_add.append(pts_k)
@@ -328,29 +474,113 @@ def _build_uv_textured_neck_bridge(
     inv_b = np.sum(fn_b * rad_b, axis=1) < 0.0
     if np.any(inv_b):
         F_bridge[inv_b] = F_bridge[inv_b][:, [0, 2, 1]]
-    F_merged = np.vstack([F_body, F_bridge])
 
-    # Paint a clean smooth neck-skin patch inside an unused UV gutter of body_tex_rgb
+    # Sample actual directional RGB rings along body bottom cut and head top cut
+    body_cols = _sample_uv_colors(uv_body, body_tex_rgb)
+    body_rim_m = V_body[:, 1] >= (y_body_top - 0.015)
+    c_bot_raw = _sample_ring_tex_colors(b_res, V_body[body_rim_m], body_cols[body_rim_m], skin_rgb, k_nn=10)
+    c_bot = _periodic_gaussian_smooth_rgb(c_bot_raw, sigma=1.8)
+
+    if uv_head is not None and head_tex_rgb is not None:
+        head_cols = _sample_uv_colors(uv_head, head_tex_rgb)
+        head_rim_m = V_head[:, 1] <= (y_head_bot + 0.016)
+        skin_rim_m = head_rim_m & (head_cols[:, 0] > head_cols[:, 2] + 6.0) & (head_cols.mean(axis=1) > 78.0)
+        c_top_all = _sample_ring_tex_colors(h_res, V_head[head_rim_m], head_cols[head_rim_m], skin_rgb, k_nn=10)
+        if int(skin_rim_m.sum()) >= 15:
+            c_top_skin = _sample_ring_tex_colors(h_res, V_head[skin_rim_m], head_cols[skin_rim_m], skin_rgb, k_nn=10)
+            front_side = h_res[:, 2] > -0.025
+            c_top_raw = np.where(front_side[:, None], c_top_skin, c_top_all)
+        else:
+            c_top_raw = c_top_all
+        # Smooth strongly across back hairline transition so dark nape hair blends cleanly without jagged edges
+        c_top = _periodic_gaussian_smooth_rgb(c_top_raw, sigma=2.2)
+    else:
+        c_top = np.tile(skin_rgb[None, :], (n_samples, 1))
+
+    # Paint a 2D (theta x height) smooth gradient patch in an unused UV gutter of body_tex_rgb
     th, tw = body_tex_rgb.shape[:2]
     tex_out = body_tex_rgb.copy()
+    empty_loc = None
     patch_px = 64
-    empty_loc = _find_empty_uv_patch(uv_body, F_body, th, tw, patch_px=patch_px)
-    if empty_loc is not None:
-        py0, px0 = empty_loc
-        # Gentle vertical & cylindrical shading across the bridge
-        rng = np.random.default_rng(42)
-        noise = rng.normal(0.0, 1.4, size=(patch_px, patch_px, 3))
-        yy = np.linspace(-1.0, 1.0, patch_px)[:, None, None]
-        tile = np.clip(skin_rgb[None, None, :] * (1.0 - 0.03 * np.abs(yy)) + noise, 0.0, 255.0)
-        tex_out[py0:py0 + patch_px, px0:px0 + patch_px] = tile
-        uv_center = np.array([(px0 + patch_px * 0.5) / tw, 1.0 - (py0 + patch_px * 0.5) / th], dtype=np.float64)
-    else:
-        # Fallback: sample existing neck skin UV coordinate on clipped body
-        near_ring = V_body[:, 1] >= (y_body_top - 0.015)
-        uv_center = np.median(uv_body[near_ring], axis=0) if np.any(near_ring) else np.array([0.5, 0.5])
+    for cand_px in (128, 96, 64):
+        loc = _find_empty_uv_patch(uv_body, F_body, th, tw, patch_px=cand_px)
+        if loc is not None:
+            empty_loc = loc
+            patch_px = cand_px
+            break
 
     n_added = len(V_merged) - len(V_body)
-    uv_added = np.tile(uv_center[None, :], (n_added, 1))
+    if empty_loc is not None:
+        py0, px0 = empty_loc
+        pad_y = 4
+        # Reserve wrap margin left & right so seam-crossing triangles extending slightly beyond u_norm=1 stay clean
+        wrap_px = max(8, patch_px // 10)
+        h_eff = patch_px - 2 * pad_y
+        w_eff = patch_px - 2 * wrap_px
+        u_cols = (np.arange(patch_px, dtype=np.float64) - wrap_px) / float(w_eff)  # wraps 0..1 across [wrap_px, patch_px-wrap_px]
+        ang_grid = u_cols * float(n_samples)
+        c_bot_grid = np.empty((patch_px, 3), dtype=np.float64)
+        c_top_grid = np.empty((patch_px, 3), dtype=np.float64)
+        idx_ext = np.concatenate([np.arange(n_samples) - n_samples, np.arange(n_samples), np.arange(n_samples) + n_samples])
+        c_bot_ext = np.concatenate([c_bot, c_bot, c_bot], axis=0)
+        c_top_ext = np.concatenate([c_top, c_top, c_top], axis=0)
+        for ch in range(3):
+            c_bot_grid[:, ch] = np.interp(ang_grid, idx_ext, c_bot_ext[:, ch])
+            c_top_grid[:, ch] = np.interp(ang_grid, idx_ext, c_top_ext[:, ch])
+
+        t_rows = np.clip(1.0 - (np.arange(patch_px, dtype=np.float64) - pad_y) / max(float(h_eff - 1), 1.0), 0.0, 1.0)
+        s_rows = t_rows * t_rows * (3.0 - 2.0 * t_rows)
+        tile = (1.0 - s_rows[:, None, None]) * c_bot_grid[None, :, :] + s_rows[:, None, None] * c_top_grid[None, :, :]
+        rng = np.random.default_rng(42)
+        tile = np.clip(tile + rng.normal(0.0, 1.2, size=(patch_px, patch_px, 3)), 0.0, 255.0)
+        tex_out[py0:py0 + patch_px, px0:px0 + patch_px] = tile
+
+        # Assign normalized angular coordinate u_norm in [0, 1) and height fraction t in [0, 1] per bridge vertex
+        y_span = max(y_head_bot - y_body_top, 1e-6)
+        v_bridge = V_merged[b_base:]
+        t_v = np.clip((v_bridge[:, 1] - y_body_top) / y_span, 0.0, 1.0)
+        cx_v = (1.0 - t_v) * cx_b + t_v * cx_h
+        cz_v = (1.0 - t_v) * cz_b + t_v * cz_h
+        theta_v = np.arctan2(v_bridge[:, 2] - cz_v, v_bridge[:, 0] - cx_v)
+        u_norm = (theta_v + math.pi) / (2.0 * math.pi)
+
+        # Split seam-crossing triangles at theta=+-pi so no triangle wraps backward across the UV chart
+        extra_pts: list[np.ndarray] = []
+        extra_u: list[float] = []
+        extra_t: list[float] = []
+        seam_cache: dict[int, int] = {}
+        f_list = F_bridge.tolist()
+        for fi, tri in enumerate(f_list):
+            lu = [int(idx - b_base) for idx in tri]
+            un = [float(u_norm[li]) for li in lu]
+            if max(un) - min(un) > 0.5:
+                for corner in range(3):
+                    if un[corner] < 0.5:
+                        orig_vi = int(tri[corner])
+                        dup_vi = seam_cache.get(orig_vi)
+                        if dup_vi is None:
+                            dup_vi = len(V_merged) + len(extra_pts)
+                            seam_cache[orig_vi] = dup_vi
+                            extra_pts.append(V_merged[orig_vi].copy())
+                            extra_u.append(float(u_norm[lu[corner]]) + 1.0)
+                            extra_t.append(float(t_v[lu[corner]]))
+                        f_list[fi][corner] = dup_vi
+        F_bridge = np.array(f_list, dtype=np.int64)
+        if extra_pts:
+            V_merged = np.vstack([V_merged, np.array(extra_pts, dtype=np.float64)])
+            u_norm = np.concatenate([u_norm, np.array(extra_u, dtype=np.float64)])
+            t_v = np.concatenate([t_v, np.array(extra_t, dtype=np.float64)])
+
+        uv_added = np.column_stack([
+            (px0 + wrap_px + u_norm * w_eff) / float(tw),
+            1.0 - (py0 + pad_y + (1.0 - t_v) * float(h_eff - 1)) / float(th),
+        ])
+    else:
+        near_ring = V_body[:, 1] >= (y_body_top - 0.015)
+        uv_center = np.median(uv_body[near_ring], axis=0) if np.any(near_ring) else np.array([0.5, 0.5])
+        uv_added = np.tile(uv_center[None, :], (n_added, 1))
+
+    F_merged = np.vstack([F_body, F_bridge])
     uv_merged = np.vstack([uv_body, uv_added])
     return V_merged, F_merged, uv_merged, tex_out
 
@@ -362,11 +592,11 @@ def _harmonize_body_skin_tone(
     body_tex: np.ndarray,
     target_skin_rgb: np.ndarray,
     y_body_top: float,
+    neck_skin_rgb: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Nudge exposed skin (upper neck rim + forearms/hands) gently toward the 2DGS facial tone."""
+    """Nudge exposed skin (upper neck rim + forearms/hands) gently toward the 2DGS skin tone."""
     out = body_tex.copy()
     th, tw = out.shape[:2]
-    # Identify triangles on bare neck rim + exposed arms/hands (avoid dark navy T-shirt and pants)
     tri_v = V_body[F_body]
     tri_y = tri_v[:, :, 1].mean(axis=1)
     tri_x = np.abs(tri_v[:, :, 0]).mean(axis=1)
@@ -376,14 +606,18 @@ def _harmonize_body_skin_tone(
     tri_col = out[ty, tx]
 
     is_skin_col = (tri_col[:, 0] > tri_col[:, 2] + 10.0) & (tri_col.mean(axis=1) > 75.0)
-    is_neck_rim = (tri_y >= y_body_top - 0.045) & (tri_x < 0.14) & is_skin_col
+    is_neck_rim = (tri_y >= y_body_top - 0.055) & (tri_x < 0.14) & is_skin_col
     is_arm = (tri_y >= 0.70) & (tri_y <= 1.22) & (tri_x > 0.19) & is_skin_col
 
-    for mask_sel, strength in ((is_neck_rim, 0.92), (is_arm, 0.45)):
+    neck_target = neck_skin_rgb if neck_skin_rgb is not None else target_skin_rgb
+    for mask_sel, strength, tgt, lo_r, hi_r in (
+        (is_neck_rim, 0.96, neck_target, 0.68, 1.42),
+        (is_arm, 0.55, target_skin_rgb, 0.84, 1.38),
+    ):
         if not np.any(mask_sel):
             continue
         cur_med = np.median(tri_col[mask_sel], axis=0)
-        ratio = np.clip(target_skin_rgb / np.maximum(cur_med, 24.0), 0.72, 1.45)
+        ratio = np.clip(tgt / np.maximum(cur_med, 24.0), lo_r, hi_r)
         rm = _rasterize_tri_mask(uv_body, F_body, mask_sel, th, tw)
         alpha = np.clip(_blur_2d(_dilate_mask(rm, 4).astype(np.float64), iters=4), 0.0, 1.0) * strength
         shifted = np.clip(out * ratio[None, None, :], 0.0, 255.0)
@@ -437,13 +671,68 @@ def _render_preview_views(
     canvas.save(str(out_png), quality=92)
 
 
+def _compute_welded_smooth_normals(V: np.ndarray, F: np.ndarray) -> np.ndarray:
+    """Compute smooth vertex normals aggregated by quantized 3D position so UV-split rings have zero shading creases."""
+    if len(V) == 0 or len(F) == 0:
+        return np.zeros_like(V, dtype=np.float64)
+    p0 = V[F[:, 0]]
+    p1 = V[F[:, 1]]
+    p2 = V[F[:, 2]]
+    fn = np.cross(p1 - p0, p2 - p0)
+    quant = np.rint(V * 1e5).astype(np.int64)
+    _, inv = np.unique(quant, axis=0, return_inverse=True)
+    n_groups = int(inv.max()) + 1
+    acc = np.zeros((n_groups, 3), dtype=np.float64)
+    for c in range(3):
+        np.add.at(acc, inv[F[:, c]], fn)
+    acc /= np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-12)
+    return acc[inv]
+
+
+def _smooth_crown_spikes(V: np.ndarray, F: np.ndarray, crown_band_m: float = 0.022, iters: int = 3) -> np.ndarray:
+    """Gently smooth tiny spiky wisps within the top crown band on welded positions so UV seams never tear."""
+    out = V.copy()
+    y_top = float(out[:, 1].max())
+    top_mask = out[:, 1] > (y_top - crown_band_m)
+    if not np.any(top_mask):
+        return out
+    # Weld coincident UV-split vertices so smoothing moves seam pairs identically without tearing holes
+    quant = np.rint(out * 1e5).astype(np.int64)
+    _, inv = np.unique(quant, axis=0, return_inverse=True)
+    n_g = int(inv.max()) + 1
+    pos_g = np.zeros((n_g, 3), dtype=np.float64)
+    cnt_g = np.zeros(n_g, dtype=np.float64)
+    np.add.at(pos_g, inv, out)
+    np.add.at(cnt_g, inv, 1.0)
+    pos_g /= np.maximum(cnt_g[:, None], 1.0)
+
+    F_w = inv[F]
+    raw_edges = np.vstack([F_w[:, [0, 1]], F_w[:, [1, 2]], F_w[:, [2, 0]], F_w[:, [1, 0]], F_w[:, [2, 1]], F_w[:, [0, 2]]])
+    edges = np.unique(raw_edges[raw_edges[:, 0] != raw_edges[:, 1]], axis=0)
+    adj_sum = np.zeros_like(pos_g)
+    adj_cnt = np.zeros(n_g, dtype=np.float64)
+    for _ in range(iters):
+        adj_sum.fill(0.0)
+        adj_cnt.fill(0.0)
+        np.add.at(adj_sum, edges[:, 0], pos_g[edges[:, 1]])
+        np.add.at(adj_cnt, edges[:, 0], 1.0)
+        avg = adj_sum / np.maximum(adj_cnt[:, None], 1.0)
+        blend = np.clip((pos_g[:, 1] - (y_top - crown_band_m)) / max(crown_band_m, 1e-4), 0.0, 1.0)[:, None] * 0.55
+        pos_g = pos_g * (1.0 - blend) + avg * blend
+    return pos_g[inv]
+
+
 def graft_upperbody_scan_to_standing(
     upperbody_glb: Path,
     standing_person_glb: Path,
     output_glb: Path,
     preview_png: Path | None = None,
-    y_body_top: float = 1.406,
-    y_head_bot_target: float = 1.422,
+    y_body_top: float = 1.415,
+    y_head_bot_target: float = 1.428,
+    apply_dehaze: bool = True,
+    refined_poses_path: Path | None = None,
+    anchors_json_path: Path | None = None,
+    max_normal_size: int = 2048,
 ) -> dict:
     """Execute end-to-end 2DGS real head-to-body graft and export clean Filament-safe GLB."""
     scan_tm = trimesh.load(str(upperbody_glb), force="mesh", process=False)
@@ -455,8 +744,10 @@ def graft_upperbody_scan_to_standing(
     mat_scan = scan_tm.visual.material
     tex_scan_raw = np.asarray(mat_scan.baseColorTexture.convert("RGB"), dtype=np.float64)
     norm_scan_img = mat_scan.normalTexture.convert("RGB") if getattr(mat_scan, "normalTexture", None) is not None else None
+    if norm_scan_img is not None and max_normal_size > 0 and max(norm_scan_img.size) > max_normal_size:
+        norm_scan_img = norm_scan_img.resize((max_normal_size, max_normal_size), Image.Resampling.LANCZOS)
 
-    tex_scan_clean = _subtle_dehaze_head_albedo(tex_scan_raw)
+    tex_scan_clean = _subtle_dehaze_head_albedo(tex_scan_raw) if apply_dehaze else np.clip(tex_scan_raw, 0.0, 255.0)
 
     V_person = np.asarray(body_tm.vertices, dtype=np.float64)
     F_person = np.asarray(body_tm.faces, dtype=np.int64)
@@ -466,7 +757,13 @@ def graft_upperbody_scan_to_standing(
     norm_body_img = mat_body.normalTexture.convert("RGB") if getattr(mat_body, "normalTexture", None) is not None else None
 
     # 1) Canonicalize & ICP-align 2DGS scan head onto person-001 standing head
-    V_scan_canon, _ = canonicalize_upperbody_scan(V_scan_raw, uv_scan_raw, tex_scan_clean)
+    V_scan_canon, _ = canonicalize_upperbody_scan(
+        V_scan_raw,
+        uv_scan_raw,
+        tex_scan_clean,
+        refined_poses_path=refined_poses_path,
+        anchors_json_path=anchors_json_path,
+    )
     V_scan_aligned, y_head_bot, align_meta = detect_collar_and_fit_to_person(
         V_scan_canon,
         uv_scan_raw,
@@ -476,11 +773,15 @@ def graft_upperbody_scan_to_standing(
         y_head_bot_target=y_head_bot_target,
     )
 
-    # 2) Clip head+bare-neck cleanly above collar and keep main head component
+    # 2) Clip head+bare-neck cleanly above collar, keep main head component, and smooth top hair wisps
     V_head, F_head, uv_head, _ = _clip_mesh_y_plane(
         V_scan_aligned, F_scan_raw, uv_scan_raw, y_head_bot, keep_above=True,
     )
     V_head, F_head, uv_head, _ = _keep_largest_component(V_head, F_head, uv_head)
+    V_head = _smooth_crown_spikes(V_head, F_head, crown_band_m=0.022, iters=3)
+
+    if not apply_dehaze:
+        tex_scan_clean = _natural_tone_balance_head_albedo(tex_scan_clean, V_head, uv_head, y_head_bot)
 
     # Sample lit facial cheek skin from the cropped 2DGS head
     head_cols = _sample_uv_colors(uv_head, tex_scan_clean)
@@ -502,7 +803,7 @@ def graft_upperbody_scan_to_standing(
     else:
         sampled_skin = np.array([186.0, 152.0, 130.0], dtype=np.float64)
 
-    # Suppress overhead ceiling specular glare baked onto the top hair crown
+    # Gently soften overhead ceiling specular glare on the top hair crown while preserving natural sheen
     head_crown_y = float(V_head[:, 1].max())
     hair_dark = head_cols[(V_head[:, 1] > head_crown_y - 0.09) & (head_cols.mean(axis=1) > 10.0) & (head_cols.mean(axis=1) < 82.0)]
     hair_tone = np.median(hair_dark, axis=0) if len(hair_dark) > 20 else np.array([38.0, 36.0, 40.0])
@@ -513,36 +814,40 @@ def graft_upperbody_scan_to_standing(
     )
     if np.any(glare_tris):
         gl_mask = _rasterize_tri_mask(uv_head, F_head, glare_tris, tex_scan_clean.shape[0], tex_scan_clean.shape[1])
-        gl_a = np.clip(_blur_2d(_dilate_mask(gl_mask, 2).astype(np.float64), iters=2), 0.0, 1.0) * 0.88
+        gl_a = np.clip(_blur_2d(_dilate_mask(gl_mask, 2).astype(np.float64), iters=2), 0.0, 1.0) * 0.42
         tex_scan_clean = np.clip(
             tex_scan_clean * (1.0 - gl_a[:, :, None]) + hair_tone[None, None, :] * gl_a[:, :, None],
             0.0,
             255.0,
         )
 
-    # Smoothly harmonize bottom 1.8 cm neck rim of head albedo toward neck-matched skin tone
-    neck_ring_m = (V_head[:, 1] >= y_head_bot) & (V_head[:, 1] <= y_head_bot + 0.025) & (head_cols[:, 0] > head_cols[:, 2] + 8.0)
-    bridge_skin = (
-        np.median(head_cols[neck_ring_m], axis=0) * 0.55 + sampled_skin * 0.45
-        if int(neck_ring_m.sum()) > 15
+    # Preserve 4K head's genuine lower-neck skin shading and match standing body neck tone to it
+    head_neck_front_m = (
+        (V_head[:, 1] >= y_head_bot)
+        & (V_head[:, 1] <= y_head_bot + 0.025)
+        & (V_head[:, 2] > 0.0)
+        & (np.abs(V_head[:, 0]) < 0.055)
+        & (head_cols[:, 0] > head_cols[:, 2] + 8.0)
+    )
+    head_neck_front_skin = (
+        np.median(head_cols[head_neck_front_m], axis=0)
+        if int(head_neck_front_m.sum()) > 12
         else sampled_skin
     )
+    body_neck_target = head_neck_front_skin * 0.55 + sampled_skin * 0.45
 
-    th_h, tw_h = tex_scan_clean.shape[:2]
-    rim_tris = V_head[F_head, 1].min(axis=1) < (y_head_bot + 0.018)
-    if np.any(rim_tris):
-        rim_mask = _rasterize_tri_mask(uv_head, F_head, rim_tris, th_h, tw_h)
-        rim_a = np.clip(_blur_2d(_dilate_mask(rim_mask, 3).astype(np.float64), iters=3), 0.0, 1.0) * 0.78
-        tex_scan_clean = np.clip(
-            tex_scan_clean * (1.0 - rim_a[:, :, None]) + bridge_skin[None, None, :] * rim_a[:, :, None],
-            0.0,
-            255.0,
-        )
-
-    # 3) Clip body below y_body_top, harmonize exposed skin, and build seamless UV-textured neck bridge
+    # 3) Clip body below y_body_top, harmonize exposed skin, and build seamless 2D-gradient neck bridge
     V_body, F_body, uv_body, _ = _clip_mesh_y_plane(V_person, F_person, uv_person, y_body_top, keep_above=False)
     V_body, F_body, uv_body, _ = _keep_largest_component(V_body, F_body, uv_body)
-    tex_body_harm = _harmonize_body_skin_tone(V_body, F_body, uv_body, tex_body_raw, bridge_skin, y_body_top)
+    tex_body_harm = _harmonize_body_skin_tone(
+        V_body,
+        F_body,
+        uv_body,
+        tex_body_raw,
+        sampled_skin,
+        y_body_top,
+        neck_skin_rgb=body_neck_target,
+    )
     V_body_br, F_body_br, uv_body_br, tex_body_final = _build_uv_textured_neck_bridge(
         V_body,
         F_body,
@@ -550,14 +855,16 @@ def graft_upperbody_scan_to_standing(
         tex_body_harm,
         V_head,
         F_head,
+        skin_rgb=body_neck_target,
         y_body_top=y_body_top,
         y_head_bot=y_head_bot,
-        skin_rgb=bridge_skin,
+        uv_head=uv_head,
+        head_tex_rgb=tex_scan_clean,
     )
 
-    # 4) Compute smooth vertex normals and match cross-seam ring normals between body+bridge & head
-    n_body = _compute_smooth_normals(V_body_br, F_body_br)
-    n_head = _compute_smooth_normals(V_head, F_head)
+    # 4) Compute welded smooth vertex normals and match cross-seam ring normals between body+bridge & head
+    n_body = _compute_welded_smooth_normals(V_body_br, F_body_br)
+    n_head = _compute_welded_smooth_normals(V_head, F_head)
     b_seam = np.abs(V_body_br[:, 1] - y_head_bot) < 2.5e-3
     h_seam = np.abs(V_head[:, 1] - y_head_bot) < 2.5e-3
     if np.any(b_seam) and np.any(h_seam):
@@ -659,6 +966,29 @@ def main() -> int:
         type=Path,
         default=REPO_ROOT / "outputs" / "fullbody-2dgs-v4" / "renders" / "person_2dgs_6views.png",
     )
+    parser.add_argument(
+        "--no-dehaze",
+        action="store_true",
+        help="Skip corridor haze floor subtraction when input 2DGS scan is already cleanly lit",
+    )
+    parser.add_argument(
+        "--refined-poses",
+        type=Path,
+        default=None,
+        help="Optional 2dgs_out/refined_poses.json for exact camera-up orientation",
+    )
+    parser.add_argument(
+        "--anchors-json",
+        type=Path,
+        default=None,
+        help="Optional priors/auto_anchors.json containing ref_stem for exact +Z frontal lock",
+    )
+    parser.add_argument(
+        "--max-normal-size",
+        type=int,
+        default=2048,
+        help="Downscale tangent normal map if larger (keeps 4096 albedo sharp while bounding GLB size)",
+    )
     args = parser.parse_args()
 
     meta = graft_upperbody_scan_to_standing(
@@ -666,6 +996,10 @@ def main() -> int:
         standing_person_glb=args.standing_glb,
         output_glb=args.output_glb,
         preview_png=args.preview_png,
+        apply_dehaze=not args.no_dehaze,
+        refined_poses_path=args.refined_poses,
+        anchors_json_path=args.anchors_json,
+        max_normal_size=args.max_normal_size,
     )
     print(json.dumps(meta, ensure_ascii=False, indent=2))
     return 0

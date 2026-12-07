@@ -74,11 +74,51 @@ def _paint_patch(tex: np.ndarray, u: float, v: float, target: np.ndarray,
     return int(alpha.size)
 
 
+def _despill_cyan_navy(tex: np.ndarray, strength: float = 0.92) -> tuple[np.ndarray, int]:
+    """Correct cyan/greenish projection spill on navy fabrics back toward neutral navy while preserving fold shading."""
+    r = tex[:, :, 0]
+    g = tex[:, :, 1]
+    b = tex[:, :, 2]
+    excess = g - r
+    w = np.clip((excess - 0.035) / 0.06, 0.0, 1.0) * np.clip((b - r - 0.025) / 0.05, 0.0, 1.0) * np.clip((b - 0.08) / 0.12, 0.0, 1.0)
+    # Feather mask smoothly via 3x3 box passes to avoid hard region edges
+    for _ in range(3):
+        p = np.pad(w, 1, mode="edge")
+        w = (p[:-2, :-2] + p[:-2, 1:-1] + p[:-2, 2:] + p[1:-1, :-2] + p[1:-1, 1:-1] + p[1:-1, 2:] + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:]) / 9.0
+    w = np.clip(w * float(strength), 0.0, 1.0)
+    mask_px = int((w > 0.05).sum())
+    if mask_px == 0:
+        return tex, 0
+    # Match healthy navy R:G:B proportions (~0.67 : 0.80 : 1.00) and keep perceived luminance intact
+    lum_old = 0.299 * r + 0.587 * g + 0.114 * b
+    r_tgt = np.maximum(r, 0.67 * b)
+    g_tgt = np.minimum(g, 0.80 * b + 0.015)
+    b_tgt = b
+    lum_new = np.maximum(0.299 * r_tgt + 0.587 * g_tgt + 0.114 * b_tgt, 1e-6)
+    scale = np.clip(lum_old / lum_new, 0.82, 1.12)
+    tgt_rgb = np.stack([r_tgt * scale, g_tgt * scale, b_tgt * scale], axis=-1)
+    out = np.clip(tex * (1.0 - w[:, :, None]) + tgt_rgb * w[:, :, None], 0.0, 1.0)
+    return out, mask_px
+
+
 def fix(path: Path, out: Path, limit: float = LIMIT,
         radius_px: int = 5, strength: float = 0.9, passes: int = 2,
-        image_format: str = "png", jpeg_quality: int = 92) -> dict:
+        image_format: str = "png", jpeg_quality: int = 92,
+        despill_cyan: bool = False) -> dict:
     m = _load_mesh(path)
     V, UV, F, C, tex_ids, tex_cache = m["V"], m["UV"], m["F"], m["C"], m["tex_ids"], m["tex_cache"]
+    despill_pixels = 0
+    if despill_cyan:
+        for tid, tex in list(tex_cache.items()):
+            if tid is not None and tid >= 0 and tex is not None:
+                fixed_tex, px_n = _despill_cyan_navy(tex)
+                tex_cache[tid] = fixed_tex
+                despill_pixels += px_n
+        for tid, tex in tex_cache.items():
+            sel = tex_ids == tid
+            if sel.any() and tex is not None:
+                C[sel] = sample_bilinear(tex, UV[sel])
+
     _, _, inv = weld_positions(V, F)
 
     order = np.argsort(inv, kind="stable")
@@ -159,7 +199,8 @@ def fix(path: Path, out: Path, limit: float = LIMIT,
         f.write(bytes(bin_out))
 
     return dict(input=str(path), output=str(out), groups_touched=fixed_groups,
-                pixels_edited=int(edits), radius_px=radius_px, strength=strength,
+                pixels_edited=int(edits), despill_pixels=int(despill_pixels),
+                radius_px=radius_px, strength=strength,
                 passes=passes, output_bytes=total)
 
 
@@ -173,9 +214,10 @@ def main(argv=None):
     ap.add_argument("--passes", type=int, default=2)
     ap.add_argument("--format", choices=("png", "jpeg", "pngq"), default="png")
     ap.add_argument("--quality", type=int, default=95)
+    ap.add_argument("--despill-cyan", action="store_true", help="修复藏青布料偏青绿投影色带")
     args = ap.parse_args(argv)
     print(json.dumps(fix(args.glb, args.out, args.limit, args.radius, args.strength,
-                        args.passes, args.format, args.quality),
+                        args.passes, args.format, args.quality, args.despill_cyan),
                      ensure_ascii=False, indent=2))
     return 0
 
