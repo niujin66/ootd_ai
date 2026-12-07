@@ -157,48 +157,55 @@ fun WardrobeScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("数字衣橱", style = MaterialTheme.typography.headlineMedium, color = OotdInk)
-                Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = if (allGarments.isNotEmpty()) "共 ${allGarments.size} 件成衣 · 支持上传个人衣物与模型" else "正在整理衣橱…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OotdInkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "数字衣橱",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = OotdInk,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = { showUploadDialog = true },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
-                ) {
-                    Text("+ 上传", style = MaterialTheme.typography.labelLarge)
-                }
-                OutlinedButton(
-                    onClick = onSyncRemote,
-                    enabled = !syncing,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, OotdHairlineStrong),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    if (syncing) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = OotdInk)
-                        Spacer(Modifier.width(5.dp))
-                        Text("同步中")
-                    } else {
-                        Text("同步", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { showUploadDialog = true },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
+                    ) {
+                        Text("+ 上传", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(
+                        onClick = onSyncRemote,
+                        enabled = !syncing,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, OotdHairlineStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        if (syncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = OotdInk)
+                            Spacer(Modifier.width(5.dp))
+                            Text("同步中")
+                        } else {
+                            Text("同步", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
+            Text(
+                text = if (allGarments.isNotEmpty()) "共 ${allGarments.size} 件成衣 · 支持上传个人衣物与模型" else "正在整理衣橱…",
+                style = MaterialTheme.typography.bodySmall,
+                color = OotdInkMuted,
+                maxLines = 2
+            )
         }
 
         if (!syncMessage.isNullOrBlank()) {
@@ -397,47 +404,42 @@ private fun GarmentWardrobeCard(
 
             Column(
                 modifier = Modifier.padding(11.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(meta.primaryColorArgb))
-                                .border(0.8.dp, OotdHairlineStrong, CircleShape)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = meta.shortName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = OotdInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(meta.primaryColorArgb))
+                            .border(0.8.dp, OotdHairlineStrong, CircleShape)
+                    )
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = meta.styleTag,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OotdInkSubtle,
-                        maxLines = 1
+                        text = meta.shortName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OotdInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Text(
+                    text = meta.styleTag,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OotdInkSubtle,
+                    maxLines = 1
+                )
 
                 Text(
                     text = meta.fabricNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = OotdInkMuted,
-                    maxLines = 1,
+                    minLines = 2,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 

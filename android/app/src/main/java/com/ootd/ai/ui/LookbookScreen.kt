@@ -71,29 +71,37 @@ fun LookbookScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("搭配灵感集", style = MaterialTheme.typography.headlineMedium, color = OotdInk)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "试衣间点击收藏即可保存个人造型（共 ${outfits.size} 套）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OotdInkMuted
-                )
-            }
-            OutlinedButton(
-                onClick = onEnterTryOn,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, OotdHairlineStrong),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("+ 新建搭配", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "搭配灵感集",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = OotdInk,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onEnterTryOn,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, OotdHairlineStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
+                ) {
+                    Text("+ 新建搭配", style = MaterialTheme.typography.labelLarge)
+                }
             }
+            Text(
+                text = "试衣间点击收藏即可保存个人造型（共 ${outfits.size} 套）",
+                style = MaterialTheme.typography.bodySmall,
+                color = OotdInkMuted
+            )
         }
 
         outfits.forEach { outfit ->

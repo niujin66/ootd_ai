@@ -1,8 +1,11 @@
 package com.ootd.ai
 
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,6 +130,28 @@ private fun OotdAppRoot() {
 
     LaunchedEffect(Unit) {
         refreshShellSnapshot()
+    }
+
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    BackHandler {
+        when {
+            route !is AppRoute.MainShell -> {
+                route = AppRoute.MainShell
+                refreshShellSnapshot()
+            }
+            currentTab != MainTab.HOME -> {
+                currentTab = MainTab.HOME
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "再按一次返回退出衣序", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     fun syncRemoteFromShell() {

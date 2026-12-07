@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,19 +76,20 @@ fun HomeScreen(
         activeAssets?.garments?.associateBy { it.assetId }.orEmpty()
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. 极简画廊报头栏
+            // 1. 极简画廊报头栏（移除重复按钮，仅保留品牌字标与衣橱快捷入口）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -120,96 +122,94 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onEnterCaptureGuide,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, OotdHairlineStrong),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = OotdPaper,
-                        contentColor = OotdInk
-                    )
-                ) {
-                    OotdScanIcon(tint = OotdInk, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("3D 采集", style = MaterialTheme.typography.labelLarge)
-                }
+                Text(
+                    text = "衣橱 $garmentCount 件 ›",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = OotdInkMuted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenWardrobe)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
 
-            // 2. Hero 纯白画廊杂志卡（内嵌 3 列真实 3D 成衣抠图预览）
+            // 2. Hero 主体精选卡：突出 3D 成衣质感，整卡可点击直达这套三件叠穿
             Surface(
                 color = OotdPaper,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, OotdHairline),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable {
+                        onLaunchTryOnWithConfig(
+                            TryOnLaunchConfig(
+                                initialScene = "上班",
+                                initialPreference = "优先浅色",
+                                autoRecommend = false,
+                                initialGarmentIds = heroGarmentIds,
+                                openAiTab = false
+                            )
+                        )
+                    }
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text(
+                            text = "今日精选叠穿",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = OotdInk
+                        )
                         Surface(
                             color = OotdLinen,
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = "LOOKBOOK · 今日精选",
+                                text = "360° 立体试穿",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = OotdInk,
+                                color = OotdInkMuted,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                        Text(
-                            text = "$garmentCount 件成衣 · $savedLookCount 套灵感",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = OotdInkSubtle
-                        )
                     }
 
-                    Text(
-                        text = "立体试衣工作室已就绪",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = OotdInk
-                    )
-                    Text(
-                        text = "内搭、外套与下装自由叠穿搭配，360° 环视面料质感与垂坠廓形，一键匹配日常通勤造型。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = OotdInkMuted
-                    )
-
-                    // 3 列真实 3D 离屏棚拍单品缩略图预览
+                    // 3 列大画幅 3D 离屏棚拍单品缩略图（视觉核心主体）
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         heroGarmentIds.forEach { gid ->
                             val option = garmentsById[gid] ?: GarmentOption(gid, gid, "")
                             val meta = GarmentUiCatalog.resolveVisualMeta(option)
                             Surface(
                                 color = OotdLinen,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                    modifier = Modifier.padding(8.dp)
                                 ) {
                                     GarmentThumbnailWell(
                                         assetId = gid,
                                         meta = meta,
-                                        imagePadding = 2.dp,
-                                        modifier = Modifier.size(64.dp)
+                                        imagePadding = 6.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.95f)
                                     )
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = meta.miniName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = OotdInkMuted,
+                                        color = OotdInk,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -218,46 +218,25 @@ fun HomeScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onEnterTryOn,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = OotdInk,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp)
-                        ) {
-                            OotdCube3DIcon(tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text("进入 3D 试衣", fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenWardrobe,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, OotdHairlineStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = OotdPaper,
-                                contentColor = OotdInk
-                            ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            modifier = Modifier.heightIn(min = 46.dp)
-                        ) {
-                            Text("逛衣橱", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
+                    Text(
+                        text = "点击卡片即刻试穿这套三件叠穿 · 已收录 $savedLookCount 套灵感造型",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OotdInkSubtle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            // 3. 今日场景一键搭配（2×2 纯白杂志卡片网格）
+            // 3. 场景速搭（紧凑 2×2 网格，首屏完整呈现）
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column {
-                    Text("今日场景 · 一键试穿", style = MaterialTheme.typography.titleLarge, color = OotdInk)
-                    Text("轻点场合卡片，直接试穿整套精选搭配", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("场景速搭", style = MaterialTheme.typography.titleMedium, color = OotdInk)
+                    Text("一键换装", style = MaterialTheme.typography.labelSmall, color = OotdInkSubtle)
                 }
 
                 val rows = GarmentUiCatalog.OCCASION_PRESETS.chunked(2)
@@ -287,7 +266,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4. 三步使用引导卡（满足 #27）
+            // 4. 三步使用引导卡（紧凑低噪排版，完整保留 #27 引导文案）
             Surface(
                 color = OotdPaper,
                 shape = RoundedCornerShape(14.dp),
@@ -295,12 +274,12 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = "三步完成 3D 试衣",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = OotdInk
                     )
                     GuideStep(
@@ -322,10 +301,10 @@ fun HomeScreen(
             }
         }
 
-        // 底部固定主操作栏：保证小屏或 2 倍字号下核心入口始终可达（#27）
+        // 底部实底固定主操作栏：保证小屏或 2 倍字号下核心入口始终可达，且不遮挡场景卡片（#27）
         Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            color = OotdPaper.copy(alpha = 0.96f),
+            modifier = Modifier.fillMaxWidth(),
+            color = OotdPaper,
             border = BorderStroke(1.dp, OotdHairline)
         ) {
             Row(
@@ -357,7 +336,7 @@ fun HomeScreen(
                 ) {
                     OotdCube3DIcon(tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
-                    Text("进入试衣", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("进入 3D 试衣", fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
@@ -374,47 +353,39 @@ private fun OccasionCard(
         color = OotdPaper,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, OotdHairline),
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(preset.accentArgb))
+                Text(
+                    text = preset.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OotdInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    color = OotdLinen,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = "${preset.garmentIds.size} 件搭",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OotdInkMuted,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
+                Text(
+                    text = "${preset.garmentIds.size} 件",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OotdInkSubtle
+                )
             }
-            Text(
-                text = preset.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = OotdInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
             Text(
                 text = preset.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = OotdInkMuted,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -433,16 +404,16 @@ private fun GuideStep(
     ) {
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .background(OotdInk),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = index.toString(),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
-                fontSize = 11.5.sp
+                fontSize = 10.5.sp
             )
         }
         Spacer(Modifier.width(12.dp))
