@@ -96,9 +96,28 @@ person-001 包同步产出：`fullbody-2dgs-v5`，`content_digest 18914f55…`�
 - B：`manifest.person_id = "person-002"`，`catalog_version = "fullbody-2dgs-v5-p2"`；6 件衣物的 `slot/layer/covers_slots` 与 person-001 包完全一致，可直接进 `/v1/persons` 与模特切换器。
 - C：两个包都可直接 `validate_asset_package.py --expected-garments 6`；`check_package_seams.py` 已可作为新的接缝门禁脚本接入。
 
-## 4｜目标 3：新增 4–6 件真衣服（本次未产出，原因与准备）
+## 4｜目标 3：新增 6 件衣物（2 件扫描重建 + 4 件程序化兜底）
 
-**未产出的原因**：`reconstruct_garment_v9.py` 的输入是**实拍 360° 衣物视频 + COLMAP/2DGS 训练**。本轮 `shared-models/` 里只有 `capture-me-v9-head`、`capture-me-upperbody-v9` 与两件旧衣物（hoodie / hanger）的点云权重，**没有 `outer-003/004`、`top-003/004`、`bottom-003/004` 的采集素材**。缺素材时硬造等于伪造资产，所以本次不做。
+**原计划未产出的原因**：`reconstruct_garment_v9.py` 的输入是**实拍 360° 衣物视频 + COLMAP/2DGS 训练**。本轮 `shared-models/` 里只有头/上身扫描与两件旧衣物（hanger / hoodie）的点云权重，没有其余 4 件的采集素材。
+
+**实际交付（尽量做到最好）**：拆成两条来源，`manifest` 里逐件标注：
+
+| id | 来源 | 做法 | 体积 | 三角面 | 离体中位间隙 | 穿模（射线奇偶复核） |
+|---|---|---|---|---|---|---|
+| `top-003` | `2dgs-scan-hanger-v1-reconstructed` | hanger 点云 → Poisson 重建 → 自动定向 → 贴体 | 0.97 MB | 39,996 | 7.1 mm | **0.0%** |
+| `outer-003` | `2dgs-scan-hoodie-v2-reconstructed` | hoodie 点云 → Poisson → 定向 → 贴体 | 1.09 MB | 44,983 | 20.2 mm | **0.0%** |
+| `top-004` | `procedural-template-v5` | 人体面片取样 + 连续外扩 + 立领 + 4 mm 加厚 + 白棉斜纹 | 2.36 MB | 30,199 | 6.8 mm | 0.4% |
+| `outer-004` | `procedural-template-v5` | 同上 + 开襟 V 口 + 6 mm 加厚 + 灰色针织 | 2.49 MB | 30,260 | 20.9 mm | 0.1% |
+| `bottom-003` | `procedural-template-v5` | 腿部面片取样 + 5 mm 加厚 + 卡其帆布 | 2.68 MB | 30,658 | 9.0 mm | 0.4% |
+| `bottom-004` | `procedural-template-v5` | 同上 + 更大外扩 + 炭灰斜纹 | 2.63 MB | 30,642 | 9.2 mm | 0.3% |
+
+- 包：`fullbody-2dgs-v5-g12`（person-001 + 6 基础 + 6 新增 = 13 件），`content_digest 231ee8e0…`，34.44 MB；
+- 门禁：`export_glb_guard check` **13/13 clean**、零扩展；单件均 ≤ 4 MB；
+- 预览：`renders/g12_outer003_*`、`g12_top003_*`、`g12_outer004_*`（各四视角）。
+
+**关键技术点**：扫描件不能用"最近距离推挤"修穿模——最近距离对体内顶点仍为正。改用**从人体轴向外射线重定位**（`conform_to_body.py`）：取同高度的体轴点，沿顶点方向对体表求最外层交点，把顶点放到 `最外层 + 目标间隙`；外扩带 `inner 8–20 mm / bottom 10–28 mm / outerwear 24–55 mm`。修复前后穿模比例：`outer-003 40.4% → 0.0%`、`top-003 16.9% → 0.0%`、其余 9% → ≤0.4%（对照组 v4 合格件 0–4.8%）。
+
+**仍属"尽量做好"而非"扫描直出"**：4 件程序化衣物是人体衍生壳，不是打版裁片；2 件扫描件为了消除穿模做了贴体化，原有的连帽体积/自然褶皱被压平，颜色与表面细节保留。若队长后续提供这 4 件的实拍视频，按 §4 的命令链替换即可，`manifest` 的 `source` 字段可直接改成扫描来源。
 
 **已准备好的部分**（队长视频一到即可跑）：
 
