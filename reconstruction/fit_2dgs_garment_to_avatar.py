@@ -113,11 +113,12 @@ def canonicalize_garment_frame(
 
 
 def _weld_positions(V: np.ndarray, F: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Weld coincident 3D vertices across UV seams so topological ops never tear shells open."""
-    v64 = np.asarray(V, dtype=np.float64)
-    q = np.rint(v64 * 1e5).astype(np.int64)
-    _, first_idx, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
-    return v64[first_idx], inv[np.asarray(F, dtype=np.int64)], inv
+    """兼容包装：真正的实现在 reconstruction/mesh_weld.py（v5 起全管线共用）。
+
+    保留这个名字是为了不破坏已有调用与外部脚本；逻辑只有一份，避免两套实现漂移。
+    """
+    from mesh_weld import weld_positions
+    return weld_positions(V, F)
 
 
 def _enforce_surface_clearance(
