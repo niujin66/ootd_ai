@@ -41,6 +41,11 @@ def main(argv: list[str] | None = None) -> int:
         default=2,
         help="当前版本要求的衣物件数（默认 2）",
     )
+    parser.add_argument(
+        "--seam-gate",
+        action="store_true",
+        help="启用 UV 接缝严格门禁：未闭合接缝/退化面/孤立面记为阻断错误（新导出包应在 CI 打开）",
+    )
     args = parser.parse_args(argv)
 
     package = Path(args.package_dir)
@@ -48,7 +53,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：资产包目录不存在：{package}", file=sys.stderr)
         return EXIT_USAGE
 
-    report = validate_package(package, expected_garments=args.expected_garments)
+    report = validate_package(
+        package,
+        expected_garments=args.expected_garments,
+        seam_strict=args.seam_gate,
+    )
     exit_code = EXIT_VALID if report.ok else EXIT_INVALID
     payload = report.as_dict()
     payload["exit_code"] = exit_code
