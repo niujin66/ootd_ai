@@ -614,6 +614,13 @@ def create_app(
             raise HTTPException(404, f"重建任务不存在：{job_id}")
         return job
 
+    @app.post("/v1/reconstruct/jobs/{job_id}/cancel", dependencies=[Depends(require_auth)])
+    def cancel_reconstruct_job(job_id: str):
+        job = recon_manager.cancel_job(job_id)
+        if job is None:
+            raise HTTPException(404, f"重建任务不存在：{job_id}")
+        return job
+
     return app
 
 

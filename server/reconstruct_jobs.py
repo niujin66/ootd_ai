@@ -34,6 +34,10 @@ except ImportError:
 MAX_VIDEO_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 ALLOWED_RECON_MODES = ("garment", "head")
 
+
+class _JobCancelled(Exception):
+    """Raised internally when a running job observes a cancellation request."""
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _RECON_DIR = _REPO_ROOT / "reconstruction"
 
@@ -154,6 +158,9 @@ class ReconstructJobManager:
         self._lock = threading.RLock()
         self._queue: queue.Queue[tuple[str, Path]] = queue.Queue()
         self._jobs: dict[str, ReconstructJob] = {}
+        # Cancellation + concurrency-isolation bookkeeping (per-job subprocess handle).
+        self._cancel_flags: set[str] = set()
+        self._procs: dict[str, subprocess.Popen] = {}
         self._load_existing_jobs()
         self._worker = threading.Thread(target=self._worker_loop, name="ootd-2dgs-worker", daemon=True)
         self._worker.start()
@@ -162,7 +169,11 @@ class ReconstructJobManager:
         while True:
             job_id, video_path = self._queue.get()
             try:
-                self._run_job(job_id, video_path)
+                with self._lock:
+                    queued_job = self._jobs.get(job_id)
+                    skip = queued_job is not None and queued_job.status == "cancelled"
+                if not skip:
+                    self._run_job(job_id, video_path)
             finally:
                 self._queue.task_done()
 
@@ -279,6 +290,71 @@ class ReconstructJobManager:
             items = sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
             return [j.to_dict() for j in items[:max(1, limit)]]
 
+    # ------------------------------------------------------------------ #
+    # Cancellation & failure rollback
+    # ------------------------------------------------------------------ #
+    def cancel_job(self, job_id: str) -> dict | None:
+        """Request cancellation of a queued/running job.
+
+        - queued  -> immediately marked cancelled, worker will skip it.
+        - running -> cancellation flag set and the active subprocess terminated;
+                     the job then settles as ``cancelled`` (never ``failed``),
+                     and no asset is published.
+        Jobs already in a terminal state are returned unchanged (idempotent).
+        """
+        proc = None
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.status in ("succeeded", "failed", "cancelled"):
+                return job.to_dict()
+            self._cancel_flags.add(job_id)
+            proc = self._procs.get(job_id)
+            if job.status == "queued":
+                job.status = "cancelled"
+                job.stage = "cancelled"
+                job.progress = 0
+                job.error = "用户取消"
+                job.message = "任务已取消（尚未开始）"
+                self._persist_job(job)
+                return job.to_dict()
+            # running
+            job.stage = "cancelling"
+            job.message = "正在取消重建任务…"
+            self._persist_job(job)
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        return self.get_job(job_id)
+
+    def _cleanup_partial(self, job_id: str) -> None:
+        """Best-effort removal of partial reconstruction artifacts (rollback)."""
+        try:
+            work_dir = _pick_ascii_workdir(job_id, self._jobs_root / job_id)
+            shutil.rmtree(work_dir / "recon_out", ignore_errors=True)
+            for f in work_dir.glob("fitted_*.glb"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+        except Exception:
+            pass
+
+    def _register_proc(self, job_id: str, proc: subprocess.Popen) -> None:
+        with self._lock:
+            self._procs[job_id] = proc
+
+    def _unregister_proc(self, job_id: str) -> None:
+        with self._lock:
+            self._procs.pop(job_id, None)
+
+    def _is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._cancel_flags
+
     def _run_job(self, job_id: str, video_path: Path) -> None:
         with self._lock:
             job = self._jobs[job_id]
@@ -294,6 +370,8 @@ class ReconstructJobManager:
                 video_path,
                 lambda st, pct, msg: self._update_progress(job_id, st, pct, msg),
             )
+            if self._is_cancelled(job_id):
+                raise _JobCancelled(job_id)
             self._update_progress(job_id, "publish", 95, "正在校验并发布资产到试穿衣橱")
 
             asset_type = "person" if job.mode == "head" else "garment"
@@ -322,12 +400,20 @@ class ReconstructJobManager:
                 job.message = "2DGS 重建完成并已自动加入试穿列表"
                 self._persist_job(job)
         except Exception as exc:
+            cancelled = self._is_cancelled(job_id) or isinstance(exc, _JobCancelled)
             with self._lock:
-                job.status = "failed"
-                job.stage = "failed"
-                job.error = str(exc) or type(exc).__name__
-                job.message = f"重建失败：{job.error}"
+                if cancelled:
+                    job.status = "cancelled"
+                    job.stage = "cancelled"
+                    job.error = None
+                    job.message = "任务已取消，未发布任何资产"
+                else:
+                    job.status = "failed"
+                    job.stage = "failed"
+                    job.error = str(exc) or type(exc).__name__
+                    job.message = f"重建失败：{job.error}"
                 self._persist_job(job)
+            self._cleanup_partial(job_id)
 
     def _stream_command(
         self,
@@ -336,6 +422,7 @@ class ReconstructJobManager:
         cwd: Path,
         log_path: Path,
         on_progress: Callable[[str, int, str], None],
+        job_id: str | None = None,
     ) -> None:
         proc = subprocess.Popen(
             cmd,
@@ -347,15 +434,21 @@ class ReconstructJobManager:
             encoding="utf-8",
             errors="replace",
         )
+        if job_id is not None:
+            self._register_proc(job_id, proc)
         lines: list[str] = []
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            lines.append(line)
-            for token, st, pct, msg in _STAGE_PROGRESS:
-                if token in line:
-                    on_progress(st, pct, msg)
-                    break
-        rc = proc.wait()
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.append(line)
+                for token, st, pct, msg in _STAGE_PROGRESS:
+                    if token in line:
+                        on_progress(st, pct, msg)
+                        break
+            rc = proc.wait()
+        finally:
+            if job_id is not None:
+                self._unregister_proc(job_id)
         log_path.write_text("".join(lines), encoding="utf-8")
         if rc != 0:
             tail = "".join(lines[-15:]).strip()
@@ -420,7 +513,7 @@ class ReconstructJobManager:
             ]
             if job.fast:
                 cmd.append("--fast")
-            self._stream_command(cmd, env, work_dir, work_dir / "recon.log", on_progress)
+            self._stream_command(cmd, env, work_dir, work_dir / "recon.log", on_progress, job.job_id)
 
             raw_glb = recon_out / "final" / "garment-textured.glb"
             if not raw_glb.is_file():
@@ -446,7 +539,7 @@ class ReconstructJobManager:
                 local_inner = work_dir / "ref_inner.glb"
                 shutil.copy2(inner_glb_src, local_inner)
                 fit_cmd.extend(["--inner-glb", str(local_inner)])
-            self._stream_command(fit_cmd, env, work_dir, work_dir / "fit.log", on_progress)
+            self._stream_command(fit_cmd, env, work_dir, work_dir / "fit.log", on_progress, job.job_id)
         else:
             cmd = [
                 python_exe,
@@ -462,7 +555,7 @@ class ReconstructJobManager:
             ]
             if job.fast:
                 cmd.extend(["--fast", "--no-sapiens"])
-            self._stream_command(cmd, env, work_dir, work_dir / "recon.log", on_progress)
+            self._stream_command(cmd, env, work_dir, work_dir / "recon.log", on_progress, job.job_id)
 
             raw_head = recon_out / "final" / "head-textured.glb"
             if not raw_head.is_file():
@@ -479,7 +572,7 @@ class ReconstructJobManager:
                 "--output-glb",
                 str(final_glb),
             ]
-            self._stream_command(graft_cmd, env, work_dir, work_dir / "graft.log", on_progress)
+            self._stream_command(graft_cmd, env, work_dir, work_dir / "graft.log", on_progress, job.job_id)
 
         if not final_glb.is_file():
             raise RuntimeError("最终装配后的 GLB 未生成")
