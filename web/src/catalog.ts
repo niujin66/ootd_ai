@@ -576,6 +576,9 @@ export async function requestRecommendation(
   };
 }
 
+export const MAX_GLB_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
+export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MiB
+
 export async function uploadAssetToServer(
   catalog: ActiveCatalog,
   params: {
@@ -588,6 +591,9 @@ export async function uploadAssetToServer(
   },
   glbBuffer: ArrayBuffer
 ): Promise<{ catalog: ActiveCatalog; uploadedAssetId: string }> {
+  if (glbBuffer.byteLength > MAX_GLB_UPLOAD_BYTES) {
+    throw new Error(`GLB 模型文件过大（最大允许 ${MAX_GLB_UPLOAD_BYTES / (1024 * 1024)} MiB）`);
+  }
   const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
   const q = new URLSearchParams({
     person_id: params.personId || catalog.personId || "person-001",
@@ -694,7 +700,7 @@ export interface ReconstructJobStatus {
   display_name: string;
   slot: string;
   fast: boolean;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   stage: string;
   progress: number;
   message: string;
@@ -703,6 +709,7 @@ export interface ReconstructJobStatus {
   error: string | null;
   created_at: string;
   updated_at: string;
+  finished_at?: string | null;
 }
 
 export async function submitReconstructJob(
@@ -716,6 +723,12 @@ export async function submitReconstructJob(
   },
   videoFile: File
 ): Promise<ReconstructJobStatus> {
+  if (videoFile.size > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error(`环拍视频过大（最大允许 ${MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)} MiB）`);
+  }
+  if (params.mode === "garment" && params.slot === "bottom") {
+    throw new Error("当前暂不支持对下装执行视频自动重建，请选择外套或内搭上衣");
+  }
   const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
   const q = new URLSearchParams({
     mode: params.mode,
@@ -757,6 +770,28 @@ export async function fetchReconstructJob(
   });
   if (!resp.ok) {
     throw new Error(`查询重建进度失败（HTTP ${resp.status}）`);
+  }
+  return (await resp.json()) as ReconstructJobStatus;
+}
+
+export async function cancelReconstructJob(
+  catalog: ActiveCatalog,
+  jobId: string
+): Promise<ReconstructJobStatus> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const resp = await fetch(`${cleanBase}/v1/reconstruct/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    headers: buildHeaders(catalog.token, false),
+  });
+  if (!resp.ok) {
+    let detail = `取消重建任务失败（HTTP ${resp.status}）`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
   }
   return (await resp.json()) as ReconstructJobStatus;
 }

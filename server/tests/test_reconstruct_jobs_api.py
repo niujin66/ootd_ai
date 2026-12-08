@@ -227,6 +227,265 @@ class ReconstructJobsApiTests(unittest.TestCase):
         r = self.client.post("/v1/reconstruct/jobs/recon-x/cancel")
         self.assertEqual(r.status_code, 401)
 
+    def test_bottom_garment_slot_rejected_with_422(self):
+        resp = self.client.post(
+            "/v1/reconstruct/jobs?mode=garment&person_id=person-001&display_name=工装裤&slot=bottom",
+            headers=self.auth_headers,
+            content=self.fake_mp4,
+        )
+        self.assertEqual(resp.status_code, 422)
+        self.assertIn("下装", resp.json()["error"]["message"])
+
+    def test_head_graft_rejects_missing_person_body_without_person001_fallback(self):
+        # 仅存在 person-001，提交 person-002 头部重建必须 422 拒绝，禁止回退 person-001
+        resp = self.client.post(
+            "/v1/reconstruct/jobs?mode=head&person_id=person-002&display_name=二号真人头",
+            headers=self.auth_headers,
+            content=self.fake_mp4,
+        )
+        self.assertEqual(resp.status_code, 422)
+        self.assertIn("person-002", resp.json()["error"]["message"])
+
+        # 为 person-002 导入身体资产后，再提交 person-002 head 任务应成功发布到 person-002
+        pkg2 = self.root / "package-p2"
+        pkg2.mkdir()
+        m2 = valid_manifest()
+        m2["person_id"] = "person-002"
+        m2["catalog_version"] = "p2-v1"
+        m2["assets"][0]["asset_id"] = "person-002"
+        m2["assets"][0]["relative_file"] = "person-002.glb"
+        make_valid_package(pkg2, manifests=m2)
+        write_minimal_glb(pkg2 / "person-002.glb")
+        (pkg2 / "person-001.glb").unlink(missing_ok=True)
+        import_package(self.conn, pkg2, self.assets_root)
+
+        ok_resp = self.client.post(
+            "/v1/reconstruct/jobs?mode=head&person_id=person-002&display_name=二号新头",
+            headers=self.auth_headers,
+            content=self.fake_mp4,
+        )
+        self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+        final = self._wait(ok_resp.json()["job_id"])
+        self.assertEqual(final["status"], "succeeded")
+        self.assertEqual(final["published_asset_id"], "person-002")
+
+    def test_cancel_during_atomic_publish_returns_409_conflict(self):
+        import reconstruct_jobs as rj
+
+        entered_pub = threading.Event()
+        release_pub = threading.Event()
+
+        def blocking_publish(*args, **kwargs):
+            entered_pub.set()
+            release_pub.wait(5)
+            from importer import publish_uploaded_asset
+            return publish_uploaded_asset(*args, **kwargs)
+
+        jobs_dir = self.root / "jobsPubRace"
+        cfg = rj.ReconstructConfig.from_env(jobs_dir)
+        mgr = rj.ReconstructJobManager(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=jobs_dir,
+            runner=lambda job, vp, prog: self.minimal_glb,
+            config=cfg,
+            publish_fn=blocking_publish,
+        )
+        sub = mgr.submit_job(
+            video_bytes=self.fake_mp4,
+            mode="garment",
+            person_id="person-001",
+            display_name="原子发布竞争测试",
+            slot="outerwear",
+        )
+        jid = sub["job_id"]
+        self.assertTrue(entered_pub.wait(5), "应进入发布阶段")
+        with self.assertRaises(rj.CancelConflictError):
+            mgr.cancel_job(jid)
+        release_pub.set()
+        for _ in range(60):
+            cur = mgr.get_job(jid)
+            if cur["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(cur["status"], "succeeded")
+        self.assertIsNotNone(cur["published_asset_id"])
+
+    def test_cancel_running_subprocess_tree_and_cleanup_work_dir_and_ttl(self):
+        import os
+        import reconstruct_jobs as rj
+
+        jobs_dir = self.root / "jobsProcTree"
+        ascii_work = self.root / "ascii_work"
+        old_val = os.environ.get("OOTD_RECON_ASCII_ROOT")
+        os.environ["OOTD_RECON_ASCII_ROOT"] = str(ascii_work)
+        try:
+            cfg = rj.ReconstructConfig.from_env(jobs_dir)
+            child_pid_file = self.root / "grandchild_pid.txt"
+            started = threading.Event()
+
+            script = (
+                "import subprocess, sys, time, pathlib\n"
+                f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"pathlib.Path(r'{child_pid_file}').write_text(str(p.pid), encoding='utf-8')\n"
+                "print('[Done]', flush=True)\n"
+                "time.sleep(60)\n"
+            )
+
+            mgr_holder: dict[str, rj.ReconstructJobManager] = {}
+
+            def proc_runner(job, vp, prog):
+                started.set()
+                wdir = rj._pick_ascii_workdir(job.job_id, cfg, jobs_dir / job.job_id)
+                mgr_holder["mgr"]._stream_command(
+                    [sys.executable, "-c", script],
+                    os.environ.copy(),
+                    wdir,
+                    wdir / "test.log",
+                    prog,
+                    job.job_id,
+                )
+                return self.minimal_glb
+
+            mgr = rj.ReconstructJobManager(
+                db_path=self.db_path,
+                assets_root=self.assets_root,
+                jobs_root=jobs_dir,
+                runner=proc_runner,
+                config=cfg,
+            )
+            mgr_holder["mgr"] = mgr
+
+            sub = mgr.submit_job(
+                video_bytes=self.fake_mp4,
+                mode="garment",
+                person_id="person-001",
+                display_name="子进程树取消测试",
+                slot="inner_top",
+            )
+            jid = sub["job_id"]
+            self.assertTrue(started.wait(5))
+            for _ in range(60):
+                if child_pid_file.is_file():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(child_pid_file.is_file(), "孙进程应已启动并写入 PID")
+            grandchild_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+
+            mgr.cancel_job(jid)
+            for _ in range(80):
+                cur = mgr.get_job(jid)
+                if cur["status"] in ("succeeded", "failed", "cancelled"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(cur["status"], "cancelled")
+            # 临时 work_dir 必须被彻底清理，且原始视频在取消后被删除
+            self.assertFalse((ascii_work / jid).exists())
+            self.assertEqual(list((jobs_dir / jid).glob("input.*")), [])
+
+            # 验证孙进程不再存活
+            time.sleep(0.2)
+            if os.name == "nt":
+                res = os.popen(f'tasklist /FI "PID eq {grandchild_pid}" /NH').read()
+                self.assertNotIn(str(grandchild_pid), res, "取消后子进程树中的孙进程必须被终止")
+
+            # 测试成功任务临时目录清理与 TTL 原始视频自动回收
+            cfg2 = rj.ReconstructConfig(
+                python_exe=cfg.python_exe,
+                two_dgs_root=cfg.two_dgs_root,
+                gs_site_packages=cfg.gs_site_packages,
+                hf_home=cfg.hf_home,
+                torch_home=cfg.torch_home,
+                ascii_work_root=str(ascii_work),
+                raw_video_ttl_seconds=10,
+            )
+            mgr2 = rj.ReconstructJobManager(
+                db_path=self.db_path,
+                assets_root=self.assets_root,
+                jobs_root=self.root / "jobsTTL",
+                runner=lambda job, vp, prog: self.minimal_glb,
+                config=cfg2,
+            )
+            s2 = mgr2.submit_job(
+                video_bytes=self.fake_mp4,
+                mode="garment",
+                person_id="person-001",
+                display_name="TTL 测试",
+                slot="outerwear",
+            )
+            jid2 = s2["job_id"]
+            for _ in range(60):
+                if mgr2.get_job(jid2)["status"] == "succeeded":
+                    break
+                time.sleep(0.05)
+            self.assertFalse((ascii_work / jid2).exists())
+            raw_v = list((self.root / "jobsTTL" / jid2).glob("input.*"))
+            self.assertEqual(len(raw_v), 1)
+            # 模拟超过 TTL 10 秒
+            removed = mgr2.purge_expired_videos(now_ts=time.time() + 100.0)
+            self.assertEqual(removed, 1)
+            self.assertFalse(raw_v[0].exists())
+        finally:
+            if old_val is None:
+                os.environ.pop("OOTD_RECON_ASCII_ROOT", None)
+            else:
+                os.environ["OOTD_RECON_ASCII_ROOT"] = old_val
+
+    def test_upload_and_video_size_limit_returns_413_without_hardcoded_paths(self):
+        import app as app_mod
+        import reconstruct_jobs as rj
+
+        txt = (Path(rj.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn(r"C:\Users\\", txt)
+        self.assertNotIn(r"D:\gsscan", txt)
+
+        # 未注入 fake runner 且缺少 OOTD_2DGS_ROOT 时必须提前报错 503
+        real_app = create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.root / "jobsRealNoGpu",
+            token="secret-token",
+            reconstruct_runner=None,
+        )
+        real_client = TestClient(real_app)
+        old_2dgs = rj.os.environ.pop("OOTD_2DGS_ROOT", None)
+        old_skip = rj.os.environ.pop("OOTD_RECON_SKIP_GPU_PREFLIGHT", None)
+        try:
+            no_gpu_resp = real_client.post(
+                "/v1/reconstruct/jobs?mode=garment&person_id=person-001&display_name=缺GPU测试&slot=outerwear",
+                headers=self.auth_headers,
+                content=self.fake_mp4,
+            )
+            self.assertEqual(no_gpu_resp.status_code, 503)
+        finally:
+            if old_2dgs is not None:
+                rj.os.environ["OOTD_2DGS_ROOT"] = old_2dgs
+            if old_skip is not None:
+                rj.os.environ["OOTD_RECON_SKIP_GPU_PREFLIGHT"] = old_skip
+
+        # 验证 /v1/assets/upload 和 /v1/reconstruct/jobs 流式与 Content-Length 拦截 (413)
+        orig_glb_max = app_mod.MAX_UPLOAD_GLB_BYTES
+        orig_vid_max = app_mod.MAX_VIDEO_UPLOAD_BYTES
+        try:
+            app_mod.MAX_UPLOAD_GLB_BYTES = 128
+            app_mod.MAX_VIDEO_UPLOAD_BYTES = 128
+            over_glb = self.client.post(
+                "/v1/assets/upload?person_id=person-001&asset_type=garment&display_name=超大GLB&slot=inner_top",
+                headers=self.auth_headers,
+                content=b"glTF" + b"\x00" * 512,
+            )
+            self.assertEqual(over_glb.status_code, 413)
+
+            over_vid = self.client.post(
+                "/v1/reconstruct/jobs?mode=garment&person_id=person-001&display_name=超大视频&slot=outerwear",
+                headers=self.auth_headers,
+                content=self.fake_mp4 + b"\x00" * 512,
+            )
+            self.assertEqual(over_vid.status_code, 413)
+        finally:
+            app_mod.MAX_UPLOAD_GLB_BYTES = orig_glb_max
+            app_mod.MAX_VIDEO_UPLOAD_BYTES = orig_vid_max
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,11 +2,14 @@ import "./styles.css";
 import {
   ActiveCatalog,
   CatalogAsset,
+  MAX_GLB_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
   OCCASION_CARDS,
   QUICK_PREFERENCES,
   QUICK_SCENES,
   ReconstructJobStatus,
   SlotName,
+  cancelReconstructJob,
   deleteCustomLook,
   deleteRemoteGarment,
   fetchLocalCatalog,
@@ -125,6 +128,7 @@ const scanProgressFill = document.getElementById("scanProgressFill")!;
 const scanMessageText = document.getElementById("scanMessageText")!;
 const scanUploadErr = document.getElementById("scanUploadErr")!;
 const submitScanJobBtn = document.getElementById("submitScanJobBtn") as HTMLButtonElement;
+const cancelScanJobBtn = document.getElementById("cancelScanJobBtn") as HTMLButtonElement;
 
 const viewer = new OotdStageViewer(stageMount);
 
@@ -156,6 +160,7 @@ let selectedScanFile: File | null = null;
 let selectedScanMode: "garment" | "head" = "garment";
 let selectedScanSlot: SlotName = "outerwear";
 let activeScanPollTimer: number | null = null;
+let activeScanJobId: string | null = null;
 
 // --------- Top-layer 对话框平滑退场与 light-dismiss 统一兜底 ---------
 let supportsDisplayTransitionCache: boolean | undefined;
@@ -1141,6 +1146,13 @@ document.querySelectorAll<HTMLButtonElement>("#glbRoleGroup .template-btn").forE
 glbFileInput.addEventListener("change", () => {
   const file = glbFileInput.files?.[0];
   if (!file) return;
+  if (file.size > MAX_GLB_UPLOAD_BYTES) {
+    selectedGlbFile = null;
+    glbFileInput.value = "";
+    glbUploadErr.textContent = `GLB 文件过大（${(file.size / (1024 * 1024)).toFixed(1)} MiB），最大允许 ${MAX_GLB_UPLOAD_BYTES / (1024 * 1024)} MiB`;
+    glbUploadErr.hidden = false;
+    return;
+  }
   selectedGlbFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(2);
   glbFileSummary.innerHTML = `<strong>${file.name}</strong><span>文件大小：${mb} MiB · 已就绪</span>`;
@@ -1260,6 +1272,7 @@ document.querySelectorAll<HTMLButtonElement>("#scanModeGroup .template-btn").for
 
 document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (btn.disabled) return;
     selectedScanSlot = (btn.dataset.scanSlot || "outerwear") as SlotName;
     document.querySelectorAll("#scanSlotGroup .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
   });
@@ -1268,6 +1281,13 @@ document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn").for
 scanVideoInput.addEventListener("change", () => {
   const file = scanVideoInput.files?.[0];
   if (!file) return;
+  if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    selectedScanFile = null;
+    scanVideoInput.value = "";
+    scanUploadErr.textContent = `环拍视频过大（${(file.size / (1024 * 1024)).toFixed(1)} MiB），最大允许 ${MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)} MiB`;
+    scanUploadErr.hidden = false;
+    return;
+  }
   selectedScanFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(1);
   scanFileSummary.innerHTML = `<strong>${file.name}</strong><span>视频大小：${mb} MiB · 已就绪</span>`;
@@ -1277,6 +1297,19 @@ scanVideoInput.addEventListener("change", () => {
   scanUploadErr.hidden = true;
 });
 
+function stopScanPollingAndResetButtons(): void {
+  if (activeScanPollTimer !== null) {
+    window.clearInterval(activeScanPollTimer);
+    activeScanPollTimer = null;
+  }
+  activeScanJobId = null;
+  cancelScanJobBtn.hidden = true;
+  cancelScanJobBtn.disabled = false;
+  cancelScanJobBtn.textContent = "取消重建任务";
+  submitScanJobBtn.disabled = false;
+  submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+}
+
 function renderScanJobProgress(job: ReconstructJobStatus): void {
   scanProgressCard.hidden = false;
   scanStageText.textContent = `阶段：${job.stage}`;
@@ -1284,6 +1317,25 @@ function renderScanJobProgress(job: ReconstructJobStatus): void {
   scanProgressFill.style.width = `${Math.max(2, Math.min(100, job.progress))}%`;
   scanMessageText.textContent = job.message || "正在处理…";
 }
+
+cancelScanJobBtn.addEventListener("click", async () => {
+  if (!baseCatalog || !activeScanJobId) return;
+  cancelScanJobBtn.disabled = true;
+  cancelScanJobBtn.textContent = "正在取消任务…";
+  try {
+    const cancelled = await cancelReconstructJob(baseCatalog, activeScanJobId);
+    renderScanJobProgress(cancelled);
+    if (cancelled.status === "cancelled") {
+      stopScanPollingAndResetButtons();
+      showToast("已取消 2DGS 重建任务");
+    }
+  } catch (err) {
+    cancelScanJobBtn.disabled = false;
+    cancelScanJobBtn.textContent = "取消重建任务";
+    scanUploadErr.textContent = err instanceof Error ? err.message : "取消任务失败";
+    scanUploadErr.hidden = false;
+  }
+});
 
 submitScanJobBtn.addEventListener("click", async () => {
   if (!activeCatalog || !baseCatalog) return;
@@ -1319,6 +1371,10 @@ submitScanJobBtn.addEventListener("click", async () => {
       },
       selectedScanFile
     );
+    activeScanJobId = submitted.job_id;
+    cancelScanJobBtn.hidden = false;
+    cancelScanJobBtn.disabled = false;
+    cancelScanJobBtn.textContent = "取消重建任务";
     renderScanJobProgress(submitted);
     submitScanJobBtn.textContent = "GPU 2DGS 重建进行中…";
 
@@ -1328,12 +1384,7 @@ submitScanJobBtn.addEventListener("click", async () => {
         const latest = await fetchReconstructJob(targetCatalog, submitted.job_id);
         renderScanJobProgress(latest);
         if (latest.status === "succeeded") {
-          if (activeScanPollTimer !== null) {
-            window.clearInterval(activeScanPollTimer);
-            activeScanPollTimer = null;
-          }
-          submitScanJobBtn.disabled = false;
-          submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+          stopScanPollingAndResetButtons();
 
           baseCatalog = await fetchRemoteCatalog(targetCatalog.baseUrl, targetCatalog.token, targetCatalog.personId);
           activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
@@ -1350,30 +1401,22 @@ submitScanJobBtn.addEventListener("click", async () => {
           await closeTopLayer(uploadDialog);
           await syncStageScene();
           showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
+        } else if (latest.status === "cancelled") {
+          stopScanPollingAndResetButtons();
+          showToast("重建任务已取消，未发布新资产");
         } else if (latest.status === "failed") {
-          if (activeScanPollTimer !== null) {
-            window.clearInterval(activeScanPollTimer);
-            activeScanPollTimer = null;
-          }
-          submitScanJobBtn.disabled = false;
-          submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+          stopScanPollingAndResetButtons();
           scanUploadErr.textContent = latest.error || latest.message || "2DGS 重建失败";
           scanUploadErr.hidden = false;
         }
       } catch (pollErr) {
-        if (activeScanPollTimer !== null) {
-          window.clearInterval(activeScanPollTimer);
-          activeScanPollTimer = null;
-        }
-        submitScanJobBtn.disabled = false;
-        submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+        stopScanPollingAndResetButtons();
         scanUploadErr.textContent = pollErr instanceof Error ? pollErr.message : "轮询任务状态失败";
         scanUploadErr.hidden = false;
       }
     }, 2500);
   } catch (err) {
-    submitScanJobBtn.disabled = false;
-    submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+    stopScanPollingAndResetButtons();
     scanUploadErr.textContent = err instanceof Error ? err.message : "提交重建任务失败";
     scanUploadErr.hidden = false;
   }

@@ -336,7 +336,7 @@
               <div id="scanSlotGroup" class="template-grid">
                 <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套成衣</button>
                 <button type="button" class="template-btn" data-scan-slot="inner_top">内搭上衣</button>
-                <button type="button" class="template-btn" data-scan-slot="bottom">下装成衣</button>
+                <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="当前暂不支持下装视频自动重建">下装（暂不支持）</button>
               </div>
             </div>
 
@@ -367,6 +367,7 @@
                 <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>
               </div>
               <p id="scanMessageText" class="scan-progress-msg"></p>
+              <button type="button" id="cancelScanJobBtn" class="btn btn-outline" hidden style="margin-top:8px;width:100%">取消重建任务</button>
             </div>
 
             <div id="scanUploadErr" class="form-error" hidden></div>
