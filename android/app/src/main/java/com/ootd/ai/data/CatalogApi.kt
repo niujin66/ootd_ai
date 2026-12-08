@@ -64,6 +64,16 @@ class CatalogApi(
         }
     }
 
+    /** GET /v1/persons */
+    fun persons(): List<RemotePersonSummary> {
+        val conn = open("/v1/persons", "GET")
+        try {
+            return CatalogParser.parsePersons(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** GET /v1/catalog?person_id= */
     fun catalog(personId: String): RemoteCatalog {
         val conn = open("/v1/catalog?person_id=${java.net.URLEncoder.encode(personId, "UTF-8")}", "GET")
@@ -149,6 +159,40 @@ class CatalogApi(
             val catObj = root.optJSONObject("catalog")
                 ?: throw IllegalStateException("服务端上传响应缺少 catalog 字段")
             return CatalogParser.parseCatalog(catObj.toString())
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /v1/reconstruct/jobs?limit= */
+    fun listReconstructJobs(limit: Int = 10): List<ReconstructJobStatus> {
+        val conn = open("/v1/reconstruct/jobs?limit=${limit.coerceIn(1, 100)}", "GET")
+        try {
+            return CatalogParser.parseReconstructJobs(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /v1/reconstruct/jobs/{jobId} */
+    fun reconstructJob(jobId: String): ReconstructJobStatus {
+        val enc = java.net.URLEncoder.encode(jobId, "UTF-8")
+        val conn = open("/v1/reconstruct/jobs/$enc", "GET")
+        try {
+            return CatalogParser.parseReconstructJob(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/reconstruct/jobs/{jobId}/cancel */
+    fun cancelReconstructJob(jobId: String): ReconstructJobStatus {
+        val enc = java.net.URLEncoder.encode(jobId, "UTF-8")
+        val conn = open("/v1/reconstruct/jobs/$enc/cancel", "POST")
+        try {
+            conn.doOutput = true
+            conn.outputStream.use { /* empty body */ }
+            return CatalogParser.parseReconstructJob(readBody(conn))
         } finally {
             conn.disconnect()
         }

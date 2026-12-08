@@ -99,6 +99,41 @@ body {
   flex-wrap: wrap;
 }
 
+.person-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 11px;
+  border-radius: 999px;
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+}
+
+.person-switcher[hidden] {
+  display: none;
+}
+
+.person-switcher-label {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.person-select {
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px 2px 0;
+}
+
+.btn-xs {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 .segmented-bar {
   display: inline-flex;
   padding: 3px;
@@ -1443,6 +1478,12 @@ dialog.upload-dialog {
   justify-content: space-between;
   font-size: 12px;
   color: var(--ink-primary);
+}
+
+.scan-progress-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .scan-progress-track {

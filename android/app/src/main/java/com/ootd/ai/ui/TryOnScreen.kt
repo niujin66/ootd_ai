@@ -67,6 +67,7 @@ import com.ootd.ai.data.RecommendationRequest
 import com.ootd.ai.data.RecommendationResult
 import com.ootd.ai.data.RemotePackage
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.RemotePersonSummary
 import com.ootd.ai.data.SavedOutfit
 import com.ootd.ai.data.ServerEndpoint
 import com.ootd.ai.data.ServerEndpointConfig
@@ -156,10 +157,17 @@ private fun readableSyncError(t: Throwable): String = when (t) {
 @Composable
 fun TryOnScreen(
     onBack: () -> Unit,
-    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig()
+    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig(),
+    selectedPersonId: String = "person-001",
+    availablePersons: List<RemotePersonSummary> = emptyList(),
+    onSelectPerson: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var activePersonOverride by remember(launchConfig) { mutableStateOf<String?>(null) }
+    val effectivePersonId = activePersonOverride
+        ?: launchConfig.initialPersonId?.takeIf { it.isNotBlank() }
+        ?: selectedPersonId
 
     val localRepository = remember { LocalAssetRepository(context) }
     val lookbookStore = remember { OutfitLookbookStore(context) }
@@ -199,36 +207,17 @@ fun TryOnScreen(
     val operationSeq = remember { mutableIntStateOf(0) }
     var lightPreset by remember { mutableStateOf(StudioLightPreset.GALLERY) }
 
-    LaunchedEffect(Unit) {
-        val restored = runCatchingNotCancelling { remoteRepository.restoreLast() }.getOrNull()
-        if (restored != null) {
-            val assets = restored.toActiveAssets()
-            remoteAssets = assets
-            active = assets
-            usingRestored = true
-            offlineNotice = null
-            return@LaunchedEffect
-        }
-
-        runCatching { localRepository.loadActiveAssets() }
-            .onSuccess {
-                localAssets = it
-                if (active == null) {
-                    active = it
-                    offlineNotice = null
-                }
-            }
-            .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
-    }
-
-    fun syncRemote(overrideRepo: RemotePackageRepository = remoteRepository) {
+    fun syncRemote(
+        overrideRepo: RemotePackageRepository = remoteRepository,
+        targetPersonId: String = effectivePersonId
+    ) {
         if (syncing) return
         syncing = true
         syncError = null
         syncStatus = "正在连接云端试衣库…"
         scope.launch {
             runCatchingNotCancelling {
-                overrideRepo.sync(personId = "person-001") { syncStatus = it }
+                overrideRepo.sync(personId = targetPersonId) { syncStatus = it }
             }.onSuccess { pkg ->
                 val assets = pkg.toActiveAssets()
                 if (publishPending == null) previousActive = active
@@ -244,6 +233,35 @@ fun TryOnScreen(
                 syncStatus = null
             }
             syncing = false
+        }
+    }
+
+    LaunchedEffect(effectivePersonId) {
+        syncError = null
+        val restored = runCatchingNotCancelling {
+            remoteRepository.restoreForPerson(effectivePersonId)
+        }.getOrNull()
+        if (restored != null) {
+            val assets = restored.toActiveAssets()
+            remoteAssets = assets
+            active = assets
+            usingRestored = true
+            offlineNotice = null
+            operationSeq.intValue++
+            return@LaunchedEffect
+        }
+
+        if (effectivePersonId == "person-001") {
+            runCatching { localRepository.loadActiveAssets() }
+                .onSuccess {
+                    localAssets = it
+                    active = it
+                    offlineNotice = null
+                    operationSeq.intValue++
+                }
+                .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
+        } else {
+            syncRemote(targetPersonId = effectivePersonId)
         }
     }
 
@@ -318,6 +336,16 @@ fun TryOnScreen(
 
             else -> TryOnContent(
                 assets = current,
+                effectivePersonId = effectivePersonId,
+                availablePersons = availablePersons,
+                onSwitchPerson = {
+                    if (availablePersons.size > 1) {
+                        val idx = availablePersons.indexOfFirst { it.personId == effectivePersonId }
+                        val nextPerson = availablePersons[(idx + 1) % availablePersons.size].personId
+                        activePersonOverride = nextPerson
+                        onSelectPerson(nextPerson)
+                    }
+                },
                 customThumbMap = customThumbMap,
                 customMetaMap = customMetaMap,
                 launchConfig = launchConfig,
@@ -406,6 +434,9 @@ fun TryOnScreen(
 @Composable
 private fun TryOnContent(
     assets: ActiveAssets,
+    effectivePersonId: String,
+    availablePersons: List<RemotePersonSummary>,
+    onSwitchPerson: () -> Unit,
     customThumbMap: Map<String, String>,
     customMetaMap: Map<String, GarmentVisualMeta>,
     launchConfig: TryOnLaunchConfig,
@@ -788,6 +819,15 @@ private fun TryOnContent(
                                     onSyncRemote()
                                 }
                             )
+                            if (availablePersons.size > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("切换模特（当前：${GarmentUiCatalog.personDisplayName(effectivePersonId)}）") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSwitchPerson()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("工作室设置与技术口径") },
                                 onClick = {

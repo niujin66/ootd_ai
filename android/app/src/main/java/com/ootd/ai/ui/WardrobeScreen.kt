@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.CustomStoredItem
 import com.ootd.ai.data.GarmentOption
+import com.ootd.ai.data.RemotePersonSummary
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.theme.OotdHairline
@@ -129,6 +130,9 @@ fun WardrobeScreen(
     ) -> Result<String> = { _, _, _, _, _ -> Result.failure(IllegalStateException("未接入导入回调")) },
     onActivateCustomPerson: (String?) -> Unit = {},
     onDeleteCustomAsset: (String) -> Unit = {},
+    selectedPersonId: String = "person-001",
+    availablePersons: List<RemotePersonSummary> = emptyList(),
+    onSelectPerson: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableStateOf(WardrobeFilter.ALL) }
@@ -234,6 +238,36 @@ fun WardrobeScreen(
                     color = OotdRose,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
                 )
+            }
+        }
+
+        if (availablePersons.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(availablePersons) { person ->
+                    val active = person.personId == selectedPersonId
+                    val label = buildString {
+                        append(GarmentUiCatalog.personDisplayName(person.personId))
+                        if (person.garmentCount > 0) append(" (${person.garmentCount})")
+                    }
+                    Surface(
+                        onClick = { onSelectPerson(person.personId) },
+                        shape = RoundedCornerShape(50),
+                        color = if (active) OotdLinen else OotdPaper,
+                        border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) OotdInk else OotdInkMuted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 

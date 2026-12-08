@@ -49,7 +49,7 @@ fun GarmentThumbnailWell(
         if (customThumbPath.isNullOrBlank()) null
         else runCatching {
             val f = File(customThumbPath)
-            if (f.isFile) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+            if (f.isFile) decodeSampledBitmap(f.absolutePath, maxEdgePx = 512)?.asImageBitmap() else null
         }.getOrNull()
     }
     val resId = garmentThumbnailResId(assetId)
@@ -83,4 +83,16 @@ fun GarmentThumbnailWell(
             )
         }
     }
+}
+
+private fun decodeSampledBitmap(path: String, maxEdgePx: Int): android.graphics.Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > maxEdgePx || bounds.outHeight / sample > maxEdgePx) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeFile(path, opts)
 }

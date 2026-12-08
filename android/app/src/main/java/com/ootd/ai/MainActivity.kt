@@ -37,6 +37,7 @@ import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.OutfitLookbookStore
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.RemotePersonSummary
 import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
@@ -108,23 +109,71 @@ private fun OotdAppRoot() {
     var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
     var customMetaMap by remember { mutableStateOf(customStore.visualMetaMap()) }
     var customPersons by remember { mutableStateOf(customStore.loadAll().filter { it.assetType == "person" }) }
+    var selectedPersonId by remember { mutableStateOf("person-001") }
+    var availablePersons by remember { mutableStateOf<List<RemotePersonSummary>>(emptyList()) }
     var lookbookOutfits by remember { mutableStateOf(lookbookStore.loadAll()) }
     var syncing by remember { mutableStateOf(false) }
     var syncMsg by remember { mutableStateOf<String?>(null) }
     var syncErr by remember { mutableStateOf<String?>(null) }
 
-    fun refreshShellSnapshot() {
+    fun mergeAvailablePersons(
+        remote: List<RemotePersonSummary>,
+        cachedIds: List<String>,
+        currentActive: ActiveAssets?
+    ): List<RemotePersonSummary> {
+        val byId = linkedMapOf<String, RemotePersonSummary>()
+        remote.forEach { byId[it.personId] = it }
+        cachedIds.forEach { pid ->
+            if (!byId.containsKey(pid)) {
+                byId[pid] = RemotePersonSummary(
+                    personId = pid,
+                    catalogVersion = "",
+                    poseId = "",
+                    publishedAt = "",
+                    garmentCount = if (currentActive?.personId == pid) currentActive.garments.size else 0
+                )
+            }
+        }
+        val curPid = currentActive?.personId?.takeIf { it.isNotBlank() } ?: "person-001"
+        if (!byId.containsKey(curPid)) {
+            byId[curPid] = RemotePersonSummary(
+                personId = curPid,
+                catalogVersion = currentActive?.catalogVersion.orEmpty(),
+                poseId = currentActive?.poseId.orEmpty(),
+                publishedAt = "",
+                garmentCount = currentActive?.garments?.size ?: 0
+            )
+        }
+        if (!byId.containsKey("person-001")) {
+            byId["person-001"] = RemotePersonSummary("person-001", "", "", "", 0)
+        }
+        return byId.values.toList()
+    }
+
+    fun refreshShellSnapshot(targetPersonId: String? = null) {
         lookbookOutfits = lookbookStore.loadAll()
         customThumbMap = customStore.thumbnailFileMap()
         customMetaMap = customStore.visualMetaMap()
         customPersons = customStore.loadAll().filter { it.assetType == "person" }
         scope.launch {
             val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-            val remoteRepo = RemotePackageRepository(context, CatalogApi(endpoint.baseUrl, endpoint.token))
-            val restored = runCatchingNotCancelling { remoteRepo.restoreLast() }.getOrNull()
+            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+            val remoteRepo = RemotePackageRepository(context, api)
+            val restored = runCatchingNotCancelling {
+                if (targetPersonId != null) remoteRepo.restoreForPerson(targetPersonId)
+                else remoteRepo.restoreLast()
+            }.getOrNull()
+            val effectivePid = targetPersonId ?: restored?.catalog?.personId ?: selectedPersonId
             val base = restored?.toActiveAssets()
-                ?: runCatching { localRepo.loadActiveAssets() }.getOrNull()
-            activeAssets = base?.let { customStore.mergeInto(it) }
+                ?: if (effectivePid == "person-001") runCatching { localRepo.loadActiveAssets() }.getOrNull() else null
+            if (base != null) {
+                selectedPersonId = base.personId.ifBlank { effectivePid }
+                activeAssets = customStore.mergeInto(base)
+            }
+            val remoteList = runCatchingNotCancelling {
+                withContext(Dispatchers.IO) { api.persons() }
+            }.getOrDefault(emptyList())
+            availablePersons = mergeAvailablePersons(remoteList, remoteRepo.listCachedPersons(), activeAssets)
         }
     }
 
@@ -154,20 +203,30 @@ private fun OotdAppRoot() {
         }
     }
 
-    fun syncRemoteFromShell() {
+    fun syncRemoteFromShell(targetPersonId: String = selectedPersonId) {
         if (syncing) return
         syncing = true
         syncErr = null
         syncMsg = "正在连接服务端…"
         scope.launch {
             val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-            val repo = RemotePackageRepository(context, CatalogApi(endpoint.baseUrl, endpoint.token))
+            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+            val repo = RemotePackageRepository(context, api)
+            val remotePersons = runCatchingNotCancelling {
+                withContext(Dispatchers.IO) { api.persons() }
+            }.getOrNull()
             runCatchingNotCancelling {
-                repo.sync(personId = "person-001") { syncMsg = it }
+                repo.sync(personId = targetPersonId) { syncMsg = it }
             }.onSuccess { pkg ->
+                runCatchingNotCancelling { repo.publishActive(pkg) }
+                selectedPersonId = pkg.catalog.personId
                 activeAssets = customStore.mergeInto(pkg.toActiveAssets())
-                syncMsg = "已同步云端衣橱（共 ${pkg.catalog.garments.size} 件）"
+                availablePersons = mergeAvailablePersons(remotePersons.orEmpty(), repo.listCachedPersons(), activeAssets)
+                syncMsg = "已同步 ${com.ootd.ai.ui.GarmentUiCatalog.personDisplayName(pkg.catalog.personId)}（共 ${pkg.catalog.garments.size} 件）"
             }.onFailure { t ->
+                if (remotePersons != null) {
+                    availablePersons = mergeAvailablePersons(remotePersons, repo.listCachedPersons(), activeAssets)
+                }
                 syncErr = t.message?.takeIf { it.isNotBlank() } ?: "连接服务端失败"
                 syncMsg = null
             }
@@ -175,13 +234,36 @@ private fun OotdAppRoot() {
         }
     }
 
+    fun selectPerson(personId: String) {
+        if (personId.isBlank() || personId == selectedPersonId) return
+        selectedPersonId = personId
+        syncErr = null
+        syncMsg = null
+        scope.launch {
+            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+            val repo = RemotePackageRepository(context, api)
+            val cached = runCatchingNotCancelling { repo.restoreForPerson(personId) }.getOrNull()
+            if (cached != null) {
+                runCatchingNotCancelling { repo.publishActive(cached) }
+                activeAssets = customStore.mergeInto(cached.toActiveAssets())
+                availablePersons = mergeAvailablePersons(availablePersons, repo.listCachedPersons(), activeAssets)
+            } else {
+                syncRemoteFromShell(personId)
+            }
+        }
+    }
+
     when (val r = route) {
         is AppRoute.TryOn -> TryOnScreen(
             onBack = {
                 route = AppRoute.MainShell
-                refreshShellSnapshot()
+                refreshShellSnapshot(selectedPersonId)
             },
-            launchConfig = r.config
+            launchConfig = r.config,
+            selectedPersonId = selectedPersonId,
+            availablePersons = availablePersons,
+            onSelectPerson = { selectPerson(it) }
         )
 
         is AppRoute.CaptureGuide -> CaptureGuideScreen(
@@ -249,12 +331,16 @@ private fun OotdAppRoot() {
                     syncing = syncing,
                     syncMessage = syncMsg,
                     syncError = syncErr,
-                    onSyncRemote = { syncRemoteFromShell() },
+                    onSyncRemote = { syncRemoteFromShell(selectedPersonId) },
+                    selectedPersonId = selectedPersonId,
+                    availablePersons = availablePersons,
+                    onSelectPerson = { selectPerson(it) },
                     onTryGarment = { g ->
                         route = AppRoute.TryOn(
                             TryOnLaunchConfig(
                                 initialGarmentIds = listOf(g.assetId),
-                                openAiTab = false
+                                openAiTab = false,
+                                initialPersonId = selectedPersonId
                             )
                         )
                     },
@@ -316,7 +402,7 @@ private fun OotdAppRoot() {
                                 if (syncToServer) {
                                     val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
                                     val api = CatalogApi(endpoint.baseUrl, endpoint.token)
-                                    val pid = activeAssets?.personId ?: "person-001"
+                                    val pid = activeAssets?.personId ?: selectedPersonId
                                     api.uploadAsset(
                                         personId = pid,
                                         assetType = assetType,
