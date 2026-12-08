@@ -28,3 +28,11 @@ e9514c3b593e6dc5aeaee316302278a0db8ba6615469d6067eed3e8b4d7e5982  fullbody-2dgs-
 9152ffd7f3c6735fe911370a8e359b8239f28344e9fb65c3cfdf999e6de5b6cd  fullbody-2dgs-v4/person-001.glb
 941691d9b4ceb0ac2bcde80e54874a66383a8de7c24f386b6563252649ceebe5  fullbody-2dgs-v4/top-001.glb
 ce97ded9843602b970d1395d82b42ec790dfd497ff3d23eb38d3202db218eaf1  fullbody-2dgs-v4/top-002.glb
+dc0f0b6bec78bb76cce27fba6cdc826e595335260c79441eacc0303f7bc8bc80  fullbody-2dgs-v5-final/bottom-001.glb
+e0b6100502571002b4f35cbe80e773655f33d40a1ef42f3cd5a8f5162e551290  fullbody-2dgs-v5-final/bottom-002.glb
+76dcf280afde6c43936d69a4ad0b3f7664a734518fe11f0843d6e14a3002055b  fullbody-2dgs-v5-final/manifest.json
+53bd1b38e48522a9a756dfea616c6c8cd52b504c6ee52f156b4b82848067ed33  fullbody-2dgs-v5-final/outer-001.glb
+e9514c3b593e6dc5aeaee316302278a0db8ba6615469d6067eed3e8b4d7e5982  fullbody-2dgs-v5-final/outer-002.glb
+101cb2489f145eb9adaa49ee1b257e0a42393d56ac4930048e4ad8415683b944  fullbody-2dgs-v5-final/person-001.glb
+941691d9b4ceb0ac2bcde80e54874a66383a8de7c24f386b6563252649ceebe5  fullbody-2dgs-v5-final/top-001.glb
+ce97ded9843602b970d1395d82b42ec790dfd497ff3d23eb38d3202db218eaf1  fullbody-2dgs-v5-final/top-002.glb
