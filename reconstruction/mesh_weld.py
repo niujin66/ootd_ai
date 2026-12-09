@@ -159,10 +159,44 @@ def seam_report(V: np.ndarray, F: np.ndarray, quant: float = QUANT,
                 near_pairs += 1
                 near_max = max(near_max, d)
 
+    #  3) 焊接后的拓扑指标（非流形边 / 真实破洞环 / 退化面 / 孤立顶点 / 闭合状态）
+    referenced = np.zeros(len(v), dtype=bool)
+    if len(F):
+        referenced[F.reshape(-1)] = True
+    isolated_vertices = int((~referenced).sum())
+
+    if len(F):
+        cross = np.cross(v[F[:, 1]] - v[F[:, 0]], v[F[:, 2]] - v[F[:, 0]])
+        degenerate_faces = int((0.5 * np.linalg.norm(cross, axis=1) < 1e-12).sum())
+    else:
+        degenerate_faces = 0
+
+    _, weld_inv = np.unique(q, axis=0, return_inverse=True)
+    nw = int(weld_inv.max()) + 1 if len(weld_inv) else 0
+    triw = weld_inv[F] if len(F) else np.zeros((0, 3), dtype=np.int64)
+    valid_tw = (triw[:, 0] != triw[:, 1]) & (triw[:, 1] != triw[:, 2]) & (triw[:, 0] != triw[:, 2])
+    triw = triw[valid_tw]
+    if len(triw):
+        ew = np.sort(np.vstack([triw[:, [0, 1]], triw[:, [1, 2]], triw[:, [2, 0]]]), axis=1)
+        ew_keys = ew[:, 0] * nw + ew[:, 1]
+        _, ew_counts = np.unique(ew_keys, return_counts=True)
+        nonmanifold_edges = int((ew_counts > 2).sum())
+        w_bnd_edges, w_loops = _boundary_loops(triw, nw)
+    else:
+        nonmanifold_edges = 0
+        w_bnd_edges, w_loops = [], []
+
+    is_watertight = bool(len(triw) > 0 and len(w_bnd_edges) == 0 and nonmanifold_edges == 0)
+
     return dict(
         quant=float(quant), limit_mm=float(limit_mm),
         verts=int(len(v)), faces=int(len(F)),
         boundary_edges=int(len(bnd_edges)), boundary_loops=int(len(loops)),
+        welded_boundary_edges=int(len(w_bnd_edges)), welded_boundary_loops=int(len(w_loops)),
+        nonmanifold_edges=nonmanifold_edges,
+        degenerate_faces=degenerate_faces,
+        isolated_vertices=isolated_vertices,
+        is_watertight=is_watertight,
         unwelded_pairs=unwelded_pairs,
         near_offset_pairs=int(near_pairs // 2),
         near_offset_max_mm=round(near_max * 1000.0, 4),
@@ -282,7 +316,7 @@ def main(argv=None):
         print(text)
     if args.json:
         args.json.write_text(text + "\n", encoding="utf-8")
-    return 0 if rep["passed"] else 1
+    return 1 if rep["passed"] is False else 0
 
 
 if __name__ == "__main__":

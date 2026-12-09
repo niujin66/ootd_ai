@@ -140,6 +140,85 @@ class UvSeamGateIntegration(unittest.TestCase):
         self.assertFalse(report.ok)
         self.assertTrue(any("接缝" in e for e in report.errors), msg=str(report.errors))
 
+    def test_nonmanifold_uv_clearance_and_head_fused_gates(self):
+        from asset_validation import (
+            _check_garment_body_clearance,
+            _check_geometry,
+            inspect_head_and_fused_pair,
+        )
+
+        # 3 triangles sharing one edge -> nonmanifold_edges == 1
+        nm = trimesh.Trimesh(
+            vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, -1, 0]],
+            faces=[[0, 1, 2], [0, 1, 3], [0, 1, 4]],
+            process=False,
+        )
+        geom_nm, errs_nm, _ = _check_geometry(nm, seam_strict=True)
+        self.assertEqual(geom_nm["nonmanifold_edges"], 1)
+        self.assertFalse(geom_nm["is_watertight"])
+        self.assertTrue(any("非流形" in e for e in errs_nm))
+
+        # Invalid NaN UV flagged
+        box = trimesh.creation.box(extents=(1, 1, 1))
+        uv = np.zeros((len(box.vertices), 2), dtype=float)
+        uv[0, 0] = np.nan
+        box.visual = trimesh.visual.TextureVisuals(uv=uv)
+        geom_uv, errs_uv, _ = _check_geometry(box, seam_strict=True)
+        self.assertEqual(geom_uv["uv_invalid_count"], 1)
+        self.assertTrue(any("异常 UV" in e for e in errs_uv))
+
+        # Signed clearance: outer sphere (r=0.55) vs body sphere (r=0.50) -> 0% clip; inner (r=0.45) -> 100% clip
+        body = trimesh.creation.icosphere(subdivisions=2, radius=0.50)
+        outer = trimesh.creation.icosphere(subdivisions=2, radius=0.55)
+        inner = trimesh.creation.icosphere(subdivisions=2, radius=0.45)
+        c_out = _check_garment_body_clearance(body, outer)
+        c_in = _check_garment_body_clearance(body, inner)
+        self.assertEqual(c_out["clipping_ratio"], 0.0)
+        self.assertGreater(c_in["clipping_ratio"], 0.8)
+
+        # Same-facing & double-walled Solidify anti-false-clipping tests:
+        # 1) Opposite crease wall 3mm away must remain >= 0 clearance (0% false clipping)
+        patch_front = _grid(offset_x=0.0, n=6, size=1.0, z=0.0)        # normal +Z
+        patch_opp = _grid(offset_x=0.0, n=6, size=1.0, z=0.009)        # inverted face normal -Z at +9mm
+        patch_opp.faces = patch_opp.faces[:, [0, 2, 1]]
+        two_wall_body = trimesh.util.concatenate([patch_front, patch_opp])
+        garment_out = _grid(offset_x=0.0, n=6, size=1.0, z=0.006)      # 6mm outside front, 3mm outside opp wall
+        c_wall = _check_garment_body_clearance(two_wall_body, garment_out)
+        self.assertEqual(c_wall["clipping_ratio"], 0.0)
+        self.assertGreaterEqual(c_wall["median_signed_clearance_mm"], 2.9)
+
+        # 2) Double-walled Solidify garment above a torso wall must not match opposite torso side
+        torso_front = _grid(offset_x=0.0, n=6, size=1.0, z=0.0)        # normal +Z
+        torso_back = _grid(offset_x=0.0, n=6, size=1.0, z=-0.20)        # normal -Z (20cm away)
+        torso_back.faces = torso_back.faces[:, [0, 2, 1]]
+        torso = trimesh.util.concatenate([torso_front, torso_back])
+        solidify_outer = _grid(offset_x=0.0, n=6, size=1.0, z=0.006)   # normal +Z
+        solidify_inner = _grid(offset_x=0.0, n=6, size=1.0, z=0.003)   # normal -Z (inner lining)
+        solidify_inner.faces = solidify_inner.faces[:, [0, 2, 1]]
+        solidify_shell = trimesh.util.concatenate([solidify_outer, solidify_inner])
+        c_sol = _check_garment_body_clearance(torso, solidify_shell)
+        self.assertEqual(c_sol["clipping_ratio"], 0.0)
+        self.assertGreaterEqual(c_sol["min_signed_clearance_mm"], 2.9)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            head_p = p / "head_scan.glb"
+            fused_p = p / "fused.glb"
+            trimesh.creation.box(extents=(0.2, 0.2, 0.2)).export(str(head_p))
+            body.export(str(fused_p))
+            pair = inspect_head_and_fused_pair(head_p, fused_p)
+            self.assertTrue(pair["head_scan"]["is_watertight"])
+            self.assertTrue(pair["fused_person"]["is_watertight"])
+            self.assertTrue(pair["manual_visual_acceptance_required"])
+
+            # Strict package validation blocks heavy clipping + reports automated_gate_passed
+            _write_package(p / "pkg", inner, body)
+            rep = validate_package(p / "pkg", expected_garments=1, seam_strict=True)
+            rep_dict = rep.as_dict()
+            self.assertFalse(rep_dict["automated_gate_passed"])
+            self.assertTrue(rep_dict["manual_visual_acceptance_required"])
+            self.assertTrue(any("穿模" in e for e in rep.errors))
+
 
 if __name__ == "__main__":
     unittest.main()

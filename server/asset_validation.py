@@ -16,6 +16,8 @@ import hashlib
 import json
 import os
 import re
+import struct
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -56,8 +58,23 @@ POSITION_GROUP_TOL_M = 1e-4    # 顶点按 0.1 mm 量化分组，用于统计 UV
 MANUAL_CHECKS = [
     "本人相似度：需本人确认面部、头身比与体形能对应本人输入",
     "尺寸真实性：需真实身高数据对照；工具只报告异常范围",
-    "穿模与贴合：需人物与两件上衣在同一场景做正/侧/背面检查",
+    "穿模与贴合：需人物与衣物在同一场景做 360° 正/侧/背/斜侧检查",
+    "门禁边界声明：机器自动校验仅检查几何拓扑、禁用扩展与穿模数值门禁，不代表真人外观与本人相似度通过",
 ]
+
+FORBIDDEN_GLTF_EXTENSIONS = frozenset(
+    {
+        "KHR_mesh_quantization",
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_materials_pbrSpecularGlossiness",
+        "KHR_texture_basisu",
+        "EXT_mesh_gpu_instancing",
+    }
+)
+CLIPPING_DEPTH_TOL_M = 0.002       # 深入体表超过 2 mm 视为穿模顶点
+CLIPPING_WARN_RATIO = 0.10         # 超过 10% 发出警告
+CLIPPING_STRICT_FAIL_RATIO = 0.35  # strict 模式下超过 35% 阻断
 
 _UNSAFE_PART = re.compile(r"[^0-9A-Za-z._\-]+")
 
@@ -82,6 +99,10 @@ class ValidationReport:
     def as_dict(self) -> dict:
         return {
             "ok": self.ok,
+            "automated_gate_passed": self.ok,
+            "manual_visual_acceptance_required": True,
+            "manual_visual_acceptance_status": "pending_human_review",
+            "human_acceptance_note": "机器自动门禁通过仅表示格式、拓扑与穿模数值达标，不代表真人外观与本人相似度通过。",
             "tool_version": self.tool_version,
             "input_dir": self.input_dir,
             "errors": self.errors,
@@ -276,12 +297,272 @@ def _check_uv_seams(mesh: trimesh.Trimesh) -> tuple[dict, list[str]]:
     return record, errors
 
 
-def _check_geometry(mesh: trimesh.Trimesh, seam_strict: bool = False) -> tuple[dict | None, list[str], list[str]]:
-    """Validate finite, non-empty, well-referenced geometry.
+def _weld_topology_metrics(
+    verts: np.ndarray,
+    tri: np.ndarray,
+    quant_m: float = POSITION_GROUP_TOL_M,
+) -> dict:
+    """Compute welded topological metrics (non-manifold edges, boundary loops, watertight, isolated verts)."""
+    if len(verts) == 0 or len(tri) == 0:
+        return {
+            "welded_vertices": int(len(verts)),
+            "welded_boundary_edges": 0,
+            "welded_boundary_loops": 0,
+            "nonmanifold_edges": 0,
+            "isolated_vertices": int(len(verts)),
+            "is_watertight": False,
+        }
 
-    Returns (geometry_record, errors, warnings).  Extreme axis extents are
-    warnings only.
-    """
+    referenced = np.zeros(len(verts), dtype=bool)
+    referenced[tri.reshape(-1)] = True
+    isolated_vertices = int((~referenced).sum())
+
+    weld_key = np.round(verts / quant_m).astype(np.int64)
+    _, weld_inv, _ = np.unique(weld_key, axis=0, return_inverse=True, return_counts=True)
+    nw = int(weld_inv.max()) + 1 if len(weld_inv) else 0
+    triw = weld_inv[tri]
+    valid_tri = (triw[:, 0] != triw[:, 1]) & (triw[:, 1] != triw[:, 2]) & (triw[:, 0] != triw[:, 2])
+    triw = triw[valid_tri]
+    if len(triw) == 0:
+        return {
+            "welded_vertices": nw,
+            "welded_boundary_edges": 0,
+            "welded_boundary_loops": 0,
+            "nonmanifold_edges": 0,
+            "isolated_vertices": isolated_vertices,
+            "is_watertight": False,
+        }
+
+    ew = np.sort(np.vstack([triw[:, [0, 1]], triw[:, [1, 2]], triw[:, [2, 0]]]), axis=1)
+    ew_keys = ew[:, 0] * nw + ew[:, 1]
+    u_keys, u_counts = np.unique(ew_keys, return_counts=True)
+    nonmanifold_edges = int((u_counts > 2).sum())
+    bnd_keys = u_keys[u_counts == 1]
+    welded_boundary_edges = int(len(bnd_keys))
+
+    adj: dict[int, list[int]] = defaultdict(list)
+    bnd_verts: set[int] = set()
+    for k in bnd_keys:
+        a = int(k // nw)
+        b = int(k % nw)
+        adj[a].append(b)
+        adj[b].append(a)
+        bnd_verts.add(a)
+        bnd_verts.add(b)
+    seen: set[int] = set()
+    welded_loops = 0
+    for sv in sorted(bnd_verts):
+        if sv in seen:
+            continue
+        welded_loops += 1
+        stack = [sv]
+        seen.add(sv)
+        while stack:
+            cur = stack.pop()
+            for nb in adj[cur]:
+                if nb not in seen:
+                    seen.add(nb)
+                    stack.append(nb)
+
+    is_watertight = bool(welded_boundary_edges == 0 and nonmanifold_edges == 0)
+    return {
+        "welded_vertices": nw,
+        "welded_boundary_edges": welded_boundary_edges,
+        "welded_boundary_loops": welded_loops,
+        "nonmanifold_edges": nonmanifold_edges,
+        "isolated_vertices": isolated_vertices,
+        "is_watertight": is_watertight,
+    }
+
+
+def _inspect_glb_container(glb_path: Path) -> tuple[dict, list[str], list[str]]:
+    """Inspect raw GLB JSON chunk for forbidden extensions, materials, and texture integrity."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    data = glb_path.read_bytes()
+    if len(data) < 20:
+        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["GLB 文件过短"], warnings
+    magic, _, _ = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67:
+        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["不是合法 GLB 魔数"], warnings
+
+    off = 12
+    js: dict | None = None
+    while off + 8 <= len(data):
+        clen, ctype = struct.unpack_from("<II", data, off)
+        off += 8
+        chunk = data[off : off + clen]
+        off += clen
+        if ctype == 0x4E4F534A:
+            js = json.loads(chunk.decode("utf-8"))
+            break
+    if not isinstance(js, dict):
+        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["GLB 缺少 JSON chunk"], warnings
+
+    used = set(js.get("extensionsUsed") or [])
+    required = set(js.get("extensionsRequired") or [])
+    forbidden = sorted((used | required) & FORBIDDEN_GLTF_EXTENSIONS)
+    if forbidden:
+        errors.append(f"包含移动端/Filament 禁用 glTF 扩展：{', '.join(forbidden)}")
+
+    materials = js.get("materials") or []
+    textures = js.get("textures") or []
+    images = js.get("images") or []
+    empty_materials = 0
+    for mat in materials:
+        pbr = (mat or {}).get("pbrMetallicRoughness") or {}
+        if pbr.get("baseColorTexture") is None and pbr.get("baseColorFactor") is None:
+            empty_materials += 1
+    if empty_materials:
+        warnings.append(f"存在 {empty_materials} 个既无 baseColorTexture 也无 baseColorFactor 的材质")
+
+    broken_images = 0
+    for img in images:
+        if not isinstance(img, dict):
+            broken_images += 1
+            continue
+        if img.get("bufferView") is None and not img.get("uri"):
+            broken_images += 1
+    if broken_images:
+        errors.append(f"存在 {broken_images} 个缺少 bufferView/uri 的损坏贴图定义")
+
+    return (
+        {
+            "forbidden_extensions": forbidden,
+            "materials_count": len(materials),
+            "textures_count": len(textures),
+            "images_count": len(images),
+        },
+        errors,
+        warnings,
+    )
+
+
+def _compute_vertex_normals_numpy(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Compute smooth vertex normals purely in NumPy (no scipy sparse dependency)."""
+    if len(verts) == 0 or len(faces) == 0:
+        return np.zeros_like(verts, dtype=np.float64)
+    p0 = verts[faces[:, 0]]
+    p1 = verts[faces[:, 1]]
+    p2 = verts[faces[:, 2]]
+    fn = np.cross(p1 - p0, p2 - p0)
+    vn = np.zeros_like(verts, dtype=np.float64)
+    for k in range(3):
+        np.add.at(vn, faces[:, k], fn)
+    norms = np.linalg.norm(vn, axis=1, keepdims=True)
+    return np.where(norms > 1e-12, vn / np.maximum(norms, 1e-12), np.array([0.0, 1.0, 0.0]))
+
+
+def _check_garment_body_clearance(
+    body_mesh: trimesh.Trimesh,
+    garment_mesh: trimesh.Trimesh,
+    max_samples: int = 3000,
+    min_facing_dot: float = 0.20,
+) -> dict:
+    """Signed tangent-plane clearance with Y-band crop & same-facing normal filtering (pure NumPy)."""
+    gv = np.asarray(garment_mesh.vertices, dtype=np.float64)
+    gf = np.asarray(getattr(garment_mesh, "faces", []), dtype=np.int64)
+    bv = np.asarray(body_mesh.vertices, dtype=np.float64)
+    bf = np.asarray(getattr(body_mesh, "faces", []), dtype=np.int64)
+    if len(gv) == 0 or len(bv) == 0 or len(bf) == 0:
+        return {
+            "sampled_vertices": 0,
+            "clipping_ratio": 0.0,
+            "min_signed_clearance_mm": 0.0,
+            "p05_signed_clearance_mm": 0.0,
+            "median_signed_clearance_mm": 0.0,
+        }
+
+    bn_all = _compute_vertex_normals_numpy(bv, bf)
+    gn_all = _compute_vertex_normals_numpy(gv, gf) if len(gf) else None
+
+    # Crop body to garment Y band (+/- 3 cm) so high-density head/shoe vertices don't dilute sampling
+    g_ymin = float(gv[:, 1].min()) - 0.03
+    g_ymax = float(gv[:, 1].max()) + 0.03
+    y_mask = (bv[:, 1] >= g_ymin) & (bv[:, 1] <= g_ymax)
+    if int(y_mask.sum()) >= 50:
+        bv_crop = bv[y_mask]
+        bn_crop = bn_all[y_mask]
+    else:
+        bv_crop = bv
+        bn_crop = bn_all
+
+    if len(bv_crop) > 12000:
+        bstep = max(1, len(bv_crop) // 12000)
+        bv_crop = bv_crop[::bstep][:12000]
+        bn_crop = bn_crop[::bstep][:12000]
+
+    if len(gv) > max_samples:
+        step = max(1, len(gv) // max_samples)
+        gv_s = gv[::step][:max_samples]
+        gn_s = gn_all[::step][:max_samples] if gn_all is not None else None
+    else:
+        gv_s = gv
+        gn_s = gn_all
+
+    bv_sq = np.sum(bv_crop * bv_crop, axis=1)
+    signed_list = []
+    batch = 350
+    for start in range(0, len(gv_s), batch):
+        chunk = gv_s[start : start + batch]
+        c_sq = np.sum(chunk * chunk, axis=1, keepdims=True)
+        d2 = np.maximum(c_sq + bv_sq[None, :] - 2.0 * (chunk @ bv_crop.T), 0.0)
+
+        if gn_s is not None:
+            chunk_n = gn_s[start : start + batch]
+            ndot = np.abs(chunk_n @ bn_crop.T)
+            has_same = (ndot >= min_facing_dot).any(axis=1)
+            d2_filtered = np.where(ndot >= min_facing_dot, d2, d2 + 1e9)
+            nn_same = np.argmin(d2_filtered, axis=1)
+            nn_raw = np.argmin(d2, axis=1)
+            nn_idx = np.where(has_same, nn_same, nn_raw)
+        else:
+            nn_idx = np.argmin(d2, axis=1)
+
+        diff = chunk - bv_crop[nn_idx]
+        # True local tangent-plane signed projection (avoids chord-length inflation on curved torso/legs)
+        signed_chunk = np.sum(diff * bn_crop[nn_idx], axis=1)
+        signed_list.append(signed_chunk)
+
+    signed = np.concatenate(signed_list, axis=0)
+    clipping_ratio = float((signed < -CLIPPING_DEPTH_TOL_M).mean())
+    return {
+        "sampled_vertices": int(len(signed)),
+        "clipping_ratio": round(clipping_ratio, 4),
+        "min_signed_clearance_mm": round(float(signed.min()) * 1000.0, 2),
+        "p05_signed_clearance_mm": round(float(np.percentile(signed, 5)) * 1000.0, 2),
+        "median_signed_clearance_mm": round(float(np.median(signed)) * 1000.0, 2),
+    }
+
+
+def inspect_head_and_fused_pair(
+    head_scan_path: str | Path,
+    fused_person_path: str | Path,
+) -> dict:
+    """Compare raw scanned head mesh and final fused person model side by side."""
+    results: dict = {}
+    for key, path_val in (("head_scan", Path(head_scan_path)), ("fused_person", Path(fused_person_path))):
+        mesh, err = _load_glb(path_val)
+        if err is not None or mesh is None:
+            raise ValueError(f"无法读取 {key}（{path_val}）：{err}")
+        geom, g_errs, g_warns = _check_geometry(mesh, seam_strict=False)
+        glb_meta, c_errs, c_warns = _inspect_glb_container(path_val)
+        results[key] = {
+            "file": str(path_val),
+            **(geom or {}),
+            **glb_meta,
+            "errors": g_errs + c_errs,
+            "warnings": g_warns + c_warns,
+        }
+    return {
+        **results,
+        "manual_visual_acceptance_required": True,
+        "human_acceptance_note": "头扫与融合模型均须另行完成正面/侧面/3/4/背面真人相似度与颈部衔接人工目视验收。",
+    }
+
+
+def _check_geometry(mesh: trimesh.Trimesh, seam_strict: bool = False) -> tuple[dict | None, list[str], list[str]]:
+    """Validate finite, non-empty, manifold, UV quality, and well-referenced geometry."""
     errors: list[str] = []
     warnings: list[str] = []
     vertices = getattr(mesh, "vertices", None)
@@ -301,17 +582,62 @@ def _check_geometry(mesh: trimesh.Trimesh, seam_strict: bool = False) -> tuple[d
             )
     faces = getattr(mesh, "faces", None)
     triangles = 0
+    tri_arr = np.zeros((0, 3), dtype=np.int64)
     if faces is not None and len(faces):
         triangles = int(len(faces))
-        if int(faces.min()) < 0 or int(faces.max()) >= len(arr):
+        tri_arr = np.asarray(faces, dtype=np.int64)
+        if int(tri_arr.min()) < 0 or int(tri_arr.max()) >= len(arr):
             errors.append("面索引越界")
+            tri_arr = np.zeros((0, 3), dtype=np.int64)
     else:
         errors.append("网格无三角形面")
+
     seam_record, seam_messages = _check_uv_seams(mesh)
+    topo_record = _weld_topology_metrics(arr, tri_arr)
+    if topo_record["nonmanifold_edges"] > 0:
+        msg = f"存在 {topo_record['nonmanifold_edges']} 条非流形边（共享面数 > 2）"
+        if seam_strict:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
+    if topo_record["isolated_vertices"] > 0:
+        warnings.append(f"存在 {topo_record['isolated_vertices']} 个未被引用的孤立顶点")
+
+    # UV validity & bounds check
+    uv_raw = getattr(getattr(mesh, "visual", None), "uv", None)
+    has_uv = uv_raw is not None and len(uv_raw) == len(arr)
+    uv_invalid_count = 0
+    uv_out_of_unit_ratio = 0.0
+    if has_uv:
+        uv_arr = np.asarray(uv_raw, dtype=np.float64)
+        bad_uv = (~np.isfinite(uv_arr).all(axis=1)) | (np.abs(uv_arr) > 10.0).any(axis=1)
+        uv_invalid_count = int(bad_uv.sum())
+        if uv_invalid_count > 0:
+            msg = f"存在 {uv_invalid_count} 个异常 UV 顶点（NaN/Inf 或超出 [-10, 10]）"
+            if seam_strict:
+                errors.append(msg)
+            else:
+                warnings.append(msg)
+        finite_uv = uv_arr[np.isfinite(uv_arr).all(axis=1)]
+        if len(finite_uv):
+            outside = (finite_uv < -0.05).any(axis=1) | (finite_uv > 1.05).any(axis=1)
+            uv_out_of_unit_ratio = round(float(outside.mean()), 4)
+            if uv_out_of_unit_ratio > 0.15:
+                warnings.append(f"UV 坐标超出 [0,1] 占比偏高（{uv_out_of_unit_ratio * 100:.1f}%）")
+
     if seam_strict:
         errors.extend(seam_messages)
     return (
-        {"vertices": int(len(arr)), "triangles": triangles, "bounds": bounds, **seam_record},
+        {
+            "vertices": int(len(arr)),
+            "triangles": triangles,
+            "bounds": bounds,
+            "has_uv": bool(has_uv),
+            "uv_invalid_count": uv_invalid_count,
+            "uv_out_of_unit_ratio": uv_out_of_unit_ratio,
+            **seam_record,
+            **topo_record,
+        },
         errors,
         warnings,
     )
@@ -380,6 +706,8 @@ def validate_package(
     seen_files: dict[Path, str] = {}
     garment_count = 0
     person_count = 0
+    person_mesh_obj: trimesh.Trimesh | None = None
+    garment_mesh_items: list[tuple[dict, trimesh.Trimesh]] = []
 
     for index, asset in enumerate(assets):
         record: dict = {
@@ -530,16 +858,40 @@ def validate_package(
             report.assets.append(record)
             continue
         geometry, geometry_errors, geometry_warnings = _check_geometry(mesh, seam_strict=seam_strict)
+        glb_meta, container_errors, container_warnings = _inspect_glb_container(resolved)
         record["warnings"].extend(geometry_warnings)
-        report.warnings.extend(geometry_warnings)
-        if geometry_errors:
-            for message in geometry_errors:
+        record["warnings"].extend(container_warnings)
+        all_mesh_errors = geometry_errors + container_errors
+        if all_mesh_errors:
+            for message in all_mesh_errors:
                 report.fail(f"资产 {asset_id or index}（{relative_file}）：{message}")
-            record["errors"].extend(geometry_errors)
+            record["errors"].extend(all_mesh_errors)
         if geometry is not None:
             record.update(geometry)
+        record.update(glb_meta)
+        if mesh is not None:
+            if asset_type == "person" and person_mesh_obj is None:
+                person_mesh_obj = mesh
+            elif asset_type == "garment":
+                garment_mesh_items.append((record, mesh))
         report.warnings.extend(record["warnings"])
         report.assets.append(record)
+
+    if person_mesh_obj is not None:
+        for grecord, gmesh in garment_mesh_items:
+            clearance = _check_garment_body_clearance(person_mesh_obj, gmesh)
+            grecord["fit_clearance"] = clearance
+            if seam_strict:
+                clip_r = clearance["clipping_ratio"]
+                gid = grecord.get("asset_id") or "?"
+                if clip_r > CLIPPING_STRICT_FAIL_RATIO:
+                    msg = f"衣物 {gid} 对人体有符号穿模比例过高（{clip_r * 100:.1f}% > {CLIPPING_STRICT_FAIL_RATIO * 100:.0f}%）"
+                    report.fail(msg)
+                    grecord["errors"].append(msg)
+                elif clip_r > CLIPPING_WARN_RATIO:
+                    wmsg = f"衣物 {gid} 存在 {clip_r * 100:.1f}% 顶点深入人体超过 {CLIPPING_DEPTH_TOL_M * 1000:.0f} mm，需人工检查贴合"
+                    grecord["warnings"].append(wmsg)
+                    report.warnings.append(wmsg)
 
     if person_count != 1:
         report.fail(f"必须恰好包含 1 个人物资产，实际 {person_count} 个")

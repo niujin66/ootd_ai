@@ -103,6 +103,24 @@ class TestSeamDrift(unittest.TestCase):
 
 
 class TestGlbCli(unittest.TestCase):
+    def test_seam_report_topology_fields_and_diagnostic_cli_exit_zero(self):
+        import tempfile
+        import trimesh
+        from mesh_weld import main as weld_main
+
+        # Closed box -> watertight=True, welded_boundary_loops=0, nonmanifold_edges=0
+        box = trimesh.creation.box(extents=(0.5, 0.5, 0.5))
+        rep_box = seam_report(box.vertices, box.faces)
+        self.assertTrue(rep_box["is_watertight"])
+        self.assertEqual(rep_box["welded_boundary_loops"], 0)
+        self.assertEqual(rep_box["nonmanifold_edges"], 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "box.glb"
+            box.export(str(p))
+            rc = weld_main([str(p), "--quiet"])
+            self.assertEqual(rc, 0)
+
     def test_cli_on_shared_model_if_present(self):
         glb = RECON.parent / "shared-models" / "fullbody-2dgs-v4" / "outer-001.glb"
         if not glb.exists():
@@ -112,6 +130,8 @@ class TestGlbCli(unittest.TestCase):
         rep = seam_report(V, F)
         self.assertGreaterEqual(rep["boundary_loops"], 0)
         self.assertGreaterEqual(rep["unwelded_pairs"], 0)
+        self.assertIn("nonmanifold_edges", rep)
+        self.assertIn("is_watertight", rep)
 
 
 if __name__ == "__main__":
