@@ -76,7 +76,8 @@ B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验�
 
 ## 队员从这里开始
 
-- [当前任务卡](docs/first-week.md)写明 A、B、C 和队长的负责人、截止时间、输入、交付与验收（含 11/23–30 冲刺表）。
+- [校赛阶段收尾任务书（12/09–12/15）](docs/closing-tasks-20261209.md)写明距离 `12/15` 竞赛提交最后 6 天的 T1–T6 收尾排期、责任人、命令与终稿核对表。
+- [当前任务卡（11 月历史归档）](docs/first-week.md)保留此前 11/18–30 冲刺记录。
 - [A 岗扫描辅助建模实操指南](docs/a-scan-modeling-trial-guide.md)说明如何用新版两段式采集引导 + `analyze_capture.py` + 2DGS + Blender 流程制作第 3 件真实上衣与记录对比数据。
 - [技术状态和运行入口](docs/technical-notes.md)说明实际完成范围。
 - [头部贴图流水线](docs/head-texture-pipeline.md)记录扫描网格的 UV、烘焙、验收与复用。
