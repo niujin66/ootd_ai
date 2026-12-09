@@ -63,15 +63,20 @@ def detect_head_body_interface(
     d_hb, idx_hb = tree_b.query(Vh)
     near_h = d_hb <= tol
 
+    h_bot = float(Vh[:, 1].min())
+    b_top = float(Vb[:, 1].max())
     if seam_metadata and "y_seam" in seam_metadata:
         y_seam = float(seam_metadata["y_seam"])
+    elif abs(b_top - h_bot) <= max(0.018, 0.08 * head_height) and b_top <= h_bot + 0.006:
+        # Clean abutting or small-gap pair: exact interface sits midway between body top & head bottom
+        y_seam = 0.5 * (b_top + h_bot)
     elif int(near_h.sum()) >= 12:
-        # Closest cross-mesh interface ring gives the exact physical seam plane
+        # Overlapping scan meshes: closest cross-mesh interface ring gives the exact physical seam plane
         tight = d_hb <= max(float(np.percentile(d_hb[near_h], 35)), 2.0 * med_edge)
         pts_iface = 0.5 * (Vh[tight] + Vb[idx_hb[tight]])
         y_seam = float(np.median(pts_iface[:, 1]))
     else:
-        y_seam = float(regions.landmarks.get("y_seam_est", float(Vh[:, 1].min())))
+        y_seam = float(regions.landmarks.get("y_seam_est", h_bot))
 
     # Classify topology type objectively
     seam_h_mask = np.abs(Vh[:, 1] - y_seam) <= max(0.008, 2.0 * med_edge)
@@ -630,12 +635,13 @@ def blend_neck_textures(
     y_bot = y_seam - band_down
     y_top = y_seam + band_up
 
-    # Measure immediate tight cross-seam rings before blending
+    # Measure immediate tight cross-seam rings before blending (adapted to mesh edge resolution)
+    strip_h = max(0.006, 0.75 * interface.median_edge_m)
     h_seam_pre = _sample_angular_lab_ring(
-        head.vertices, head.uv, head.albedo_rgb, y_seam, y_seam + 0.006, cx, cz, rad_limit, regions.hair_mask.vertex_mask
+        head.vertices, head.uv, head.albedo_rgb, y_seam, y_seam + strip_h, cx, cz, rad_limit, regions.hair_mask.vertex_mask
     )
     b_seam_pre = _sample_angular_lab_ring(
-        body.vertices, body.uv, body.albedo_rgb, y_seam - 0.006, y_seam, cx, cz, rad_limit, regions.clothing_mask.vertex_mask
+        body.vertices, body.uv, body.albedo_rgb, y_seam - strip_h, y_seam, cx, cz, rad_limit, regions.clothing_mask.vertex_mask
     )
     pre_de = float(np.median(ciede2000(h_seam_pre, b_seam_pre)))
 
@@ -672,10 +678,10 @@ def blend_neck_textures(
     )
 
     h_seam_post = _sample_angular_lab_ring(
-        head.vertices, head.uv, head.albedo_rgb, y_seam, y_seam + 0.010, cx, cz, rad_limit, regions.hair_mask.vertex_mask
+        head.vertices, head.uv, head.albedo_rgb, y_seam, y_seam + strip_h, cx, cz, rad_limit, regions.hair_mask.vertex_mask
     )
     b_seam_post = _sample_angular_lab_ring(
-        body.vertices, body.uv, body.albedo_rgb, y_seam - 0.010, y_seam, cx, cz, rad_limit, regions.clothing_mask.vertex_mask
+        body.vertices, body.uv, body.albedo_rgb, y_seam - strip_h, y_seam, cx, cz, rad_limit, regions.clothing_mask.vertex_mask
     )
     post_de = float(np.median(ciede2000(h_seam_post, b_seam_post)))
 

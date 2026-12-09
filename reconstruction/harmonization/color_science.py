@@ -283,7 +283,7 @@ def frequency_separated_lab_transfer(
 
     w = np.clip(np.asarray(mask_2d, dtype=np.float64), 0.0, 1.0)[..., None]
     out_lab = lab * (1.0 - w) + corr_lab * w
-    out_rgb = lab_to_srgb(out_lab)
+    out_rgb = np.where(w > 1e-4, lab_to_srgb(out_lab), rgb_tex)
     return out_rgb, {
         "applied": True,
         "shift_lab": [round(float(x), 3) for x in clamped_shift],

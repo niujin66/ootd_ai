@@ -560,7 +560,10 @@ def detect_semantic_regions(
         0.92 if n_arm_skin >= cfg.min_body_skin_samples else 0.42
     )
     body_skin_fb = n_tot_skin < cfg.min_body_skin_samples or body_skin_conf < cfg.skin_mask_confidence_threshold
-    body_skin_uv = rasterize_soft_vertex_mask(uvb, Fb, body_skin_w, bh_tex, bw_tex, dilate_px=4, blur_sigma_px=6.0)
+    tex_scale = max(0.25, float(min(bh_tex, bw_tex)) / 2048.0)
+    body_skin_uv = rasterize_soft_vertex_mask(
+        uvb, Fb, body_skin_w, bh_tex, bw_tex, dilate_px=max(1, int(round(4 * tex_scale))), blur_sigma_px=max(1.0, 6.0 * tex_scale)
+    )
     # Gate UV mask with texture-level skin likelihood so clothing borders never get tinted
     b_tex_skin = _skin_likelihood_lab(srgb_to_lab(body.albedo_rgb))
     body_skin_uv = body_skin_uv * np.clip((b_tex_skin - 0.10) / 0.30, 0.0, 1.0)
@@ -585,7 +588,9 @@ def detect_semantic_regions(
     # 9. clothing_mask (non-skin torso/legs on body mesh, excluding shoes & exposed skin)
     cloth_v = (~body_skin_v) & (~neck_b_v) & (rel_b_y >= 0.06)
     cloth_w = cloth_v.astype(np.float64)
-    cloth_uv = rasterize_soft_vertex_mask(uvb, Fb, cloth_w, bh_tex, bw_tex, dilate_px=2, blur_sigma_px=3.0)
+    cloth_uv = rasterize_soft_vertex_mask(
+        uvb, Fb, cloth_w, bh_tex, bw_tex, dilate_px=max(1, int(round(2 * tex_scale))), blur_sigma_px=max(1.0, 3.0 * tex_scale)
+    )
     clothing_mask = RegionMask(
         name="clothing_mask",
         texture_owner="body",
