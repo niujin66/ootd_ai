@@ -130,3 +130,12 @@ $dlpy = "C:\Users\73246\anaconda3\envs\dl_env\python.exe"
 # 3. 运行头身协调单测与集成测试
 & $dlpy -u -m unittest reconstruction\tests\test_head_body_harmonization.py -v
 ```
+
+---
+
+## 七、 正式并入 `fullbody-2dgs-v5-final` 发布包记录
+
+- **合并状态**：已通过 [`reconstruction/pack_v5_final.py`](../reconstruction/pack_v5_final.py)（`--person-glb outputs/fullbody-2dgs-v5-harmonized/person-001.glb --seamfix-dir shared-models/fullbody-2dgs-v5-final`）正式并入 [`shared-models/fullbody-2dgs-v5-final`](../shared-models/fullbody-2dgs-v5-final)，6 件精选衣物 SHA-256 保持原样不变，`shared-models/fullbody-2dgs-v4` 回退包完整保留。
+- **`person-001.glb` 终版定稿**：`source = 2dgs-4k-closeup-head-graft-v5-harmonized`，`12,947,640 B`（`12.35 MiB`），`SHA-256 = 5137858e077f8dbb2af85f3d2d065f7e3f980492a730e889605a8ebe071afeb3`。
+- **`manifest.json` 终版定稿**：`3,489 B`，`SHA-256 = 46cc59cc4d1af9771cc7713b81f6700c1d2d1e26930a06d56ea4b7541471299b`。
+- **更新后 `content_digest`**：`681623f0fc562485ee73a3f3deecc9e70c55b14a981585a130b33edad250c0bb`（全包 7 个 GLB 共 `29,261,908 B` / `27.91 MiB`，`export_glb_guard` 7/7 clean、`validate_asset_package` exit 0、`shared-models/SHA256SUMS.txt` 38/38 OK）。
