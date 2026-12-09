@@ -1,7 +1,7 @@
 # OOTD AI 校赛阶段收尾任务书（2026-12-09 至 2026-12-15）
 
 > **更新日期**：2026-12-09（距 `2026-12-15` 校赛提交剩余 **6 天**）  
-> **当前代码基线**：`feat/v5-engineering-hardening`（基于 `main @ bf28563`，已并入 V5 协调版 `person-001.glb` 至 `fullbody-2dgs-v5-final` 并推送至 `origin/feat/v5-engineering-hardening`，**待 GitHub 建 PR 合入 `main` 并核验远端 CI**）  
+> **当前代码基线**：`feat/v5-engineering-hardening`（基于 `main @ bf28563`，已并入 V5 协调版 `person-001.glb` 至 `fullbody-2dgs-v5-final` 并融合 **PR #67** `feat/b-multi-avatar-pbr @ 2f53134`，随本次合入推送 `main` 并核验远端 CI；旧 PR #66 已由加固提交替代，绝不合入）  
 > **团队四岗**：队长 `@niujin66` ｜ A 岗（3D 重建与资产）`@VowVole` ｜ B 岗（Android / Web 客户端）`@Journey668` ｜ C 岗（服务端、校验门禁与集成测试）`@uniquebugle-stack`  
 > **执行铁律**：已封口的工程链路严禁大规模推翻重做；严禁将 `Stand-in` / `tech_verify_only` 写成真人 `person-002`、严禁将 `mock` 评测写成线上大模型实测、严禁提交个人原始照片/视频/API Key/`.env`/`*.jks` 或第三方未授权权重（如 `SMPLX_NEUTRAL_2020.npz`）。
 
@@ -17,11 +17,11 @@
 | **P0-2 异步重建链路加固** | [reconstruct_jobs.py](../server/reconstruct_jobs.py)、[app.py](../server/app.py)、[main.ts](../web/src/main.ts)：`bottom` 明确拒绝返回 `422`、禁止跨人物回退、`publishing` 原子锁 `409`、进程树强杀、流式 `413` 限流、环境变量化、Web 取消态与轮询停止 | `server/tests` **144 tests OK (skipped=1 [symlink])** |
 | **P0-3 `v5-final` 终版包统一** | 新增 [pack_v5_final.py](../reconstruction/pack_v5_final.py) 与 [shared-models/fullbody-2dgs-v5-final](../shared-models/fullbody-2dgs-v5-final)（V5 协调版 4K `person-001.glb` + 去青 `outer-001` + `v5-g12` 5 件接缝修色衣，全包 `27.91 MiB`，`content_digest = 681623f0fc56...`），淘汰 6 件破损新衣并保留 `v4` 回退包 | `export_glb_guard` **7/7 clean**；`validate_asset_package.py` 通过；`check_package_seams.py` 实测穿模率 `1.6%–11.7%` |
 | **通用头身协调与无缝融合** | 新增 [head_body_harmonization.py](../reconstruction/head_body_harmonization.py) 与 `reconstruction/harmonization/` 子系统，实现语义掩码、CIELAB 频分肤色对齐、局部接缝焊接/法线过渡与头发细节增强（见 [验收报告](head-body-harmonization-report.md)） | V5 头身中位 `ΔE2000: 12.16 → 4.53`（-62.8%）、接缝分 `58.50 → 57.49`、`reconstruction/tests` **50 tests OK (skipped=1 [Blender])** |
-| **P1-1 全端多模特动态切换** | 打通 `/v1/persons` + `display_name` + `body_measurements` + `source`；Web `#remotePersonBar` 与 Android `RemotePersonPickerDialog` 可动态切换人物并清除旧选中衣物 | Web E2E 双人物切换 `0 console errors`；Android `JUnitCore` **19 类 100 tests OK** |
+| **P1-1 全端多模特动态切换** | 融合 **PR #67** 并打通 `/v1/persons` + `display_name` + `body_measurements` + `source`；Web `#remotePersonBar` + `viewer` 16 模型 LRU 显存回收，Android `WardrobeScreen` 模特条、`RemotePersonPickerDialog`、按人离线恢复与 512px 缩略图降采样 | Web `tsc + build` 0 错 / E2E `0 console errors`；Android `JUnitCore` **20 类 105 tests OK**（含 `MultiPersonAndV5CatalogTest` 5 项） |
 | **P1-2 `person-002` SMPL-X 闭环** | [adapters.py](../reconstruction/person002/adapters.py)、[measure_body_mesh.py](../reconstruction/person002/measure_body_mesh.py)、[fit_body_person002.py](../reconstruction/person002/fit_body_person002.py)：`kintree_table` 规范化、正侧面联合拟合与统一解剖平面 | 挂载本地真实 `SMPLX_NEUTRAL_2020.npz` **12/12 OK (0 skipped)**；无权重 CI 模式 `8 passed, 4 skipped` |
 | **P1-3 AI 推荐规则与评测集** | [recommender.py](../server/recommender.py) 5 条 Prompt 规则 + 确定性护栏；[eval_ai_benchmark.py](../server/tools/eval_ai_benchmark.py) 扩充为 **54 条推荐 + 20 条引导**（[评测报告](ai-eval-v5-final-20261209.md)） | `v5-final` `mock` 模式 **54/54 (100%) + 20/20 (100%)**；离线模拟 LLM 异常纠偏回归全过 |
 | **P1-4 & P1-6 门禁与 CI** | [asset_validation.py](../server/asset_validation.py)、[mesh_weld.py](../reconstruction/mesh_weld.py)、[check_package_seams.py](../reconstruction/check_package_seams.py) 新增非流形边、焊接边界环、GLB 禁用扩展与切平面穿模检测；新增 [ci.yml](../.github/workflows/ci.yml)（5 个 Job） | 本地复跑全仓非 Android CI 命令行与 `web` `tsc --noEmit && npm run build` 0 报错 |
-| **P1-5 构建与 Web E2E** | 已同步最新 V5 协调版 `v5-final` 至端侧 `local-demo` 并打出已签名 `arm64-v8a` Release APK（`51.13 MiB` / `53,617,965 B`，`SHA-256 = e1c475b6e3af...`，v2+v3 校验通过） | Web 360° 6 衣试穿 + 切换 E2E `0 error / 200 OK` |
+| **P1-5 构建与 Web E2E** | 已融合 **PR #67** 并内置 V5 协调版 `v5-final` 至端侧 `local-demo`，打出已签名 `arm64-v8a` Release APK（`51.15 MiB` / `53,634,349 B`，`SHA-256 = f2c1b3e92d79...`，v2+v3 校验通过） | Web 360° 6 衣试穿 + 切换 E2E `0 error / 200 OK`；Android **20 类 105 tests OK** |
 | **P1-7 文档与源码包初同步** | 全仓 README/技术文档同步；[OOTD-AI-答辩PPT-20261209.pptx](../competition/OOTD-AI-答辩PPT-20261209.pptx)（12 页）与 `competition/` 5 份技术 Word 同步；重建干净源码 ZIP（`276` 文件，`7.28 MB`） | 源码 ZIP 通过 `zipfile.testzip()` 与 `compileall` 复验 |
 
 ---
@@ -32,7 +32,7 @@
 
 | 编号 | 时间窗口 | 主责 / 协同 | 核心交付 | 硬性验收标准 |
 | :---: | :--- | :--- | :--- | :--- |
-| **T1** | **12/09 – 12/10** | 队长主责 / 全员复核 | 远端 PR 合入 `main`、远端 CI 全绿、关闭旧 PR `#66` | `feat/v5-engineering-hardening` 与 LFS 已推送；`main` 合入后 `.github/workflows/ci.yml` 5 个 Job 全绿；PR `#66` 已关闭并注明由 `ce31704` 替代 |
+| **T1** | **12/09 – 12/10** | 队长主责 / 全员复核 | PR #67 融合、`main` 合并推送、远端 CI 全绿、关闭旧 PR `#66` | PR #67 已融合并合入推送 `main`（PR #67 自动变为 Merged）；`.github/workflows/ci.yml` 5 个 Job 远端全绿；手动关闭旧 PR `#66` 并注明由 `ce31704` 替代 |
 | **T2** | **12/10** | **C 岗**主责 / 队长协同 | 共享测试后端部署 `v5-final` + 线上真实大模型 `54+20` 复测 | 保留 `v4` 不覆盖；公网/共享后端可下载 `v5-final`；`OOTD_AI_MODE=ai` 下推荐符合率 **≥ 95%**、引导 **20/20**，0 槽位冲突 |
 | **T3** | **12/10 – 12/11** | **B 岗**主责 / **C 岗**联调 / 队长录屏 | **T3-1** 补齐移动端采集直传后端 2DGS 重建与自动回显闭环；**T3-2** 新版 Release 重签名、Xiaomi 真机验收与 Demo 录屏 | Android `CaptureGuideScreen` 拍完直传 `/v1/reconstruct/jobs`、支持进度轮询/取消并在 `succeeded` 后自动同步试穿（单测全绿）；真机换衣 20 次无崩溃，产出 `2m30s` 1080p Demo MP4 |
 | **T4** | **12/11** | 队长 + **A 岗** | `v5-final` 360° 真人外观人工终签 + `person-002` 口径冻结 | [acceptance-record.md](acceptance-record.md) 独立签认正/侧/背/斜侧外观与本人相似度；锁定 `person-002` 为 `Stand-in` + `tech_verify_only` 口径 |
@@ -43,9 +43,9 @@
 
 ### 逐项执行清单与命令口径
 
-#### T1（12/09–12/10，队长主责 + 全员复核）：PR 合入 `main` 与远端 CI 验证
-1. **分支与 Git LFS 状态核对**：`feat/v5-engineering-hardening` 及 `shared-models/fullbody-2dgs-v5-final/*.glb` LFS 对象已推送至 `origin`；全员拉取后核对 `git lfs ls-files` 与 `SHA256SUMS.txt` 全通过。
-2. **发起 PR 合入 `main` 并核验 CI**：在 GitHub 创建 PR 合并至 `main`，等待 [ci.yml](../.github/workflows/ci.yml) 的 5 个 Job（`server-tests`、`reconstruction-cpu-tests`、`web-build`、`android-build-and-test`、`asset-gates`）全部通过。
+#### T1（12/09–12/10，队长主责 + 全员复核）：合入 `main`、远端 CI 核验与清理 PR #66
+1. **代码与 PR #67 合并状态**：`feat/v5-engineering-hardening`（含 V5 协调版 `v5-final` 与融合后的 PR #67）已合并推送至 `origin/main`（PR #67 自动转为 Merged）；全员拉取 `main` 后执行 `git lfs pull` 并核对 `SHA256SUMS.txt`。
+2. **核验远端 CI**：在 GitHub Actions 等待本次推送 `main` 触发的 [ci.yml](../.github/workflows/ci.yml) 的 5 个 Job（`server-tests`、`reconstruction-cpu-tests`、`web-build`、`android-build-and-test`、`asset-gates`）全部通过。
 3. **清理历史挂起项**：
    - 在 PR `#66` 评论区说明其衣物管线已合入并被 `ce31704` 修复加固，直接关闭 PR `#66`（严禁把未修版 PR `#66` 再合入 `main`）；
    - 将历史草稿 `competition/OOTD-AI-答辩PPT初稿-20261129.pptx` 移出提交区或删除归档，避免终审打包误选。
@@ -75,11 +75,10 @@
 #### T3（12/10–12/11，B 岗 `@Journey668` 主责 + C 岗 `@uniquebugle-stack` 联调 + 队长真机录屏）：端上重建闭环补齐、Release 签名与 Xiaomi 真机验收
 
 ##### T3-1（新增必做开发）：补齐「移动端采集 → 后端 2DGS 重建 → 移动端自动拉取显示」全链路闭环
-> **当前断口说明**：服务端 `/v1/reconstruct/jobs` 与 Web 端已打通，但 Android 端 [CaptureGuideScreen.kt](../android/app/src/main/java/com/ootd/ai/ui/CaptureGuideScreen.kt) 目前仅将环拍视频保存至手机本地 `Movies/OOTD-Capture/OOTD_*.mp4`，[CatalogApi.kt](../android/app/src/main/java/com/ootd/ai/data/CatalogApi.kt) 尚未接入 `/v1/reconstruct/jobs`。B 岗须按以下清单补齐端上闭环：
-1. **`CatalogApi.kt` + `CatalogModels.kt`**：
-   - 新增 `ReconstructJobStatus` 数据模型（统一对齐服务端 `queued` / `running` / `succeeded` / `failed` / `cancelled` 状态、`progress`、`stage`、`message`、`error`、`person_id`、`asset_id`、`catalog_version`）；
-   - 实现 `submitReconstructJob(...)`：**必须使用流式传输（`Uri` + `ContentResolver.openInputStream` 分块写入连接输出流 + `setChunkedStreamingMode` 或 `setFixedLengthStreamingMode(long)`），严禁整文件 `readBytes()` 防 OOM**，端上提前校验文件体积不超过 `512 MiB`；
-   - 实现 `getReconstructJob(jobId)` 与 `cancelReconstructJob(jobId)`（正确处理服务端进入发布阶段返回 `409` 的冲突提示）。
+> **当前断口说明**：服务端 `/v1/reconstruct/jobs` 与 Web 端已打通；随 **PR #67** 合入，`CatalogModels.kt` / `CatalogApi.kt` 已有 `ReconstructJobStatus` 与 `listReconstructJobs` / `reconstructJob` / `cancelReconstructJob` 查询与取消接口，但 Android 端 [CaptureGuideScreen.kt](../android/app/src/main/java/com/ootd/ai/ui/CaptureGuideScreen.kt) 目前仍只将环拍视频保存至手机本地 `Movies/OOTD-Capture/OOTD_*.mp4`，尚缺视频流式直传与端上自动同步展示逻辑。B 岗须在最新 `main` 上补齐以下闭环：
+1. **`CatalogApi.kt`（已含 `ReconstructJobStatus` 及查询/取消，仅补提交方法）**：
+   - 新增 `submitReconstructJob(...)`：**必须使用流式传输（`Uri` + `ContentResolver.openInputStream` 分块写入连接输出流 + `setChunkedStreamingMode` 或 `setFixedLengthStreamingMode(long)`），严禁整文件 `readBytes()` 防 OOM**，端上提前校验文件体积不超过 `512 MiB`；
+   - 在已有 `cancelReconstructJob(jobId)` 基础上核对并完善进入发布阶段返回 `409` 的友好冲突提示。
 2. **`CaptureGuideScreen.kt`**：
    - 在 `CaptureStage.RESULT` 结果页（`savedVideoUri != null` 时）新增「上传至云端 3D 重建」按钮与轻量参数面板：选择 `mode`（`garment` / `head`）、`slot`（**仅开放 `inner_top` / `outerwear`，明确提示下装 `bottom` 暂不支持以避免 `422`**）、`person_id` 与展示名称 `display_name`；
    - 提交后展示 2–3 秒定时轮询进度条与阶段提示，提供「取消重建」按钮（识别 `cancelled` 后立即停止轮询并恢复可操作状态）；对 `503`（后端未挂载 GPU）、`422`（参数/下装校验拦截）给出清晰可读提示，**不阻塞原质检补拍流程**。
@@ -94,7 +93,7 @@
 
 ##### T3-2（Release 重签名、Xiaomi 真机全链路验收与 Demo 录屏）
 1. **Release APK 签名（严禁把 `.jks` 或签名密码入库）**：
-   - 当前主干内置的调试签名版已随 V5 协调版 `v5-final` 更新为 `android/app/build/outputs/apk/release/app-arm64-v8a-release-signed.apk`（`51.13 MiB` / `53,617,965 B`，`SHA-256 = e1c475b6e3af5eb8bb69b92bb846cc58eafc67638038718f9cc49aded0d932cc`）；
+   - 当前主干内置的调试签名版已随融合 **PR #67** 与 V5 协调版 `v5-final` 更新为 `android/app/build/outputs/apk/release/app-arm64-v8a-release-signed.apk`（`51.15 MiB` / `53,634,349 B`，`SHA-256 = f2c1b3e92d79e18485c61ea123b861776378d3242402bb54d8c1469fee469819`）；
    - **T3-1 代码合入后，B 岗需重打含端上重建闭环的新版 `arm64-v8a` Release APK**，使用本地签名密钥执行 `zipalign` + `apksigner` 签名验证并记录最终签名包完整 `SHA-256`。
 2. **Xiaomi 真机全链路验收**：
    - 连接共享测试后端下载并加载 `fullbody-2dgs-v5-final`（重点验证 V5 协调版 4K 头部与贴图在真机端解码显存与流畅度，解压 RGBA 约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`）；
