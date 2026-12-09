@@ -157,10 +157,17 @@ private fun readableSyncError(t: Throwable): String = when (t) {
 @Composable
 fun TryOnScreen(
     onBack: () -> Unit,
-    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig()
+    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig(),
+    selectedPersonId: String = "person-001",
+    availablePersons: List<RemotePerson> = emptyList(),
+    onSelectPerson: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var activePersonOverride by remember(launchConfig) { mutableStateOf<String?>(null) }
+    val effectivePersonId = activePersonOverride
+        ?: launchConfig.initialPersonId?.takeIf { it.isNotBlank() }
+        ?: selectedPersonId
 
     val localRepository = remember { LocalAssetRepository(context) }
     val lookbookStore = remember { OutfitLookbookStore(context) }
@@ -186,7 +193,6 @@ fun TryOnScreen(
 
     var remoteAssets by remember { mutableStateOf<ActiveAssets?>(null) }
     var remotePersons by remember { mutableStateOf<List<RemotePerson>>(emptyList()) }
-    var selectedPersonId by remember { mutableStateOf<String?>(null) }
     var showPersonDialog by remember { mutableStateOf(false) }
     var loadingPersons by remember { mutableStateOf(false) }
     var personDialogError by remember { mutableStateOf<String?>(null) }
@@ -204,30 +210,6 @@ fun TryOnScreen(
     // R01：操作序号，手动换衣或切目录立即递增，作废在途推荐结果
     val operationSeq = remember { mutableIntStateOf(0) }
     var lightPreset by remember { mutableStateOf(StudioLightPreset.GALLERY) }
-
-    LaunchedEffect(Unit) {
-        val restored = runCatchingNotCancelling { remoteRepository.restoreLast() }.getOrNull()
-        if (restored != null) {
-            val assets = restored.toActiveAssets()
-            remoteAssets = assets
-            active = assets
-            selectedPersonId = assets.personId
-            usingRestored = true
-            offlineNotice = null
-            return@LaunchedEffect
-        }
-
-        runCatching { localRepository.loadActiveAssets() }
-            .onSuccess {
-                localAssets = it
-                if (active == null) {
-                    active = it
-                    selectedPersonId = it.personId
-                    offlineNotice = null
-                }
-            }
-            .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
-    }
 
     fun syncRemote(
         overrideRepo: RemotePackageRepository = remoteRepository,
@@ -247,18 +229,19 @@ fun TryOnScreen(
                     remotePersons = persons
                 }
                 val resolvedPerson = targetPersonId
-                    ?: selectedPersonId?.takeIf { pid -> persons.isEmpty() || persons.any { it.personId == pid } }
+                    ?: effectivePersonId.takeIf { pid -> persons.isEmpty() || persons.any { it.personId == pid } }
                     ?: persons.firstOrNull()?.personId
                     ?: active?.personId
                     ?: "person-001"
-                selectedPersonId = resolvedPerson
+                activePersonOverride = resolvedPerson
                 overrideRepo.sync(personId = resolvedPerson) { syncStatus = it }
             }.onSuccess { pkg ->
                 val assets = pkg.toActiveAssets()
                 if (publishPending == null) previousActive = active
                 remoteAssets = assets
                 active = assets
-                selectedPersonId = assets.personId
+                activePersonOverride = assets.personId
+                onSelectPerson(assets.personId)
                 usingRestored = false
                 offlineNotice = null
                 publishPending = pkg
@@ -289,6 +272,35 @@ fun TryOnScreen(
             }.onFailure { t ->
                 personDialogError = readableSyncError(t)
             }
+        }
+    }
+
+    LaunchedEffect(effectivePersonId) {
+        syncError = null
+        val restored = runCatchingNotCancelling {
+            remoteRepository.restoreForPerson(effectivePersonId)
+        }.getOrNull()
+        if (restored != null) {
+            val assets = restored.toActiveAssets()
+            remoteAssets = assets
+            active = assets
+            usingRestored = true
+            offlineNotice = null
+            operationSeq.intValue++
+            return@LaunchedEffect
+        }
+
+        if (effectivePersonId == "person-001") {
+            runCatching { localRepository.loadActiveAssets() }
+                .onSuccess {
+                    localAssets = it
+                    active = it
+                    offlineNotice = null
+                    operationSeq.intValue++
+                }
+                .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
+        } else {
+            syncRemote(targetPersonId = effectivePersonId)
         }
     }
 
@@ -446,15 +458,16 @@ fun TryOnScreen(
         }
         if (showPersonDialog) {
             RemotePersonPickerDialog(
-                currentPersonId = current?.personId ?: selectedPersonId ?: "person-001",
-                persons = remotePersons,
+                currentPersonId = current?.personId ?: effectivePersonId,
+                persons = remotePersons.ifEmpty { availablePersons },
                 loading = loadingPersons,
                 error = personDialogError,
                 onDismiss = { showPersonDialog = false },
                 onRefresh = { openPersonPicker() },
                 onSelectPerson = { chosen ->
                     showPersonDialog = false
-                    selectedPersonId = chosen.personId
+                    activePersonOverride = chosen.personId
+                    onSelectPerson(chosen.personId)
                     syncRemote(targetPersonId = chosen.personId)
                 }
             )

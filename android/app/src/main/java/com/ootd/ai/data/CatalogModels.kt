@@ -11,7 +11,8 @@ data class RemotePerson(
     val garmentCount: Int,
     val bodyHeightCm: Double? = null,
     val bodyWeightKg: Double? = null,
-    val personSource: String = ""
+    val personSource: String = "",
+    val publishedAt: String = ""
 )
 
 /** 服务端目录里的一个资产条目，字段见 docs/architecture.md 的 /v1/catalog。 */
@@ -76,6 +77,23 @@ data class RecommendationResult(
     val isMock: Boolean
         get() = mode.equals("mock", ignoreCase = true)
 }
+
+/** POST/GET /v1/reconstruct/jobs 异步 2DGS/3DGS 重建任务状态。 */
+data class ReconstructJobStatus(
+    val jobId: String,
+    val mode: String,
+    val personId: String,
+    val assetId: String,
+    val displayName: String,
+    val slot: String,
+    val status: String,
+    val stage: String,
+    val progress: Int,
+    val message: String,
+    val catalogVersion: String? = null,
+    val publishedAssetId: String? = null,
+    val error: String? = null
+)
 
 object CatalogParser {
 
@@ -204,16 +222,22 @@ object CatalogParser {
         val root = JSONObject(json)
         val array = root.optJSONArray("persons")
             ?: throw IllegalArgumentException("模特列表响应缺少 persons 数组")
+        val seenIds = mutableSetOf<String>()
         return buildList {
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i)
                     ?: throw IllegalArgumentException("persons[$i] 不是对象")
                 val pid = obj.requireString("person_id", "persons[$i]")
+                if (!ID_PATTERN.matches(pid)) {
+                    throw IllegalArgumentException("persons[$i] 的 person_id 不合法：$pid")
+                }
+                if (!seenIds.add(pid)) continue
                 val ver = obj.optString("catalog_version").orEmpty()
                 val poseId = obj.optString("pose_id").ifBlank { "standing-001" }
                 val displayName = obj.optString("display_name").ifBlank { pid }
-                val garmentCount = obj.optInt("garment_count", 0)
+                val garmentCount = obj.optInt("garment_count", 0).coerceAtLeast(0)
                 val personSource = obj.optString("person_source").orEmpty()
+                val publishedAt = obj.optString("published_at").orEmpty()
                 val (hCm, wKg) = parseBodyMeasurements(obj.optJSONObject("body_measurements"))
                 add(
                     RemotePerson(
@@ -224,7 +248,8 @@ object CatalogParser {
                         garmentCount = garmentCount,
                         bodyHeightCm = hCm,
                         bodyWeightKg = wKg,
-                        personSource = personSource
+                        personSource = personSource,
+                        publishedAt = publishedAt
                     )
                 )
             }
@@ -289,7 +314,52 @@ object CatalogParser {
             emptyList()
         }
 
-        return RecommendationResult(
+        return recommendationIdFieldOrReason(root, status, garmentId, mode, outfitIds)
+    }
+
+    /** 解析单个异步重建任务 JSON。 */
+    fun parseReconstructJob(json: String): ReconstructJobStatus =
+        parseReconstructJobObject(JSONObject(json), "重建任务")
+
+    /** 解析 GET /v1/reconstruct/jobs 列表响应。 */
+    fun parseReconstructJobs(json: String): List<ReconstructJobStatus> {
+        val root = JSONObject(json)
+        val array = root.optJSONArray("jobs")
+            ?: throw IllegalArgumentException("重建任务列表缺少 jobs 数组")
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i)
+                    ?: throw IllegalArgumentException("jobs[$i] 不是对象")
+                add(parseReconstructJobObject(item, "jobs[$i]"))
+            }
+        }
+    }
+
+    private fun parseReconstructJobObject(root: JSONObject, where: String): ReconstructJobStatus =
+        ReconstructJobStatus(
+            jobId = root.requireString("job_id", where),
+            mode = root.optString("mode").ifBlank { "garment" },
+            personId = root.optString("person_id").ifBlank { "person-001" },
+            assetId = root.optString("asset_id").orEmpty(),
+            displayName = root.optString("display_name").orEmpty(),
+            slot = root.optString("slot").ifBlank { "outerwear" },
+            status = root.requireString("status", where),
+            stage = root.optString("stage").orEmpty(),
+            progress = root.optInt("progress", 0).coerceIn(0, 100),
+            message = root.optString("message").orEmpty(),
+            catalogVersion = if (root.isNull("catalog_version")) null else root.optString("catalog_version").ifBlank { null },
+            publishedAssetId = if (root.isNull("published_asset_id")) null else root.optString("published_asset_id").ifBlank { null },
+            error = if (root.isNull("error")) null else root.optString("error").ifBlank { null }
+        )
+
+    private fun recommendationIdFieldOrReason(
+        root: JSONObject,
+        status: String,
+        garmentId: String?,
+        mode: String,
+        outfitIds: List<String>
+    ): RecommendationResult =
+        RecommendationResult(
             requestId = root.requireString("request_id", "推荐"),
             catalogVersion = root.requireString("catalog_version", "推荐"),
             status = status,
@@ -298,7 +368,6 @@ object CatalogParser {
             mode = mode.lowercase(),
             outfitGarmentIds = outfitIds
         )
-    }
 
     // ---- 下面几个小工具把「缺字段」和「类型错」分开报，方便定位是哪一条包坏了 ----
 

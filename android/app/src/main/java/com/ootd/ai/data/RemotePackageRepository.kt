@@ -201,6 +201,26 @@ class RemotePackageRepository(
         }
     }
 
+    /** 返回本机已缓存过完整包的所有人物 ID。 */
+    fun listCachedPersons(): List<String> = store.listPersons()
+
+    /**
+     * 按人物 ID 恢复最近可用的缓存包：
+     * 优先匹配当前 active 指针（仅当属于该人物时），否则按保存时间倒序找该人物名下首个有效版本。
+     */
+    suspend fun restoreForPerson(personId: String): RemotePackage? = ioLock.withLock {
+        withContext(Dispatchers.IO) {
+            val active = store.readActive()
+            if (active != null && active.first == personId) {
+                loadPackage(active.first, active.second)?.let { return@withContext it }
+            }
+            store.versionsOf(personId).forEach { dir ->
+                loadPackage(personId, dir.name)?.let { return@withContext it }
+            }
+            null
+        }
+    }
+
 
     /** 读快照 + 逐个复核文件；任何一环不过就返回 null，并把坏版本清掉。 */
     private fun loadPackage(personId: String, catalogVersion: String): RemotePackage? {

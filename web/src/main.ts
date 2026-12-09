@@ -959,6 +959,12 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
         }
       : undefined;
 
+  const keepUrls = new Set<string>([
+    ...(merged.person?.url ? [merged.person.url] : []),
+    ...merged.garments.map((g) => g.url),
+  ]);
+  viewer.evictUnusedModels(keepUrls);
+
   void syncStageScene().then(() => {
     const garmentSpecs = merged.garments.map((g) => ({
       key: g.assetId,
@@ -1366,6 +1372,7 @@ function renderScanJobProgress(job: ReconstructJobStatus): void {
   scanProgressPct.textContent = `${job.progress}%`;
   scanProgressFill.style.width = `${Math.max(2, Math.min(100, job.progress))}%`;
   scanMessageText.textContent = job.message || "正在处理…";
+  cancelScanJobBtn.hidden = !(job.status === "queued" || job.status === "running");
 }
 
 cancelScanJobBtn.addEventListener("click", async () => {
@@ -1628,7 +1635,7 @@ remotePersonSelect.addEventListener("change", async () => {
 });
 
 document.getElementById("useLocalBtn")!.addEventListener("click", async () => {
-  saveServerConfig({ mode: "local", baseUrl: "/api", token: "" });
+  saveServerConfig({ mode: "local", baseUrl: "/api", token: "", personId: "person-001" });
   remotePersonsList = [];
   selection.inner_top = null;
   selection.outerwear = null;

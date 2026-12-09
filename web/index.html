@@ -16,6 +16,11 @@
         </div>
 
         <div class="bar-actions">
+          <div id="personSwitcher" class="person-switcher" hidden>
+            <span class="person-switcher-label">模特</span>
+            <select id="personSelect" class="person-select" aria-label="切换模特"></select>
+          </div>
+
           <div class="segmented-bar" role="group" aria-label="摄影棚光影">
             <button type="button" class="seg-btn is-active" data-backdrop="gallery">柔光暖白</button>
             <button type="button" class="seg-btn" data-backdrop="mist">雾面冷灰</button>
@@ -368,7 +373,10 @@
             <div id="scanProgressCard" class="scan-progress-card" hidden>
               <div class="scan-progress-head">
                 <span id="scanStageText">准备中</span>
-                <strong id="scanProgressPct">0%</strong>
+                <div class="scan-progress-right">
+                  <strong id="scanProgressPct">0%</strong>
+                  <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消任务</button>
+                </div>
               </div>
               <div class="scan-progress-track">
                 <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>

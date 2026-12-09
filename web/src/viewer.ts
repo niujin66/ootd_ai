@@ -118,9 +118,12 @@ export class OotdStageViewer {
   private readonly fillLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
 
+  private static readonly MAX_CACHED_MODELS = 16;
+
   private readonly cache = new Map<string, Promise<THREE.Group>>();
   private readonly bufferCache = new Map<string, ArrayBuffer>();
   private readonly thumbCache = new Map<string, string>();
+  private activeKeepUrls = new Set<string>();
   private thumbQueue: Promise<unknown> = Promise.resolve();
   private thumbRig: ThumbRig | null = null;
 
@@ -598,18 +601,56 @@ export class OotdStageViewer {
     return this.thumbRig;
   }
 
+  public evictUnusedModels(keepUrls: Set<string>): void {
+    this.activeKeepUrls = new Set(keepUrls);
+    for (const [cacheKey, promise] of this.cache.entries()) {
+      const url = cacheKey.split("::")[0];
+      if (!keepUrls.has(url)) {
+        this.cache.delete(cacheKey);
+        this.bufferCache.delete(url);
+        void promise.then((root) => this.disposeObject3D(root)).catch(() => undefined);
+      }
+    }
+    for (const [key] of this.thumbCache.entries()) {
+      if (!keepUrls.has(key)) {
+        this.thumbCache.delete(key);
+      }
+    }
+  }
+
+  private disposeObject3D(root: THREE.Object3D): void {
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry?.dispose();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.map?.dispose();
+          mat.normalMap?.dispose();
+          mat.roughnessMap?.dispose();
+          mat.metalnessMap?.dispose();
+          mat.aoMap?.dispose();
+        }
+        mat.dispose();
+      }
+    });
+  }
+
   private tuneLoadedMaterial(mat: THREE.Material): void {
-    const maxAniso = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+    const maxAniso = Math.min(16, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
     mat.side = THREE.DoubleSide;
     if (mat instanceof THREE.MeshStandardMaterial) {
-      if (mat.map) {
-        mat.map.anisotropy = maxAniso;
-        mat.map.needsUpdate = true;
+      for (const tex of [mat.map, mat.normalMap, mat.roughnessMap]) {
+        if (!tex) continue;
+        tex.anisotropy = maxAniso;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
       }
       if (mat.normalMap) {
-        mat.normalMap.anisotropy = maxAniso;
         mat.normalScale.set(1.05, 1.05);
-        mat.normalMap.needsUpdate = true;
       }
       // 防止皮肤与棉质织物在影棚环境光下出现塑料反光或曝光冲白
       mat.roughness = Math.max(mat.roughness ?? 0.8, 0.68);
@@ -621,7 +662,12 @@ export class OotdStageViewer {
   private loadCachedModel(url: string, headers?: Record<string, string>): Promise<THREE.Group> {
     const cacheKey = `${url}::${headers?.Authorization ?? ""}`;
     const cached = this.cache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      // 刷新 LRU 顺序
+      this.cache.delete(cacheKey);
+      this.cache.set(cacheKey, cached);
+      return cached;
+    }
 
     const promise = (async () => {
       let buffer = this.bufferCache.get(url);
@@ -652,6 +698,16 @@ export class OotdStageViewer {
     });
 
     this.cache.set(cacheKey, promise);
+    if (this.cache.size > OotdStageViewer.MAX_CACHED_MODELS) {
+      for (const [oldKey, oldPromise] of this.cache.entries()) {
+        if (this.cache.size <= OotdStageViewer.MAX_CACHED_MODELS) break;
+        const oldUrl = oldKey.split("::")[0];
+        if (oldKey === cacheKey || this.activeKeepUrls.has(oldUrl)) continue;
+        this.cache.delete(oldKey);
+        this.bufferCache.delete(oldUrl);
+        void oldPromise.then((root) => this.disposeObject3D(root)).catch(() => undefined);
+      }
+    }
     return promise;
   }
 
