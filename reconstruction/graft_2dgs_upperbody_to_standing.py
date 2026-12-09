@@ -733,6 +733,8 @@ def graft_upperbody_scan_to_standing(
     refined_poses_path: Path | None = None,
     anchors_json_path: Path | None = None,
     max_normal_size: int = 2048,
+    harmonize: bool = False,
+    harmonize_config: dict | None = None,
 ) -> dict:
     """Execute end-to-end 2DGS real head-to-body graft and export clean Filament-safe GLB."""
     scan_tm = trimesh.load(str(upperbody_glb), force="mesh", process=False)
@@ -924,6 +926,15 @@ def graft_upperbody_scan_to_standing(
         raise RuntimeError(f"{output_glb.name} 仍含禁用 KHR 扩展")
     recompress_glb_albedo_to_jpeg(output_glb, quality=92)
 
+    harmonize_summary = None
+    if harmonize:
+        from harmonization.config import HarmonizationConfig
+        from head_body_harmonization import run_harmonization_pipeline
+
+        h_cfg = HarmonizationConfig.from_dict(harmonize_config)
+        h_rep = run_harmonization_pipeline(output_glb, output_glb, config=h_cfg)
+        harmonize_summary = h_rep.get("qa")
+
     if preview_png is not None:
         _render_preview_views(
             [body_mesh_out, head_mesh_out],
@@ -941,6 +952,7 @@ def graft_upperbody_scan_to_standing(
         "body_faces": int(len(F_body_br)),
         "sampled_skin_rgb": [round(float(x), 1) for x in sampled_skin],
         "glb_size_mb": round(output_glb.stat().st_size / (1024 * 1024), 3),
+        "harmonization_qa": harmonize_summary,
     }
 
 
@@ -989,6 +1001,11 @@ def main() -> int:
         default=2048,
         help="Downscale tangent normal map if larger (keeps 4096 albedo sharp while bounding GLB size)",
     )
+    parser.add_argument(
+        "--harmonize",
+        action="store_true",
+        help="Run generalized head-body harmonization & seamless fusion after grafting",
+    )
     args = parser.parse_args()
 
     meta = graft_upperbody_scan_to_standing(
@@ -1000,6 +1017,7 @@ def main() -> int:
         refined_poses_path=args.refined_poses,
         anchors_json_path=args.anchors_json,
         max_normal_size=args.max_normal_size,
+        harmonize=args.harmonize,
     )
     print(json.dumps(meta, ensure_ascii=False, indent=2))
     return 0
