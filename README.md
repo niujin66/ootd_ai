@@ -1,6 +1,24 @@
 # OOTD AI · 衣序
 
-衣序面向日常穿搭，在 Android 上展示本人的三维人物，根据场合和偏好推荐已有衣物，点击后切换独立三维上衣。
+衣序面向日常穿搭，在 Android 与 Web 端展示人物 3D 模型、分层试穿多槽位衣物，并提供基于场景与偏好的智能推荐及 360° 采集引导与异步 2DGS 重建。
+
+## 2026-12-09 全仓工程审查与最终版收口（`fullbody-2dgs-v5-final`）
+
+- **统一终版资产包 [`shared-models/fullbody-2dgs-v5-final`](shared-models/fullbody-2dgs-v5-final)**：由经通用头身协调管线（[`head_body_harmonization.py`](reconstruction/head_body_harmonization.py)）融合优化的 V5 4K `person-001.glb`（`12.35 MiB`，含 4K 头部与 2K 躯干贴图，头身中位 `ΔE2000: 12.16 → 4.53`）与 6 件统一坐标系的精选衣物组成（去青绿 `outer-001` + 吸收 `v5-g12` 接缝修色版 `top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-002`，全包 `27.91 MiB`，解压 RGBA 显存约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`，`content_digest = 681623f0fc562485ee73a3f3deecc9e70c55b14a981585a130b33edad250c0bb`）；**完整保留 [`shared-models/fullbody-2dgs-v4`](shared-models/fullbody-2dgs-v4) 回退包不覆盖**。
+- **全端真实多模特切换**：打通 `GET /v1/persons` + `display_name` + `body_measurements` + `source` 全链路，Web（`#remotePersonBar`）与 Android（`CatalogApi.persons()` / `RemotePersonPickerDialog`）均可独立切换人物与目录，清除旧人物选中衣物、不再硬编码 `168/60`。
+- **衣物管线、异步重建与推荐可靠性**：加固 PR #66 有符号 SDF 穿模/多轴拟合与 PLY/UV 焊接；重构 `/v1/reconstruct/jobs`（`bottom` 明确拒绝返回 422、取消/发布原子锁 409 冲突、进程树清理、视频 TTL、`413` 上传限流与环境变量化）；强化 `recommender.py` 5 条硬规则与确定性护栏，在 `v5-final` 上跑通 **54 条推荐 + 20 条采集引导评测**（`mock` 模式 `100%` 命中与零违规，离线模拟 LLM 异常纠偏回归全过）。
+- **资产质量门禁与自动化 CI**：`server/asset_validation.py`、`reconstruction/mesh_weld.py`、`check_package_seams.py` 新增非流形边、焊接边界环、GLB 禁用扩展与共线法线切平面穿模检查（`v5-final` 全部衣物实测穿模率 `1.6%–11.7%`）；新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（5 个 CI Job）。
+- **最新全仓验证快照（`feat/v5-engineering-hardening`）**：
+  - 后端 `server/tests`：**144 tests OK (skipped=1 [symlink])**
+  - 重建核心 `reconstruction/tests`：**50 tests OK (skipped=1 [blender])**（含通用头身协调 7 项三级测试）
+  - 第二模特 `person002/tests`：含真实 `SMPLX_NEUTRAL_2020.npz` 权重 **12/12 OK (0 skipped)**；无权重 CI 模式 **8 passed, 4 skipped**
+  - Web 前端：`npx tsc --noEmit && npm run build` 0 报错；隔离测试后端浏览器 E2E 360° 与双人物切换 **0 console errors / 0 失败请求**
+  - Android：`arm64-v8a` 调试签名版 Release APK 已同步内置 V5 协调版 `v5-final`（`51.13 MiB` / `53,617,965 B`，`SHA-256 = e1c475b6e3af5eb8bb69b92bb846cc58eafc67638038718f9cc49aded0d932cc`，`apksigner verify` v2+v3 通过），JBR `JUnitCore` 全量 **19 类 100 tests OK**
+- **诚实能力边界声明**：
+  1. `person-002` 因缺少真人 360° 采集与实测数据，**仅完成真实 SMPL-X 权重的 `tech_verify_only` 工程闭环与客户端 `stand-in` 切换验证**，未完成真人第二模特交付；
+  2. 当前运行环境未配置线上大模型 API Key，54+20 批量评测实测口径为 `OOTD_AI_MODE=mock` + 离线模拟 LLM 异常纠偏回归；
+  3. 当前未连接 Xiaomi 真机，Release APK 真机实装性能与录屏待连接目标设备后补齐；
+  4. 本仓库仅公开源码与脱敏文档，个人原图/视频/API Key/未授权第三方权重（`SMPLX_NEUTRAL_2020.npz` 等）均已严格隔离排除。
 
 ## 2026-11-26 晚收口进度
 
@@ -58,7 +76,8 @@ B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验�
 
 ## 队员从这里开始
 
-- [当前任务卡](docs/first-week.md)写明 A、B、C 和队长的负责人、截止时间、输入、交付与验收（含 11/23–30 冲刺表）。
+- [校赛阶段收尾任务书（12/09–12/15）](docs/closing-tasks-20261209.md)写明距离 `12/15` 竞赛提交最后 6 天的 T1–T6 收尾排期、责任人、命令与终稿核对表。
+- [当前任务卡（11 月历史归档）](docs/first-week.md)保留此前 11/18–30 冲刺记录。
 - [A 岗扫描辅助建模实操指南](docs/a-scan-modeling-trial-guide.md)说明如何用新版两段式采集引导 + `analyze_capture.py` + 2DGS + Blender 流程制作第 3 件真实上衣与记录对比数据。
 - [技术状态和运行入口](docs/technical-notes.md)说明实际完成范围。
 - [头部贴图流水线](docs/head-texture-pipeline.md)记录扫描网格的 UV、烘焙、验收与复用。

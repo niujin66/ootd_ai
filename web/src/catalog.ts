@@ -6,6 +6,7 @@ export interface CatalogAsset {
   assetId: string;
   assetType: "person" | "garment";
   displayName: string;
+  assetSource?: string;
   tags: string[];
   available: boolean;
   slot: string;
@@ -19,15 +20,48 @@ export interface CatalogAsset {
   fitOffset?: FitOffset;
 }
 
+export interface BodyMeasurementsPayload {
+  measured?: {
+    height_cm?: number;
+    height_mm?: number;
+    weight_kg?: number;
+    chest_cm?: number;
+    waist_cm?: number;
+    hip_cm?: number;
+  };
+  target?: {
+    height_cm?: number;
+    height_mm?: number;
+    weight_kg?: number;
+  };
+  height_cm?: number;
+  height_mm?: number;
+  weight_kg?: number;
+}
+
+export interface RemotePersonSummary {
+  personId: string;
+  displayName: string;
+  catalogVersion: string;
+  poseId: string;
+  publishedAt: string;
+  garmentCount: number;
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+  personSource: string;
+}
+
 export interface ActiveCatalog {
   source: "local" | "remote";
   baseUrl: string;
   token: string;
   personId: string;
+  personDisplayName: string;
   catalogVersion: string;
   poseId: string;
-  bodyHeightCm: number;
-  bodyWeightKg: number;
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+  bodyMeasurements?: BodyMeasurementsPayload;
   person: CatalogAsset;
   garments: CatalogAsset[];
 }
@@ -72,6 +106,7 @@ export interface ServerConfig {
   mode: "local" | "remote";
   baseUrl: string;
   token: string;
+  personId?: string;
 }
 
 const SERVER_CFG_KEY = "ootd_web_server_cfg_v1";
@@ -228,6 +263,72 @@ export function resolveGarmentMeta(
       hasWeave: true,
     };
   }
+  if (id === "top-003") {
+    return {
+      shortName: "实拍挂版卫衣 T",
+      miniName: "挂版卫衣",
+      fabricNote: "2DGS 点云实拍重建 · 立体肌理",
+      styleTag: "2DGS 实拍",
+      primaryColor: "#495463",
+      secondaryColor: "#2f3845",
+      hasWeave: true,
+    };
+  }
+  if (id === "top-004") {
+    return {
+      shortName: "精梳针织短袖",
+      miniName: "针织短袖",
+      fabricNote: "透气细针织 · 贴合日常剪裁",
+      styleTag: "舒爽轻盈",
+      primaryColor: "#5d6b62",
+      secondaryColor: "#3e4a42",
+      hasWeave: true,
+    };
+  }
+  if (id === "outer-003") {
+    return {
+      shortName: "2DGS 重建卫衣",
+      miniName: "实拍卫衣",
+      fabricNote: "2DGS 实拍连帽外套 · 立体落肩",
+      styleTag: "2DGS 实拍",
+      primaryColor: "#243a5e",
+      secondaryColor: "#16253e",
+      hasWeave: true,
+    };
+  }
+  if (id === "outer-004") {
+    return {
+      shortName: "机能立领外套",
+      miniName: "立领外套",
+      fabricNote: "斜纹防风面料 · 利落立领门襟",
+      styleTag: "机能通勤",
+      primaryColor: "#3a4440",
+      secondaryColor: "#252c29",
+      hasWeave: true,
+    };
+  }
+  if (id === "bottom-003") {
+    return {
+      shortName: "深咖直筒西裤",
+      miniName: "深咖西裤",
+      fabricNote: "垂坠精纺斜纹 · 修饰腿型廓形",
+      styleTag: "质感通勤",
+      primaryColor: "#52463e",
+      secondaryColor: "#362e29",
+      hasWeave: true,
+    };
+  }
+  if (id === "bottom-004") {
+    return {
+      shortName: "炭灰针织长裤",
+      miniName: "炭灰长裤",
+      fabricNote: "高支针织棉 · 柔软松弛裤脚",
+      styleTag: "休闲百搭",
+      primaryColor: "#3e434d",
+      secondaryColor: "#272b32",
+      hasWeave: true,
+    };
+  }
   if (name.includes("工装") || name.includes("米白")) {
     return {
       shortName: "米白工装裤",
@@ -294,16 +395,75 @@ export function resolveGarmentMeta(
       hasWeave: true,
     };
   }
-  const short = name.slice(0, 8) || id;
+  const clean = name.trim() || id;
+  let primary = "#303846";
+  let secondary = "#1f2530";
+  if (clean.includes("黑") || clean.includes("炭")) {
+    primary = "#1f242d";
+    secondary = "#12161c";
+  } else if (clean.includes("白") || clean.includes("米") || clean.includes("杏")) {
+    primary = "#e5dfd3";
+    secondary = "#cec6b6";
+  } else if (clean.includes("绿") || clean.includes("橄榄") || clean.includes("军")) {
+    primary = "#435346";
+    secondary = "#2b362e";
+  } else if (clean.includes("棕") || clean.includes("咖") || clean.includes("驼") || clean.includes("卡其")) {
+    primary = "#5c4b3f";
+    secondary = "#3d322a";
+  } else if (clean.includes("蓝") || clean.includes("青") || clean.includes("靛")) {
+    primary = "#284166";
+    secondary = "#192b45";
+  } else if (clean.includes("灰")) {
+    primary = "#4b515b";
+    secondary = "#30353d";
+  } else {
+    const palettes: Array<[string, string]> = [
+      ["#2b3a4e", "#1a2433"],
+      ["#47524a", "#2e3630"],
+      ["#5a4e43", "#3e352d"],
+      ["#3c4654", "#262d37"],
+    ];
+    let hash = 0;
+    for (let i = 0; i < id.length; i += 1) {
+      hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+    }
+    [primary, secondary] = palettes[hash % palettes.length];
+  }
+  const styleTag =
+    clean.toUpperCase().includes("2DGS") || clean.includes("实拍")
+      ? "2DGS 实拍"
+      : clean.includes("卫衣") || clean.includes("连帽")
+        ? "卫衣叠穿"
+        : clean.includes("冲锋") || clean.includes("机能")
+          ? "机能风"
+          : clean.includes("针织") || clean.includes("毛衣")
+            ? "针织质感"
+            : g.slot === "outerwear"
+              ? "外搭"
+              : g.slot === "bottom"
+                ? "下装"
+                : "内搭";
+  const fabricNote =
+    g.slot === "outerwear"
+      ? "立体版型外搭 · 自动适配图层遮挡"
+      : g.slot === "bottom"
+        ? "垂坠直筒下装 · 适配全身搭配"
+        : "贴合身形内搭 · 可叠加外套穿着";
   return {
-    shortName: short,
-    miniName: name.slice(0, 4) || id.slice(0, 4),
-    fabricNote: g.slot === "outerwear" ? "外搭外套" : g.slot === "bottom" ? "基础下装" : "贴身内搭",
-    styleTag: g.slot === "outerwear" ? "外套" : g.slot === "bottom" ? "下装" : "内搭",
-    primaryColor: "#303846",
-    secondaryColor: "#1f2530",
+    shortName: clean.slice(0, 8),
+    miniName: clean.slice(0, 4) || id.slice(0, 4),
+    fabricNote,
+    styleTag,
+    primaryColor: primary,
+    secondaryColor: secondary,
     hasWeave: g.slot !== "inner_top",
   };
+}
+
+export function formatPersonLabel(personId: string): string {
+  const m = /^person-0*([0-9]+)$/i.exec(personId.trim());
+  if (m) return `模特 ${m[1].padStart(2, "0")}`;
+  return personId || "默认模特";
 }
 
 export function loadServerConfig(): ServerConfig {
@@ -315,12 +475,13 @@ export function loadServerConfig(): ServerConfig {
         mode: parsed.mode === "remote" ? "remote" : "local",
         baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : "/api",
         token: typeof parsed.token === "string" ? parsed.token.trim() : "",
+        personId: typeof parsed.personId === "string" && parsed.personId.trim() ? parsed.personId.trim() : "person-001",
       };
     }
   } catch {
     // 忽略损坏缓存
   }
-  return { mode: "local", baseUrl: "/api", token: "" };
+  return { mode: "local", baseUrl: "/api", token: "", personId: "person-001" };
 }
 
 export function saveServerConfig(cfg: ServerConfig): void {
@@ -375,18 +536,39 @@ export function resolveRemoteAssetUrl(baseUrl: string, assetUrl: string): string
   return `${cleanBase}${cleanPath}`;
 }
 
+function parseHeightCmAndWeightKg(bm?: BodyMeasurementsPayload): {
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+} {
+  if (!bm) return { bodyHeightCm: null, bodyWeightKg: null };
+  const rawHeightCm =
+    bm.measured?.height_cm ??
+    bm.target?.height_cm ??
+    bm.height_cm ??
+    (bm.measured?.height_mm !== undefined ? bm.measured.height_mm / 10 : undefined) ??
+    (bm.target?.height_mm !== undefined ? bm.target.height_mm / 10 : undefined) ??
+    (bm.height_mm !== undefined ? bm.height_mm / 10 : undefined);
+  const rawWeightKg = bm.measured?.weight_kg ?? bm.target?.weight_kg ?? bm.weight_kg;
+  return {
+    bodyHeightCm: typeof rawHeightCm === "number" && Number.isFinite(rawHeightCm) ? rawHeightCm : null,
+    bodyWeightKg: typeof rawWeightKg === "number" && Number.isFinite(rawWeightKg) ? rawWeightKg : null,
+  };
+}
+
 export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
   const resp = await fetch("/demo-assets/manifest.json", { cache: "no-store" });
   if (!resp.ok) throw new Error(`内置示范清单加载失败（HTTP ${resp.status}）`);
   const data = (await resp.json()) as {
     person_id: string;
+    person_display_name?: string;
     catalog_version: string;
     pose_id: string;
-    body_measurements?: { target?: { height_cm?: number; weight_kg?: number } };
+    body_measurements?: BodyMeasurementsPayload;
     assets: Array<{
       asset_id: string;
       asset_type: "person" | "garment";
       relative_file: string;
+      source?: string;
       display_name?: string;
       tags?: string[];
       available?: boolean;
@@ -400,6 +582,7 @@ export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
     assetId: a.asset_id,
     assetType: a.asset_type,
     displayName: a.display_name || a.asset_id,
+    assetSource: a.source,
     tags: a.tags || [],
     available: a.available ?? true,
     slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
@@ -410,19 +593,56 @@ export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
 
   const person = mapped.find((x) => x.assetType === "person");
   if (!person) throw new Error("本地清单缺少 person 资产");
+  const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(data.body_measurements);
 
   return {
     source: "local",
     baseUrl: "",
     token: "",
     personId: data.person_id,
+    personDisplayName: data.person_display_name || person.displayName || data.person_id,
     catalogVersion: data.catalog_version,
     poseId: data.pose_id || "standing-001",
-    bodyHeightCm: data.body_measurements?.target?.height_cm ?? 168,
-    bodyWeightKg: data.body_measurements?.target?.weight_kg ?? 60,
+    bodyHeightCm,
+    bodyWeightKg,
+    bodyMeasurements: data.body_measurements,
     person,
     garments: mapped.filter((x) => x.assetType === "garment" && x.available),
   };
+}
+
+export async function fetchRemotePersons(baseUrl: string, token: string): Promise<RemotePersonSummary[]> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/v1/persons`;
+  const resp = await fetch(url, { headers: buildHeaders(token) });
+  if (!resp.ok) {
+    throw new Error(`拉取云端模特列表失败（HTTP ${resp.status}）`);
+  }
+  const data = (await resp.json()) as {
+    persons?: Array<{
+      person_id: string;
+      display_name?: string;
+      catalog_version: string;
+      pose_id?: string;
+      published_at?: string;
+      garment_count?: number;
+      body_measurements?: BodyMeasurementsPayload;
+      person_source?: string;
+    }>;
+  };
+  return (data.persons || []).map((p) => {
+    const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(p.body_measurements);
+    return {
+      personId: p.person_id,
+      displayName: p.display_name || p.person_id,
+      catalogVersion: p.catalog_version,
+      poseId: p.pose_id || "standing-001",
+      publishedAt: p.published_at || "",
+      garmentCount: p.garment_count ?? 0,
+      bodyHeightCm,
+      bodyWeightKg,
+      personSource: p.person_source || "",
+    };
+  });
 }
 
 export async function fetchRemoteCatalog(baseUrl: string, token: string, personId = "person-001"): Promise<ActiveCatalog> {
@@ -440,12 +660,15 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
   }
   const data = (await resp.json()) as {
     person_id: string;
+    display_name?: string;
     catalog_version: string;
     pose_id: string;
+    body_measurements?: BodyMeasurementsPayload;
     assets: Array<{
       asset_id: string;
       asset_type: "person" | "garment";
       display_name?: string;
+      source?: string;
       tags?: string[];
       available?: boolean;
       slot?: string;
@@ -460,6 +683,7 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
     assetId: a.asset_id,
     assetType: a.asset_type,
     displayName: a.display_name || a.asset_id,
+    assetSource: a.source,
     tags: a.tags || [],
     available: a.available ?? true,
     slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
@@ -471,16 +695,19 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
 
   const person = mapped.find((x) => x.assetType === "person");
   if (!person) throw new Error("远端目录缺少 person 资产");
+  const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(data.body_measurements);
 
   return {
     source: "remote",
     baseUrl,
     token,
     personId: data.person_id,
+    personDisplayName: data.display_name || person.displayName || data.person_id,
     catalogVersion: data.catalog_version,
     poseId: data.pose_id || "standing-001",
-    bodyHeightCm: 168,
-    bodyWeightKg: 60,
+    bodyHeightCm,
+    bodyWeightKg,
+    bodyMeasurements: data.body_measurements,
     person,
     garments: mapped.filter((x) => x.assetType === "garment" && x.available),
   };
@@ -576,6 +803,9 @@ export async function requestRecommendation(
   };
 }
 
+export const MAX_GLB_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
+export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MiB
+
 export async function uploadAssetToServer(
   catalog: ActiveCatalog,
   params: {
@@ -588,6 +818,9 @@ export async function uploadAssetToServer(
   },
   glbBuffer: ArrayBuffer
 ): Promise<{ catalog: ActiveCatalog; uploadedAssetId: string }> {
+  if (glbBuffer.byteLength > MAX_GLB_UPLOAD_BYTES) {
+    throw new Error(`GLB 模型文件过大（最大允许 ${MAX_GLB_UPLOAD_BYTES / (1024 * 1024)} MiB）`);
+  }
   const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
   const q = new URLSearchParams({
     person_id: params.personId || catalog.personId || "person-001",
@@ -694,7 +927,7 @@ export interface ReconstructJobStatus {
   display_name: string;
   slot: string;
   fast: boolean;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   stage: string;
   progress: number;
   message: string;
@@ -703,6 +936,7 @@ export interface ReconstructJobStatus {
   error: string | null;
   created_at: string;
   updated_at: string;
+  finished_at?: string | null;
 }
 
 export async function submitReconstructJob(
@@ -716,6 +950,12 @@ export async function submitReconstructJob(
   },
   videoFile: File
 ): Promise<ReconstructJobStatus> {
+  if (videoFile.size > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error(`环拍视频过大（最大允许 ${MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)} MiB）`);
+  }
+  if (params.mode === "garment" && params.slot === "bottom") {
+    throw new Error("当前暂不支持对下装执行视频自动重建，请选择外套或内搭上衣");
+  }
   const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
   const q = new URLSearchParams({
     mode: params.mode,
@@ -757,6 +997,28 @@ export async function fetchReconstructJob(
   });
   if (!resp.ok) {
     throw new Error(`查询重建进度失败（HTTP ${resp.status}）`);
+  }
+  return (await resp.json()) as ReconstructJobStatus;
+}
+
+export async function cancelReconstructJob(
+  catalog: ActiveCatalog,
+  jobId: string
+): Promise<ReconstructJobStatus> {
+  const cleanBase = catalog.baseUrl.replace(/\/+$/, "");
+  const resp = await fetch(`${cleanBase}/v1/reconstruct/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    headers: buildHeaders(catalog.token, false),
+  });
+  if (!resp.ok) {
+    let detail = `取消重建任务失败（HTTP ${resp.status}）`;
+    try {
+      const errBody = await resp.json();
+      detail = errBody?.error?.message || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
   }
   return (await resp.json()) as ReconstructJobStatus;
 }

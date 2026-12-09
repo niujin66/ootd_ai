@@ -1,5 +1,50 @@
 # 验收记录
 
+## 2026-12-09：v5 工程加固、多模特全链路、Release APK 与 Web E2E 综合验收记录
+
+> **验证分支**：`feat/v5-engineering-hardening`  
+> **诚实口径声明**：本记录严格区分「自动化工程与模拟/合成测试通过」与「线上真实模型 / 第二真人采集 / Xiaomi 真机实体验收」。
+
+### 1. 终版资产包 `fullbody-2dgs-v5-final`（P0-3 / P1-4）
+
+- **唯一版本**：`shared-models/fullbody-2dgs-v5-final`（V5 协调版 `person-001` 4K 水密头身融合模型 + 6 件统一坐标系分层衣物，已吸收 A 岗 `v5-g12` 5 件接缝修色基础衣物并淘汰 6 件破损新衣与 `v4` 拉伸版 `person-002`；保留 `fullbody-2dgs-v4` 回退包未覆盖）。
+- **`content_digest`**：`681623f0fc562485ee73a3f3deecc9e70c55b14a981585a130b33edad250c0bb`
+- **资产明细与 4K 显存 / 穿模实测**（7 个 GLB 磁盘合计 `27.91 MiB` / `29,261,908 B`，解压 RGBA 仍共 `136.0 MB`，含 Mipmap 约 `181.3 MB`）：
+  - `person-001.glb`（`2dgs-4k-closeup-head-graft-v5-harmonized`）：`12,947,640 B`（`12.35 MiB`，`2048²` + `4096²` 等 4 张贴图、`100.0 MB` RGBA；头身肤色中位 `ΔE2000: 12.16 → 4.53`）
+  - `top-001.glb`：`3,965,336 B`，共线法线切平面穿模占比 `3.7%`（接缝 `dE_max = 15.16`）
+  - `top-002.glb`：`1,783,428 B`，双面加厚壳切平面穿模占比 `6.2%`（`dE_max = 11.11`，色差门禁通过）
+  - `bottom-001.glb`：`2,314,504 B`，穿模占比 `11.7%`（`dE_max = 25.93`）
+  - `bottom-002.glb`：`1,934,920 B`，穿模占比 `10.9%`（`dE_max = 11.91`，色差门禁通过）
+  - `outer-001.glb`（2DGS 实拍连帽卫衣）：`3,032,980 B`，穿模占比 **`1.6%`**，`open_seam_pairs = 0`，`nonmanifold_edges = 0`
+  - `outer-002.glb`：`3,283,100 B`，穿模占比 **`1.6%`**，`open_seam_pairs = 0`，`nonmanifold_edges = 0`（`dE_max = 7.23`，色差门禁通过）
+- **机器门禁结果**：`export_glb_guard.py check` **7/7 clean**；`validate_asset_package.py --expected-garments 6` **exit 0**；`check_package_seams.py --head-scan` 头扫（`welded_loops=2, nonman=0, dE_max=33.89`）vs 融合人物（`welded_loops=171, dE_max=83.85`）对比归档；`shared-models/SHA256SUMS.txt` 全量 38 项校验通过。
+
+### 2. 全端自动化回归测试汇总
+
+| 测试域 | 执行命令 / 环境 | 实测结果 |
+| --- | --- | --- |
+| **服务端全部单测** | `.\server\.venv\Scripts\python.exe -m unittest discover -s server\tests -v` | **144 tests OK（skipped=1 [Windows symlink]）** |
+| **核心重建单测** | `dl_env` + `D:\gsscan\envs\gs\Lib\site-packages`：`unittest discover -s reconstruction\tests -v` | **50 tests OK（skipped=1 [host 无 Blender]）**（含头身协调 7 项测试） |
+| **`person-002` 实权重** | 设置 `OOTD_SMPLX_NPZ` 指向本地 `SMPLX_NEUTRAL_2020.npz`：`unittest discover -s reconstruction\person002\tests -v` | **12/12 tests OK（0 skipped）** |
+| **`person-002` 无权重** | `OOTD_SMPLX_NPZ=""`（CI 纯单测口径） | **8 passed, 4 skipped**（缺失权重显式报错，不回退个人路径） |
+| **Web 构建与类型检查** | `cd web && npx tsc --noEmit && npm run build` | **0 error**，`vite build 765 ms` |
+| **Android 单元测试** | `.\gradlew.bat :app:assembleDebug :app:compileDebugUnitTestKotlin "-Pandroid.overridePathCheck=true"` + JBR `JUnitCore` | **19 类 100 tests OK**（`0.349 s`） |
+| **Android `arm64-v8a` Release** | `.\gradlew.bat :app:assembleRelease "-Pandroid.overridePathCheck=true"` + `zipalign` + `apksigner` | **BUILD SUCCESSFUL & Verifies (v2+v3)**，签名产物 `51.13 MiB`（`53,617,965 B`），`SHA-256 = e1c475b6e3af5eb8bb69b92bb846cc58eafc67638038718f9cc49aded0d932cc`，内嵌协调版 `v5-final`，仅含 `arm64-v8a` ABI |
+
+### 3. AI 评测与 Web 360° + 双人物切换 E2E 实测
+
+- **54+20 批量评测（`eval_ai_benchmark.py --package-dir shared-models/fullbody-2dgs-v5-final`）**：
+  - 本机未配置 `OOTD_AI_BASE_URL` / `OOTD_AI_API_KEY`，本次跑通 `OOTD_AI_MODE=mock`（54 条推荐 **54/54 100.0%**，P50 `3.94 ms`；20 条采集引导 **20/20 100.0%**，P50 `3.5 ms`），并经 `test_recommender.py` 离线 `httpx.MockTransport` 验证全部 5 类历史错误纠偏；详见 [`docs/ai-eval-v5-final-20261209.md`](ai-eval-v5-final-20261209.md)。
+- **Web 浏览器 E2E（`http://127.0.0.1:5173` 连接隔离后端 `outputs/e2e-v5/e2e.db`）**：
+  - `person-001`（`fullbody-2dgs-v5-final`，`168.0cm / 60.0kg`）6 件衣物缩略图、分级叠穿、细节/侧面/背面/全身视角及 360° 旋转正常，AI「深色稳重」返回 `200` 并上身 `bottom-002 + top-001`；
+  - 切换至 `person-002 (Stand-in 工程验证)` 后体测动态更新为 `175.0cm / 66.0kg`，目录切至 `p2top-001`，原 `person-001` 选中衣物清空无串用；切回 `person-001` 恢复 6 件目录；**0 console errors、0 HTTP 4xx/5xx 失败请求**。
+
+### 4. 待外部真机/数据/凭据配合的保留项（未宣称完成）
+
+1. **Xiaomi 真机实装与录屏**：`adb devices` 当前无连接设备，新版 `arm64-v8a` Release APK 需在目标 Xiaomi 真机实装并录制连续换衣/人物切换流程；
+2. **`person-002` 真人重建**：缺少 `person-002` 真人实测身高/三围与全身/V9 头部采集视频，当前仅为真实 SMPL-X 权重的 `tech_verify_only` 与客户端 `stand-in` 切换验收；
+3. **线上真实大模型 54+20 复跑**：待部署并配置 `OOTD_AI_*` 凭据后以 `--mode ai` 复测 `54+20` 数据集。
+
 ## 2026-11-27：共享测试后端上线（鉴权 + AI 模式）与 AI 接口 30+20 真实模型评测（C 侧）
 
 - 共享测试后端：`server/app.py` 以 `OOTD_AI_MODE=ai` 运行，开启 Bearer 令牌鉴权（`OOTD_AUTH_TOKEN`），经 Cloudflare 隧道对外提供免 `adb reverse` 的地址，供全队手机直接联调；模型为 Hy4-flash（腾讯云 TokenHub），评测对数均为真实模型返回（观测 `mode=ai`），非 mock 死规则。

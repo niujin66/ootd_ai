@@ -94,3 +94,18 @@ $package = '.\outputs\handoff\person-001\fixture-face-01'
 - [PIXIE 源码与许可](https://github.com/yfeng95/PIXIE)
 - [SMPL-X 官方获取入口](https://smpl-x.is.tue.mpg.de/)
 - [后端资产校验及导入](../server/README.md)
+
+## 2026-12-09 工程重构与质量门禁更新
+
+1. **终版合包脚本（[`pack_v5_final.py`](pack_v5_final.py)）**：
+   - 统一参考 `person-001` 4K 水密人物，将精选 6 件衣物及完整来源标签、SHA-256、`content_digest` 打包导出至 [`shared-models/fullbody-2dgs-v5-final`](../shared-models/fullbody-2dgs-v5-final)（不覆盖 `fullbody-2dgs-v4`）。
+2. **衣物点云与程序化管线加固（PR #66 修复）**：
+   - 提取共享几何核 [`garment_pipeline_core.py`](garment_pipeline_core.py)，修复 [`reconstruct_from_pointcloud.py`](reconstruct_from_pointcloud.py)、[`build_procedural_garment.py`](build_procedural_garment.py)、[`fit_scanned_garment.py`](fit_scanned_garment.py)、[`conform_to_body.py`](conform_to_body.py) 中的 PLY EOF 拦截、个人路径移除、UV 拆点焊接、分槽位区域拟合、有符号法线外推与最近同向射线限制；明确区分 2DGS 点云重建衣物与程序化模板兜底衣物。
+   - `reconstruction/tests`：**Ran 43 tests — OK (skipped=1 [Blender headless not installed on host])**。
+3. **拓扑与头扫/融合对比门禁（[`mesh_weld.py`](mesh_weld.py)、[`check_package_seams.py`](check_package_seams.py)）**：
+   - `seam_report` 补充 `nonmanifold_edges`、`welded_boundary_loops`、`degenerate_faces`、`isolated_vertices`、`is_watertight`，修复无阈值诊断模式的 CLI 退出码；
+   - `check_package_seams.py` 集成有符号穿模检测与 `--head-scan <glb>` 参数并排对比原始头扫与融合模型。
+4. **`person-002` 模块更新（[`person002/`](person002/README.md)）**：
+   - 移除个人路径硬编码，强制从 `OOTD_SMPLX_NPZ` / `--smplx-npz` 读取；
+   - 新增 `verify_kintree_table`（将真实 `SMPLX_NEUTRAL_2020.npz` 的无符号根哨兵 `uint32(4294967295)` 规范化为 `-1` 并校验父子拓扑序）、`resolve_anatomical_planes`（统一拟合与回读平面）、正面+侧面 `side_wh_ratio` 联合优化、身体比例软约束、`WEIGHT_ESTIMATION_SCOPE` 及 `--scanned-head-dir` 头身嫁接串联；
+   - 携带真实 `SMPLX_NEUTRAL_2020.npz` 运行 `person002/tests` **12/12 通过（0 skipped）**；未配置权重时纯单测 **8 passed, 4 skipped**；当前仅完成 `tech_verify_only` 工程闭环，因缺真人采集与体测尚未交付真实第二模特（详见 [`docs/person-002-audit.md`](../docs/person-002-audit.md)）。

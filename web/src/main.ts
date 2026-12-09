@@ -2,16 +2,21 @@ import "./styles.css";
 import {
   ActiveCatalog,
   CatalogAsset,
+  MAX_GLB_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
   OCCASION_CARDS,
   QUICK_PREFERENCES,
   QUICK_SCENES,
   ReconstructJobStatus,
+  RemotePersonSummary,
   SlotName,
+  cancelReconstructJob,
   deleteCustomLook,
   deleteRemoteGarment,
   fetchLocalCatalog,
   fetchReconstructJob,
   fetchRemoteCatalog,
+  fetchRemotePersons,
   loadSavedLooks,
   loadServerConfig,
   requestRecommendation,
@@ -125,11 +130,16 @@ const scanProgressFill = document.getElementById("scanProgressFill")!;
 const scanMessageText = document.getElementById("scanMessageText")!;
 const scanUploadErr = document.getElementById("scanUploadErr")!;
 const submitScanJobBtn = document.getElementById("submitScanJobBtn") as HTMLButtonElement;
+const cancelScanJobBtn = document.getElementById("cancelScanJobBtn") as HTMLButtonElement;
+const remotePersonBar = document.getElementById("remotePersonBar")!;
+const remotePersonSelect = document.getElementById("remotePersonSelect") as HTMLSelectElement;
+const remotePersonSpecs = document.getElementById("remotePersonSpecs")!;
 
 const viewer = new OotdStageViewer(stageMount);
 
 let baseCatalog: ActiveCatalog | null = null;
 let activeCatalog: ActiveCatalog | null = null;
+let remotePersonsList: RemotePersonSummary[] = [];
 let customStoredAssets: StoredCustomAsset[] = [];
 let activeFilter: FilterValue = "all";
 const selection: Record<SlotName, string | null> = {
@@ -156,6 +166,7 @@ let selectedScanFile: File | null = null;
 let selectedScanMode: "garment" | "head" = "garment";
 let selectedScanSlot: SlotName = "outerwear";
 let activeScanPollTimer: number | null = null;
+let activeScanJobId: string | null = null;
 
 // --------- Top-layer 对话框平滑退场与 light-dismiss 统一兜底 ---------
 let supportsDisplayTransitionCache: boolean | undefined;
@@ -584,8 +595,11 @@ function renderCustomPersonList(): void {
 
   const defaultRow = document.createElement("div");
   defaultRow.className = `custom-person-row${!hasCustomActive ? " is-active" : ""}`;
+  const baseLabel = baseCatalog
+    ? `${baseCatalog.personDisplayName}（${baseCatalog.source === "remote" ? "云端当前模特" : "本地标准模特"}）`
+    : "基础默认人台";
   defaultRow.innerHTML = `
-    <span>默认人物人台（168cm 标准体型）</span>
+    <span>${baseLabel}</span>
     <div class="custom-person-actions">
       ${
         !hasCustomActive
@@ -865,6 +879,38 @@ function saveCurrentOutfit(): void {
   showToast(`已收藏「${title}」到灵感集`);
 }
 
+function renderRemotePersonBar(): void {
+  if (!baseCatalog || baseCatalog.source !== "remote" || remotePersonsList.length === 0) {
+    remotePersonBar.hidden = true;
+    return;
+  }
+  remotePersonBar.hidden = false;
+  const activePersonId = baseCatalog.personId;
+  remotePersonSelect.innerHTML = "";
+  for (const p of remotePersonsList) {
+    const opt = document.createElement("option");
+    opt.value = p.personId;
+    const hText = p.bodyHeightCm !== null ? `${p.bodyHeightCm.toFixed(0)}cm` : "未测身高";
+    opt.textContent = `${p.displayName} (${p.personId} · ${hText} · ${p.garmentCount}件)`;
+    opt.selected = p.personId === activePersonId;
+    remotePersonSelect.appendChild(opt);
+  }
+  const cur = remotePersonsList.find((x) => x.personId === activePersonId);
+  const hLabel =
+    baseCatalog.bodyHeightCm !== null
+      ? `${baseCatalog.bodyHeightCm.toFixed(1)}cm`
+      : cur?.bodyHeightCm !== null && cur?.bodyHeightCm !== undefined
+        ? `${cur.bodyHeightCm.toFixed(1)}cm`
+        : "未测身高";
+  const wLabel =
+    baseCatalog.bodyWeightKg !== null
+      ? `${baseCatalog.bodyWeightKg.toFixed(1)}kg`
+      : cur?.bodyWeightKg !== null && cur?.bodyWeightKg !== undefined
+        ? `${cur.bodyWeightKg.toFixed(1)}kg`
+        : "未测体重";
+  remotePersonSpecs.textContent = `${hLabel} / ${wLabel}`;
+}
+
 function renderCatalogInfo(cat: ActiveCatalog): void {
   baseCatalog = cat;
   const merged = rebuildMergedCatalog(cat, customStoredAssets);
@@ -873,24 +919,33 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   sourceLabel.textContent = merged.source === "remote" ? "已连云端" : "设置";
 
   const byId = new Set(merged.garments.map((g) => g.assetId));
-  if (!selection.inner_top || !byId.has(selection.inner_top)) {
+  // 切换人物/目录时，立即清除不再属于当前人物目录的衣物选择，避免跨人物资产串用
+  if (selection.inner_top && !byId.has(selection.inner_top)) selection.inner_top = null;
+  if (selection.bottom && !byId.has(selection.bottom)) selection.bottom = null;
+  if (selection.outerwear && !byId.has(selection.outerwear)) selection.outerwear = null;
+
+  if (!selection.inner_top) {
     selection.inner_top = byId.has("top-002") ? "top-002" : merged.garments.find((g) => g.slot === "inner_top")?.assetId ?? null;
   }
-  if (!selection.bottom || !byId.has(selection.bottom)) {
+  if (!selection.bottom) {
     selection.bottom = byId.has("bottom-002") ? "bottom-002" : merged.garments.find((g) => g.slot === "bottom")?.assetId ?? null;
   }
   if (selection.outerwear === null && byId.has("outer-001") && merged.garments.length === cat.garments.length) {
     selection.outerwear = "outer-001";
-  } else if (selection.outerwear && !byId.has(selection.outerwear)) {
-    selection.outerwear = byId.has("outer-001") ? "outer-001" : null;
   }
 
+  const heightStr = merged.bodyHeightCm !== null ? `${merged.bodyHeightCm.toFixed(1)}cm` : "未测身高";
+  const weightStr = merged.bodyWeightKg !== null ? `${merged.bodyWeightKg.toFixed(1)}kg` : "未测体重";
+  const sourceNote = merged.person.assetSource ? ` · 来源 ${merged.person.assetSource}` : "";
+
   techSpecsBody.innerHTML = `
+    <div>当前模特：<strong>${merged.personDisplayName}</strong>（<code>${merged.personId}</code>${sourceNote}）</div>
     <div>目录版本：<strong>${merged.catalogVersion}</strong>（姿态 ${merged.poseId}）</div>
-    <div>标准人台：${merged.bodyHeightCm.toFixed(0)}cm / ${merged.bodyWeightKg.toFixed(0)}kg · 共 ${merged.garments.length} 件成衣</div>
-    <div>三维规范：glTF 2.0 二进制 GLB（支持自定义上传 · ACES 影棚色域）</div>
+    <div>人台体测：${heightStr} / ${weightStr} · 共 ${merged.garments.length} 件成衣</div>
+    <div>三维规范：glTF 2.0 二进制 GLB（远端模特与本地自定义人台隔离 · ACES 影棚色域）</div>
   `;
 
+  renderRemotePersonBar();
   renderActiveOutfitStrip();
   renderGarmentGrid();
   renderLookbook();
@@ -903,6 +958,12 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
           ...(merged.token ? { Authorization: `Bearer ${merged.token}` } : {}),
         }
       : undefined;
+
+  const keepUrls = new Set<string>([
+    ...(merged.person?.url ? [merged.person.url] : []),
+    ...merged.garments.map((g) => g.url),
+  ]);
+  viewer.evictUnusedModels(keepUrls);
 
   void syncStageScene().then(() => {
     const garmentSpecs = merged.garments.map((g) => ({
@@ -1141,6 +1202,13 @@ document.querySelectorAll<HTMLButtonElement>("#glbRoleGroup .template-btn").forE
 glbFileInput.addEventListener("change", () => {
   const file = glbFileInput.files?.[0];
   if (!file) return;
+  if (file.size > MAX_GLB_UPLOAD_BYTES) {
+    selectedGlbFile = null;
+    glbFileInput.value = "";
+    glbUploadErr.textContent = `GLB 文件过大（${(file.size / (1024 * 1024)).toFixed(1)} MiB），最大允许 ${MAX_GLB_UPLOAD_BYTES / (1024 * 1024)} MiB`;
+    glbUploadErr.hidden = false;
+    return;
+  }
   selectedGlbFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(2);
   glbFileSummary.innerHTML = `<strong>${file.name}</strong><span>文件大小：${mb} MiB · 已就绪</span>`;
@@ -1260,6 +1328,7 @@ document.querySelectorAll<HTMLButtonElement>("#scanModeGroup .template-btn").for
 
 document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (btn.disabled) return;
     selectedScanSlot = (btn.dataset.scanSlot || "outerwear") as SlotName;
     document.querySelectorAll("#scanSlotGroup .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
   });
@@ -1268,6 +1337,13 @@ document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn").for
 scanVideoInput.addEventListener("change", () => {
   const file = scanVideoInput.files?.[0];
   if (!file) return;
+  if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    selectedScanFile = null;
+    scanVideoInput.value = "";
+    scanUploadErr.textContent = `环拍视频过大（${(file.size / (1024 * 1024)).toFixed(1)} MiB），最大允许 ${MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)} MiB`;
+    scanUploadErr.hidden = false;
+    return;
+  }
   selectedScanFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(1);
   scanFileSummary.innerHTML = `<strong>${file.name}</strong><span>视频大小：${mb} MiB · 已就绪</span>`;
@@ -1277,13 +1353,46 @@ scanVideoInput.addEventListener("change", () => {
   scanUploadErr.hidden = true;
 });
 
+function stopScanPollingAndResetButtons(): void {
+  if (activeScanPollTimer !== null) {
+    window.clearInterval(activeScanPollTimer);
+    activeScanPollTimer = null;
+  }
+  activeScanJobId = null;
+  cancelScanJobBtn.hidden = true;
+  cancelScanJobBtn.disabled = false;
+  cancelScanJobBtn.textContent = "取消重建任务";
+  submitScanJobBtn.disabled = false;
+  submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+}
+
 function renderScanJobProgress(job: ReconstructJobStatus): void {
   scanProgressCard.hidden = false;
   scanStageText.textContent = `阶段：${job.stage}`;
   scanProgressPct.textContent = `${job.progress}%`;
   scanProgressFill.style.width = `${Math.max(2, Math.min(100, job.progress))}%`;
   scanMessageText.textContent = job.message || "正在处理…";
+  cancelScanJobBtn.hidden = !(job.status === "queued" || job.status === "running");
 }
+
+cancelScanJobBtn.addEventListener("click", async () => {
+  if (!baseCatalog || !activeScanJobId) return;
+  cancelScanJobBtn.disabled = true;
+  cancelScanJobBtn.textContent = "正在取消任务…";
+  try {
+    const cancelled = await cancelReconstructJob(baseCatalog, activeScanJobId);
+    renderScanJobProgress(cancelled);
+    if (cancelled.status === "cancelled") {
+      stopScanPollingAndResetButtons();
+      showToast("已取消 2DGS 重建任务");
+    }
+  } catch (err) {
+    cancelScanJobBtn.disabled = false;
+    cancelScanJobBtn.textContent = "取消重建任务";
+    scanUploadErr.textContent = err instanceof Error ? err.message : "取消任务失败";
+    scanUploadErr.hidden = false;
+  }
+});
 
 submitScanJobBtn.addEventListener("click", async () => {
   if (!activeCatalog || !baseCatalog) return;
@@ -1319,6 +1428,10 @@ submitScanJobBtn.addEventListener("click", async () => {
       },
       selectedScanFile
     );
+    activeScanJobId = submitted.job_id;
+    cancelScanJobBtn.hidden = false;
+    cancelScanJobBtn.disabled = false;
+    cancelScanJobBtn.textContent = "取消重建任务";
     renderScanJobProgress(submitted);
     submitScanJobBtn.textContent = "GPU 2DGS 重建进行中…";
 
@@ -1328,12 +1441,7 @@ submitScanJobBtn.addEventListener("click", async () => {
         const latest = await fetchReconstructJob(targetCatalog, submitted.job_id);
         renderScanJobProgress(latest);
         if (latest.status === "succeeded") {
-          if (activeScanPollTimer !== null) {
-            window.clearInterval(activeScanPollTimer);
-            activeScanPollTimer = null;
-          }
-          submitScanJobBtn.disabled = false;
-          submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+          stopScanPollingAndResetButtons();
 
           baseCatalog = await fetchRemoteCatalog(targetCatalog.baseUrl, targetCatalog.token, targetCatalog.personId);
           activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
@@ -1350,30 +1458,22 @@ submitScanJobBtn.addEventListener("click", async () => {
           await closeTopLayer(uploadDialog);
           await syncStageScene();
           showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
+        } else if (latest.status === "cancelled") {
+          stopScanPollingAndResetButtons();
+          showToast("重建任务已取消，未发布新资产");
         } else if (latest.status === "failed") {
-          if (activeScanPollTimer !== null) {
-            window.clearInterval(activeScanPollTimer);
-            activeScanPollTimer = null;
-          }
-          submitScanJobBtn.disabled = false;
-          submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+          stopScanPollingAndResetButtons();
           scanUploadErr.textContent = latest.error || latest.message || "2DGS 重建失败";
           scanUploadErr.hidden = false;
         }
       } catch (pollErr) {
-        if (activeScanPollTimer !== null) {
-          window.clearInterval(activeScanPollTimer);
-          activeScanPollTimer = null;
-        }
-        submitScanJobBtn.disabled = false;
-        submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+        stopScanPollingAndResetButtons();
         scanUploadErr.textContent = pollErr instanceof Error ? pollErr.message : "轮询任务状态失败";
         scanUploadErr.hidden = false;
       }
     }, 2500);
   } catch (err) {
-    submitScanJobBtn.disabled = false;
-    submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
+    stopScanPollingAndResetButtons();
     scanUploadErr.textContent = err instanceof Error ? err.message : "提交重建任务失败";
     scanUploadErr.hidden = false;
   }
@@ -1504,8 +1604,43 @@ document.getElementById("closeDialogX")!.addEventListener("click", () => {
   void closeTopLayer(serverDialog);
 });
 
+remotePersonSelect.addEventListener("change", async () => {
+  if (!baseCatalog || baseCatalog.source !== "remote") return;
+  const nextPersonId = remotePersonSelect.value;
+  if (!nextPersonId || nextPersonId === baseCatalog.personId) return;
+
+  remotePersonSelect.disabled = true;
+  try {
+    // 切换云端模特前先取消本地自定义人台激活，并清除旧人物的选择/缩略图/AI推荐，防止跨人物资产串用
+    await setActiveCustomPerson(null);
+    customStoredAssets = await listCustomAssets();
+    selection.inner_top = null;
+    selection.outerwear = null;
+    selection.bottom = null;
+    thumbUrls.clear();
+    lastReason = "";
+    aiResultCard.hidden = true;
+
+    const cfg = loadServerConfig();
+    const cat = await fetchRemoteCatalog(baseCatalog.baseUrl, baseCatalog.token, nextPersonId);
+    saveServerConfig({ ...cfg, mode: "remote", baseUrl: baseCatalog.baseUrl, token: baseCatalog.token, personId: nextPersonId });
+    renderCatalogInfo(cat);
+    showToast(`已切换云端模特为「${cat.personDisplayName}」`);
+  } catch (err) {
+    remotePersonSelect.value = baseCatalog.personId;
+    showToast(err instanceof Error ? err.message : "切换云端模特失败");
+  } finally {
+    remotePersonSelect.disabled = false;
+  }
+});
+
 document.getElementById("useLocalBtn")!.addEventListener("click", async () => {
-  saveServerConfig({ mode: "local", baseUrl: "/api", token: "" });
+  saveServerConfig({ mode: "local", baseUrl: "/api", token: "", personId: "person-001" });
+  remotePersonsList = [];
+  selection.inner_top = null;
+  selection.outerwear = null;
+  selection.bottom = null;
+  thumbUrls.clear();
   try {
     const cat = await fetchLocalCatalog();
     renderCatalogInfo(cat);
@@ -1522,11 +1657,22 @@ document.getElementById("connectRemoteBtn")!.addEventListener("click", async () 
   const token = serverTokenInput.value.trim();
   serverDialogError.hidden = true;
   try {
-    const cat = await fetchRemoteCatalog(baseUrl, token);
-    saveServerConfig({ mode: "remote", baseUrl, token });
+    const persons = await fetchRemotePersons(baseUrl, token).catch(() => [] as RemotePersonSummary[]);
+    remotePersonsList = persons;
+    const savedCfg = loadServerConfig();
+    const targetPersonId =
+      (savedCfg.personId && persons.some((p) => p.personId === savedCfg.personId)
+        ? savedCfg.personId
+        : persons[0]?.personId) || "person-001";
+    const cat = await fetchRemoteCatalog(baseUrl, token, targetPersonId);
+    selection.inner_top = null;
+    selection.outerwear = null;
+    selection.bottom = null;
+    thumbUrls.clear();
+    saveServerConfig({ mode: "remote", baseUrl, token, personId: targetPersonId });
     renderCatalogInfo(cat);
     await closeTopLayer(serverDialog);
-    showToast("已接入云端搭配服务");
+    showToast(`已接入云端搭配服务（${cat.personDisplayName}）`);
   } catch (err) {
     serverDialogError.textContent = err instanceof Error ? err.message : "无法连接到服务端";
     serverDialogError.hidden = false;
@@ -1540,10 +1686,17 @@ async function bootstrap(): Promise<void> {
   const cfg = loadServerConfig();
   if (cfg.mode === "remote") {
     try {
-      const cat = await fetchRemoteCatalog(cfg.baseUrl, cfg.token);
+      const persons = await fetchRemotePersons(cfg.baseUrl, cfg.token).catch(() => [] as RemotePersonSummary[]);
+      remotePersonsList = persons;
+      const targetPersonId =
+        (cfg.personId && (persons.length === 0 || persons.some((p) => p.personId === cfg.personId))
+          ? cfg.personId
+          : persons[0]?.personId) || "person-001";
+      const cat = await fetchRemoteCatalog(cfg.baseUrl, cfg.token, targetPersonId);
       renderCatalogInfo(cat);
       return;
     } catch {
+      remotePersonsList = [];
       showToast("云端服务离线，已自动载入本地试衣资产");
     }
   }

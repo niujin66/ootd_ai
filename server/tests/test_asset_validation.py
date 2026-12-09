@@ -399,8 +399,43 @@ class PackageValidationTests(unittest.TestCase):
             self.assertEqual(valid.returncode, 0)
             payload = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertTrue(payload["ok"])
+            self.assertTrue(payload["automated_gate_passed"])
+            self.assertTrue(payload["manual_visual_acceptance_required"])
             self.assertIn("exit_code", payload)
             self.assertEqual(payload["exit_code"], 0)
+
+    def test_forbidden_gltf_extension_rejected_and_warnings_not_duplicated(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_valid_package(root)
+            write_huge_glb(root / "top-001.glb")
+            rep_huge = validate_package(root)
+            self.assertTrue(rep_huge.ok)
+            size_warns = [w for w in rep_huge.warnings if "超出常规范围" in w]
+            self.assertEqual(len(size_warns), len(set(size_warns)), "warnings should not be duplicated")
+
+            # Inject KHR_mesh_quantization into top-002.glb JSON chunk
+            glb_path = root / "top-002.glb"
+            raw = bytearray(glb_path.read_bytes())
+            c0_len, c0_type = struct.unpack_from("<II", raw, 12)
+            assert c0_type == 0x4E4F534A
+            js = json.loads(raw[20 : 20 + c0_len].decode("utf-8"))
+            js["extensionsUsed"] = ["KHR_mesh_quantization"]
+            js_bytes = json.dumps(js).encode("utf-8")
+            while len(js_bytes) % 4 != 0:
+                js_bytes += b" "
+            tail = raw[20 + c0_len :]
+            total_len = 12 + 8 + len(js_bytes) + len(tail)
+            patched = bytearray(struct.pack("<III", 0x46546C67, 2, total_len))
+            patched += struct.pack("<II", len(js_bytes), 0x4E4F534A)
+            patched += js_bytes + tail
+            glb_path.write_bytes(patched)
+
+            rep_ext = validate_package(root)
+            self.assertFalse(rep_ext.ok)
+            self.assertTrue(any("KHR_mesh_quantization" in e for e in rep_ext.errors), msg=str(rep_ext.errors))
 
 
 if __name__ == "__main__":

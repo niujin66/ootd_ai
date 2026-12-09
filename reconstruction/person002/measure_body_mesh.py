@@ -36,6 +36,64 @@ from person002.adapters import (  # noqa: E402
 )
 from person002.capture_schema import load_measurements  # noqa: E402
 
+WEIGHT_ESTIMATION_SCOPE: dict[str, Any] = {
+    "method": "closed_mesh_volume_x_constant_density",
+    "assumed_density_kg_m3": 1015.0,
+    "valid_bmi_range": [16.0, 35.0],
+    "valid_height_m_range": [1.40, 2.05],
+    "systematic_error_margin_kg": 5.0,
+    "disclaimer": (
+        "基于闭合网格体积与均质人体经验密度 1015 kg/m³ 的体积代理估算，未区分体脂/肌肉/骨骼成分差异，"
+        "仅在身高 1.40-2.05m、估算 BMI 16.0-35.0 且网格闭合有效时处于校准适用范围，不可替代真实体重称量。"
+    ),
+}
+
+
+def resolve_anatomical_planes(
+    y_min: float,
+    height_m: float,
+    joints: np.ndarray | None = None,
+    plane_overrides: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Single source of truth for anatomical horizontal slice heights across fitting and reload checks."""
+    ratio_planes = {
+        "shoulder_y_m": float(y_min + 0.810 * height_m),
+        "neck_y_m": float(y_min + 0.819 * height_m),
+        "chest_y_m": float(y_min + 0.710 * height_m),
+        "waist_y_m": float(y_min + 0.620 * height_m),
+        "hip_y_m": float(y_min + 0.515 * height_m),
+    }
+
+    if plane_overrides is not None:
+        return {
+            "shoulder_y_m": float(plane_overrides.get("shoulder_y_m", ratio_planes["shoulder_y_m"])),
+            "neck_y_m": float(plane_overrides.get("neck_y_m", ratio_planes["neck_y_m"])),
+            "chest_y_m": float(plane_overrides.get("chest_y_m", ratio_planes["chest_y_m"])),
+            "waist_y_m": float(plane_overrides.get("waist_y_m", ratio_planes["waist_y_m"])),
+            "hip_y_m": float(plane_overrides.get("hip_y_m", ratio_planes["hip_y_m"])),
+            "plane_source": "explicit_overrides",
+            "ratio_fallback_planes": ratio_planes,
+        }
+
+    if joints is not None and len(joints) >= 22:
+        shoulder_mid_y = 0.5 * float(joints[J_L_SHOULDER, 1] + joints[J_R_SHOULDER, 1])
+        neck_y = float(joints[J_NECK, 1])
+        return {
+            "shoulder_y_m": 0.55 * neck_y + 0.45 * shoulder_mid_y,
+            "neck_y_m": neck_y,
+            "chest_y_m": float(0.55 * joints[J_SPINE3, 1] + 0.45 * joints[J_SPINE2, 1]),
+            "waist_y_m": float(joints[J_SPINE1, 1] + 0.015),
+            "hip_y_m": float(0.5 * (joints[J_PELVIS, 1] + joints[J_L_HIP, 1]) - 0.020),
+            "plane_source": "joints",
+            "ratio_fallback_planes": ratio_planes,
+        }
+
+    return {
+        **ratio_planes,
+        "plane_source": "height_ratios",
+        "ratio_fallback_planes": ratio_planes,
+    }
+
 
 def _shoelace_area_xz(pts: np.ndarray) -> float:
     x = pts[:, 0]
@@ -194,6 +252,7 @@ def measure_body_mesh(
     faces: np.ndarray,
     joints: np.ndarray | None = None,
     weights: np.ndarray | None = None,
+    plane_overrides: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Measure height, shoulder width, chest/waist/hip/neck/thigh circumferences, arm length, and inseam (mm)."""
     v = np.asarray(verts, dtype=np.float64)
@@ -223,24 +282,24 @@ def measure_body_mesh(
         no_distal_v = distal_arm_w < 0.08
         upper_arm_excluded_mask = no_distal_v[f[:, 0]] & no_distal_v[f[:, 1]] & no_distal_v[f[:, 2]]
 
-    # 1. Anatomical reference planes (consistent across joint-aware and joint-free GLB modes)
+    # 1. Anatomical reference planes (unified via resolve_anatomical_planes)
+    planes = resolve_anatomical_planes(
+        y_min=y_min,
+        height_m=height_m,
+        joints=joints,
+        plane_overrides=plane_overrides,
+    )
+    shoulder_y = float(planes["shoulder_y_m"])
+    neck_y = float(planes["neck_y_m"])
+    chest_y = float(planes["chest_y_m"])
+    waist_center_y = float(planes["waist_y_m"])
+    hip_center_y = float(planes["hip_y_m"])
     if joints is not None and len(joints) >= 22:
-        shoulder_mid_y = 0.5 * float(joints[J_L_SHOULDER, 1] + joints[J_R_SHOULDER, 1])
-        neck_y = float(joints[J_NECK, 1])
-        shoulder_y = 0.55 * neck_y + 0.45 * shoulder_mid_y
-        chest_y = float(0.55 * joints[J_SPINE3, 1] + 0.45 * joints[J_SPINE2, 1])
-        waist_center_y = float(joints[J_SPINE1, 1] + 0.015)
-        hip_center_y = float(0.5 * (joints[J_PELVIS, 1] + joints[J_L_HIP, 1]) - 0.020)
         arm_len_m = 0.5 * (
             float(np.linalg.norm(joints[J_L_ELBOW] - joints[J_L_SHOULDER]) + np.linalg.norm(joints[J_L_WRIST] - joints[J_L_ELBOW]))
             + float(np.linalg.norm(joints[J_R_ELBOW] - joints[J_R_SHOULDER]) + np.linalg.norm(joints[J_R_WRIST] - joints[J_R_ELBOW]))
         )
     else:
-        shoulder_y = y_min + 0.810 * height_m
-        neck_y = y_min + 0.819 * height_m
-        chest_y = y_min + 0.710 * height_m
-        waist_center_y = y_min + 0.620 * height_m
-        hip_center_y = y_min + 0.515 * height_m
         arm_len_m = None
 
     # 2. Shoulder width (biacromial / upper-deltoid cross-section just above shoulder joint)
@@ -322,26 +381,62 @@ def measure_body_mesh(
             )
 
     vol_m3 = _closed_mesh_volume_m3(v, f)
-    weight_est_kg = vol_m3 * 1015.0
+    weight_est_kg = vol_m3 * float(WEIGHT_ESTIMATION_SCOPE["assumed_density_kg_m3"])
+    bmi_est = weight_est_kg / max(height_m * height_m, 1e-6)
+    lo_bmi, hi_bmi = WEIGHT_ESTIMATION_SCOPE["valid_bmi_range"]
+    lo_h, hi_h = WEIGHT_ESTIMATION_SCOPE["valid_height_m_range"]
+    weight_in_scope = bool(
+        vol_m3 > 0.015
+        and lo_h <= height_m <= hi_h
+        and lo_bmi <= bmi_est <= hi_bmi
+    )
+
+    inseam_mm = round((crotch_y - y_min) * 1000.0, 2) if crotch_y is not None else None
+    thigh_mm = round(thigh_circ_m * 1000.0, 2) if thigh_circ_m is not None else None
+    arm_mm = round(arm_len_m * 1000.0, 2) if arm_len_m is not None else None
+    shoulder_mm = round(shoulder_width_m * 1000.0, 2) if math.isfinite(shoulder_width_m) else None
+    chest_mm = round(chest_circ_m * 1000.0, 2) if math.isfinite(chest_circ_m) else None
+    waist_mm = round(waist_circ_m * 1000.0, 2) if math.isfinite(waist_circ_m) else None
+    hip_mm = round(hip_circ_m * 1000.0, 2) if math.isfinite(hip_circ_m) else None
+    height_mm = round(height_m * 1000.0, 2)
+
+    proportions = {
+        "shoulder_to_height_ratio": round(shoulder_mm / height_mm, 4) if shoulder_mm is not None else None,
+        "waist_to_hip_ratio": round(waist_mm / hip_mm, 4) if (waist_mm is not None and hip_mm) else None,
+        "inseam_to_height_ratio": round(inseam_mm / height_mm, 4) if inseam_mm is not None else None,
+        "thigh_to_hip_ratio": round(thigh_mm / hip_mm, 4) if (thigh_mm is not None and hip_mm) else None,
+        "arm_to_height_ratio": round(arm_mm / height_mm, 4) if arm_mm is not None else None,
+    }
 
     return {
-        "height_mm": round(height_m * 1000.0, 2),
-        "shoulder_width_mm": round(shoulder_width_m * 1000.0, 2) if math.isfinite(shoulder_width_m) else None,
-        "chest_circumference_mm": round(chest_circ_m * 1000.0, 2) if math.isfinite(chest_circ_m) else None,
-        "waist_circumference_mm": round(waist_circ_m * 1000.0, 2) if math.isfinite(waist_circ_m) else None,
-        "hip_circumference_mm": round(hip_circ_m * 1000.0, 2) if math.isfinite(hip_circ_m) else None,
+        "height_mm": height_mm,
+        "shoulder_width_mm": shoulder_mm,
+        "chest_circumference_mm": chest_mm,
+        "waist_circumference_mm": waist_mm,
+        "hip_circumference_mm": hip_mm,
         "neck_circumference_mm": round(neck_circ_m * 1000.0, 2) if neck_circ_m is not None else None,
-        "arm_length_mm": round(arm_len_m * 1000.0, 2) if arm_len_m is not None else None,
-        "inseam_mm": round((crotch_y - y_min) * 1000.0, 2) if crotch_y is not None else None,
-        "thigh_circumference_mm": round(thigh_circ_m * 1000.0, 2) if thigh_circ_m is not None else None,
+        "arm_length_mm": arm_mm,
+        "inseam_mm": inseam_mm,
+        "thigh_circumference_mm": thigh_mm,
         "estimated_volume_l": round(vol_m3 * 1000.0, 2),
         "estimated_weight_kg": round(weight_est_kg, 2),
+        "plane_source": planes["plane_source"],
+        "weight_estimation": {
+            **WEIGHT_ESTIMATION_SCOPE,
+            "estimated_weight_kg": round(weight_est_kg, 2),
+            "bmi_estimate": round(bmi_est, 2),
+            "mesh_volume_positive": bool(vol_m3 > 0.015),
+            "in_calibration_scope": weight_in_scope,
+        },
+        "body_proportions": proportions,
         "section_heights_m": {
             "shoulder_y_m": round(shoulder_y, 4),
+            "neck_y_m": round(neck_y, 4),
             "chest_y_m": round(chest_y, 4),
             "waist_y_m": round(waist_y_best, 4),
             "hip_y_m": round(hip_y_best, 4),
             "crotch_y_m": round(crotch_y, 4) if crotch_y is not None else None,
+            "thigh_y_m": round(crotch_y - 0.050, 4) if crotch_y is not None else None,
         },
     }
 

@@ -394,6 +394,77 @@ class AiEndpointTests(ServerTestCase):
         self.assertIn("usage", entry)
         self.assertIn("request_id", entry)
 
+    def test_validate_rejects_nomatch_with_nonempty_outfit_and_primary_slot_conflict(self):
+        self.recommender = make_recommender(
+            content=json.dumps({"garment_id": None, "outfit_garment_ids": ["top-001"], "reason": "bad"})
+        )
+        self.app = create_app(db_path=self.db_path, assets_root=self.assets_root, recommender=self.recommender)
+        self.client = TestClient(self.app)
+        resp = self.recommend("红色")
+        self.assertEqual(resp.status_code, 502)
+
+        self.recommender = make_recommender(
+            content=json.dumps({"garment_id": "top-001", "outfit_garment_ids": ["top-002"], "reason": "conflict"})
+        )
+        self.app = create_app(db_path=self.db_path, assets_root=self.assets_root, recommender=self.recommender)
+        self.client = TestClient(self.app)
+        resp2 = self.recommend("深色")
+        self.assertEqual(resp2.status_code, 502)
+
+    def test_deterministic_guardrail_repairs_q04_failure_patterns_and_sorts_layers(self):
+        from recommender import build_prompt, validate_model_output
+
+        msgs = build_prompt(
+            [{"asset_id": "top-001", "display_name": "白色短袖", "tags": ["white"], "slot": "inner_top", "layer": 1}],
+            scene="白天实习面试",
+            preference="深色通勤干练",
+        )
+        self.assertIn("深色/黑色/藏蓝", msgs[0]["content"])
+        self.assertIn("槽位唯一", msgs[0]["content"])
+
+        # Layer order canonicalization in validate_model_output
+        ok, sorted_res = validate_model_output(
+            json.dumps({"garment_id": "outer-001", "outfit_garment_ids": ["outer-001", "top-001"], "reason": "layered"}),
+            {"top-001", "outer-001"},
+            candidate_slots={"top-001": "inner_top", "outer-001": "outerwear"},
+            candidate_layers={"top-001": 1, "outer-001": 2},
+        )
+        self.assertTrue(ok)
+        self.assertEqual(sorted_res["outfit_garment_ids"], ["top-001", "outer-001"])
+
+        # End-to-end: LLM mistakenly picks light top-001 for dark commute -> repaired to dark top-002
+        self.recommender = make_recommender(
+            content=json.dumps({"garment_id": "top-001", "outfit_garment_ids": ["top-001"], "reason": "默认选了白色"})
+        )
+        self.app = create_app(db_path=self.db_path, assets_root=self.assets_root, recommender=self.recommender)
+        self.client = TestClient(self.app)
+        repaired_dark = self.recommend("白天实习面试 深色通勤稳重")
+        self.assertEqual(repaired_dark.status_code, 200)
+        self.assertEqual(repaired_dark.json()["garment_id"], "top-002")
+
+        # End-to-end: LLM falsely returns no_match when dark item exists -> recovered to top-002
+        self.recommender = make_recommender(
+            content=json.dumps({"garment_id": None, "outfit_garment_ids": [], "reason": "没找到深色"})
+        )
+        self.app = create_app(db_path=self.db_path, assets_root=self.assets_root, recommender=self.recommender)
+        self.client = TestClient(self.app)
+        recovered = self.recommend("深色稳重")
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json()["status"], "ok")
+        self.assertEqual(recovered.json()["garment_id"], "top-002")
+
+        # End-to-end: LLM picks valid ID when impossible category/color requested -> forced no_match
+        self.recommender = make_recommender(
+            content=json.dumps({"garment_id": "top-001", "outfit_garment_ids": ["top-001"], "reason": "勉强推荐"})
+        )
+        self.app = create_app(db_path=self.db_path, assets_root=self.assets_root, recommender=self.recommender)
+        self.client = TestClient(self.app)
+        forced_nm = self.recommend("东北零下滑雪厚羽绒服")
+        self.assertEqual(forced_nm.status_code, 200)
+        self.assertEqual(forced_nm.json()["status"], "no_match")
+        self.assertIsNone(forced_nm.json()["garment_id"])
+        self.assertEqual(forced_nm.json()["outfit_garment_ids"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

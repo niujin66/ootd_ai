@@ -23,9 +23,19 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from importer import PackageInvalidError, delete_published_garment, publish_uploaded_asset
+from importer import (
+    MAX_UPLOAD_GLB_BYTES,
+    PackageInvalidError,
+    delete_published_garment,
+    publish_uploaded_asset,
+)
 from pydantic import BaseModel, Field
-from reconstruct_jobs import ReconstructJobManager
+from reconstruct_jobs import (
+    MAX_VIDEO_UPLOAD_BYTES,
+    CancelConflictError,
+    GpuUnavailableError,
+    ReconstructJobManager,
+)
 from recommender import (
     InvalidModelOutputError,
     RateLimitError,
@@ -36,6 +46,7 @@ from recommender import (
     check_daily_cap,
     check_minute_cap,
     create_recommender_from_env,
+    enforce_deterministic_constraints,
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.status import HTTP_307_TEMPORARY_REDIRECT
@@ -88,11 +99,35 @@ ERROR_CODES = {
     401: "unauthorized",
     404: "not_found",
     409: "version_conflict",
+    413: "payload_too_large",
     422: "validation_error",
     500: "internal",
     502: "bad_gateway",
     503: "service_unavailable",
 }
+
+
+async def _read_bounded_body(request: Request, max_bytes: int, label: str) -> bytes:
+    """Preflight Content-Length and stream body in bounded chunks to avoid OOM DoS."""
+    cl_raw = request.headers.get("content-length")
+    if cl_raw is not None:
+        try:
+            cl_val = int(cl_raw)
+        except ValueError:
+            raise HTTPException(400, f"无效的 Content-Length 请求头：{cl_raw!r}")
+        if cl_val > max_bytes:
+            limit_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(413, f"{label}体积超过上限（最大 {limit_mb} MiB）")
+
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            limit_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(413, f"{label}体积超过上限（最大 {limit_mb} MiB）")
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def _error_response(status: int, message: str, request_id: str | None = None) -> JSONResponse:
@@ -128,81 +163,47 @@ def _log_entry(request_id: str, status: str, garment_id, reason, latency_seconds
 
 # ---------------- explicit mock recommender (mode=mock) ----------------
 
-WHITE_KEYWORDS = ("浅", "白", "亮")
-DARK_KEYWORDS = ("深", "黑", "暗")
-RED_KEYWORDS = ("红", "粉")
-OUTERWEAR_KEYWORDS = ("外套", "夹克", "卫衣", "冷", "风", "通勤", "秋", "冬")
-TAG_RULES = (("white", WHITE_KEYWORDS), ("dark", DARK_KEYWORDS), ("red", RED_KEYWORDS))
-
-
-def _row_slot(row) -> str:
+def _row_field(row, key: str, default):
     try:
-        return row["slot"] or "inner_top"
+        val = row[key]
+        return val if val is not None else default
     except (KeyError, IndexError):
-        return "inner_top"
-
-
-def _row_layer(row) -> int:
-    try:
-        val = row["layer"]
-        return int(val) if val is not None else 1
-    except (KeyError, IndexError):
-        return 1
+        return default
 
 
 def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | None, str, list[str]]:
-    """Deterministic demo behaviour.  Supports single-slot and multi-slot layered outfits."""
-    candidates = [row for row in garments if row["available"]]
+    """Deterministic demo behaviour reusing recommender slot/layer/tag rules."""
+    candidates = [
+        {
+            "asset_id": row["asset_id"],
+            "display_name": _row_field(row, "display_name", row["asset_id"]),
+            "tags": json.loads(row["tags"] or "[]"),
+            "slot": _row_field(row, "slot", "inner_top") or "inner_top",
+            "layer": int(_row_field(row, "layer", 1) or 1),
+            "covers_slots": json.loads(_row_field(row, "covers_slots", "[]") or "[]"),
+            "source": _row_field(row, "source", None),
+        }
+        for row in garments
+        if row["available"]
+    ]
     if not candidates:
         return "no_match", None, "当前版本没有可用衣物", []
 
-    def has_tag(row, tag: str) -> bool:
-        return tag in json.loads(row["tags"])
-
-    slots_present = {_row_slot(row) for row in candidates}
-    if len(slots_present) <= 1:
-        for tag, keywords in TAG_RULES:
-            if any(keyword in preference for keyword in keywords):
-                matched = [row for row in candidates if has_tag(row, tag)]
-                if matched:
-                    gid = matched[0]["asset_id"]
-                    return "ok", gid, f"推荐 {matched[0]['display_name']}：符合场合与偏好（demo 模拟）", [gid]
-                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
-        chosen = candidates[0]
-        gid = chosen["asset_id"]
-        return "ok", gid, f"推荐 {chosen['display_name']}：符合场合与偏好（demo 模拟）", [gid]
-
-    # Multi-slot layered outfit composition (inner_top + bottom + optional outerwear)
-    combined_query = f"{scene} {preference}"
-    for tag, keywords in TAG_RULES:
-        if any(keyword in preference for keyword in keywords):
-            if not any(has_tag(row, tag) for row in candidates):
-                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
-
-    def pick_for_slot(slot_name: str, prefer_tags: list[str]):
-        pool = [r for r in candidates if _row_slot(r) == slot_name]
-        if not pool:
-            return None
-        for pt in prefer_tags:
-            hit = [r for r in pool if has_tag(r, pt)]
-            if hit:
-                return hit[0]
-        return pool[0]
-
-    prefer_tags = [tag for tag, kws in TAG_RULES if any(kw in combined_query for kw in kws)]
-    inner = pick_for_slot("inner_top", prefer_tags)
-    bottom = pick_for_slot("bottom", prefer_tags)
-    need_outer = any(kw in combined_query for kw in OUTERWEAR_KEYWORDS)
-    outer = pick_for_slot("outerwear", prefer_tags) if need_outer else None
-
-    chosen_rows = [r for r in (inner, bottom, outer) if r is not None]
-    if not chosen_rows:
-        chosen_rows = [candidates[0]]
-    chosen_rows.sort(key=lambda r: (_row_layer(r), r["asset_id"]))
-    outfit_ids = [r["asset_id"] for r in chosen_rows]
-    primary = outer or inner or chosen_rows[0]
-    names = " + ".join(r["display_name"] or r["asset_id"] for r in chosen_rows)
-    return "ok", primary["asset_id"], f"推荐分层搭配：{names}（demo 模拟）", outfit_ids
+    resolved = enforce_deterministic_constraints(
+        {"status": "no_match", "garment_id": None, "outfit_garment_ids": [], "reason": ""},
+        scene=scene,
+        preference=preference,
+        candidates=candidates,
+    )
+    reason = resolved["reason"]
+    if resolved["status"] == "ok" and "demo" not in reason:
+        reason = f"{reason}（demo 模拟）"
+    return (
+        resolved["status"],
+        resolved["garment_id"],
+        reason,
+        resolved.get("outfit_garment_ids") or [],
+    )
 
 
 # ---------------- app factory ----------------
@@ -290,13 +291,22 @@ def create_app(
         version = db.get_current_version(conn, person_id)
         if version is None:
             raise HTTPException(404, f"人物不存在或未发布：{person_id}")
+        rows = db.get_assets(conn, person_id, version["catalog_version"])
+        person_row = next((r for r in rows if r["asset_type"] == "person"), None)
+        ver_display = (version["display_name"] if "display_name" in version.keys() else "") or ""
+        asset_display = (person_row["display_name"] if person_row is not None else None) or ""
+        display_name = ver_display.strip() or asset_display.strip() or person_id
+        body_measurements = db.parse_measurements_json(
+            version["body_measurements"] if "body_measurements" in version.keys() else "{}"
+        )
         assets = []
-        for row in db.get_assets(conn, person_id, version["catalog_version"]):
+        for row in rows:
             assets.append(
                 {
                     "asset_id": row["asset_id"],
                     "asset_type": row["asset_type"],
                     "display_name": row["display_name"],
+                    "source": row["source"] or "",
                     "tags": json.loads(row["tags"]),
                     "available": bool(row["available"]),
                     "slot": row["slot"],
@@ -311,8 +321,10 @@ def create_app(
             )
         return {
             "person_id": person_id,
+            "display_name": display_name,
             "catalog_version": version["catalog_version"],
             "pose_id": version["pose_id"],
+            "body_measurements": body_measurements,
             "assets": assets,
         }
 
@@ -334,7 +346,7 @@ def create_app(
         tags: str = Query(""),
         asset_id: str | None = Query(default=None),
     ):
-        glb_bytes = await request.body()
+        glb_bytes = await _read_bounded_body(request, MAX_UPLOAD_GLB_BYTES, "GLB 模型")
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
         conn = db.connect(db_location)
         try:
@@ -586,7 +598,7 @@ def create_app(
         asset_id: str | None = Query(default=None),
         fast: bool = Query(False),
     ):
-        video_bytes = await request.body()
+        video_bytes = await _read_bounded_body(request, MAX_VIDEO_UPLOAD_BYTES, "环拍视频")
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
         try:
             job = recon_manager.submit_job(
@@ -602,6 +614,8 @@ def create_app(
             return job
         except PackageInvalidError as exc:
             raise HTTPException(422, str(exc))
+        except GpuUnavailableError as exc:
+            raise HTTPException(503, str(exc))
 
     @app.get("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
     def list_reconstruct_jobs(limit: int = Query(20, ge=1, le=100)):
@@ -616,7 +630,10 @@ def create_app(
 
     @app.post("/v1/reconstruct/jobs/{job_id}/cancel", dependencies=[Depends(require_auth)])
     def cancel_reconstruct_job(job_id: str):
-        job = recon_manager.cancel_job(job_id)
+        try:
+            job = recon_manager.cancel_job(job_id)
+        except CancelConflictError as exc:
+            raise HTTPException(409, str(exc))
         if job is None:
             raise HTTPException(404, f"重建任务不存在：{job_id}")
         return job

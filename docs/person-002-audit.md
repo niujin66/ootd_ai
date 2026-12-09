@@ -202,3 +202,46 @@
    - 本机已安装 **Blender 4.2.9 LTS** 并验证无头 GLB 导入通过，可与纯 Python（`Open3D` + `trimesh` + `xatlas` + `scipy`）流水线协同工作。
 4. **当前即可立项推进的工程前置任务（无需真人照片）**：
    - 可在 `feat/person-002-avatar` 分支先构建 `reconstruction/person002/` 骨架及核心工具链（`capture_schema.py`、`analyze_person_capture.py`、`measure_body_mesh.py`、`validate_person002.py` 及对应 `tests/` 合成几何单测），待真人数据就位即可直接质检并启动拟合。
+
+---
+
+## 8. 2026-12-09 P1-2 工程完善与 SMPL-X 实权重集成复核
+
+针对 P1-2 审查指出的缺陷，本轮在 `reconstruction/person002/` 完成了工程加固、真实 SMPL-X 权重集成测试与诚实口径约束：
+
+### 8.1 代码与算法修复清单
+
+1. **去除个人路径硬编码与强化权重许可隔离（`adapters.py`）**：
+   - 移除 `adapters.py` 中对本机绝对路径的默认硬编码，统一改由环境变量 `OOTD_SMPLX_NPZ` 或 `--smplx-npz` 显式传入；未配置权重时明确抛出 `FileNotFoundError`，不将受 Max-Planck 非商业科研许可约束的 `SMPLX_NEUTRAL_2020.npz` 提交至仓库。
+   - 新增 `has_smplx_weights()` 与 `verify_kintree_table()`：实测解包本地 `SMPLX_NEUTRAL_2020.npz` 发现 `kintree_table[0][0]` 存储为无符号 32 位哨兵值 `4294967295`（`0xFFFFFFFF`），直接 `astype(np.int64)` 会保留正大数而非 `-1`。现已在加载时规范化为 `-1` 并强制校验 55 关节父子拓扑序（`0 <= parent < j`）及 SMPL-X 核心躯干/颈头/肩部父节点映射。
+2. **统一测量平面、体重适用边界与全身比例字段（`measure_body_mesh.py`）**：
+   - 抽取统一函数 `resolve_anatomical_planes()`，支持 `joints`、`explicit_overrides` 与 `height_ratios` 三种平面来源；`fit_body_person002.py` 将拟合阶段的参照截面高度直接透传给导出后磁盘回读验证，彻底消除两套截面高度不一致问题（实测在 `tech-verify` 目标下，固定平面肩/胸/腰/臀实测误差分别为 `+0.25 mm` / `-0.59 mm` / `+0.69 mm` / `+6.77 mm`，而若改回纯身高比例平面则胸围会出现 `17.63 mm` 漂移）。
+   - 新增 `WEIGHT_ESTIMATION_SCOPE` 与 `weight_estimation` 结构化字段（假设均质密度 `1015.0 kg/m³`，仅在身高 `1.40–2.05 m`、估算 BMI `16.0–35.0` 且闭合正体积下处于校准适用范围，附带显式免责说明）及 `body_proportions`（肩高比、腰臀比、腿高比、大腿臀围比）。
+3. **正面 + 侧面轮廓联合优化、局部比例约束与 V9 头部串联（`fit_body_person002.py`）**：
+   - `_extract_silhouette_aspect_priors()` 新增 `side_wh_ratio` 联合计算；`_fast_parametric_metrics()` 复用了 `resolve_anatomical_planes()` 并按需计算 `inseam_mm` 与 `thigh_circumference_mm`；`least_squares` 残差同时接入正面 `front_wh_ratio`、侧面 `side_wh_ratio`、`inseam_mm` / `thigh_circumference_mm` 与肩高比/腰臀比/臂长比/腿高比生理软约束。
+   - CLI 新增 `--scanned-head-dir` 接口直接对接 `graft_v9_head_onto_smplx_body`，输出经 `export_glb_guard.py` 扩展剥离后的 `body-head-grafted.glb` 及 `head-graft-report.json`（含头颈接缝法线点积下界 `neck_seam_normal_min_dot`）。报告新增 `real_person_modeling_complete` 布尔字段：仅当真实体测拟合且头身融合通过时为 `true`，`tech_verify_only` 强制为 `false`。
+
+### 8.2 本轮实测结果
+
+1. **带真实 `SMPLX_NEUTRAL_2020.npz` 全量集成测试（0 skipped）**：
+   ```powershell
+   $env:PYTHONPATH = "D:\gsscan\envs\gs\Lib\site-packages"
+   $env:OOTD_SMPLX_NPZ = "D:\软创文件\3d模型测试\SMPLX_NEUTRAL_2020.npz"
+   C:\Users\73246\anaconda3\envs\dl_env\python.exe -m unittest discover -s reconstruction\person002\tests -v
+   ```
+   结果：**Ran 12 tests in 42.232s — OK（0 failed, 0 skipped）**，覆盖 P0-1 磁盘回读复验、正侧面联合轮廓与长腿/大腿/臂长比例约束、`verify_kintree_table`、`resolve_anatomical_planes`、`body-fit.glb` 零禁用 KHR 扩展及 `--scanned-head-dir` 缺件显式报错。
+2. **无权重 CI/隔离环境测试（验证无硬编码回退）**：
+   ```powershell
+   $env:OOTD_SMPLX_NPZ = ""
+   C:\Users\73246\anaconda3\envs\dl_env\python.exe -m unittest discover -s reconstruction\person002\tests -v
+   ```
+   结果：**Ran 12 tests in 0.131s — OK (skipped=4)**，8 项纯单测（含未配置权重显式报错、kintree 非法拓扑拒绝、统一截面与体重适用域判定）全过，4 项依赖 `.npz` 的用例在缺少配置时干净跳过。
+3. **`--tech-verify-preset` 实跑度量（`outputs\person002-verify\body-measurement-report.json`）**：
+   - `mode = "tech_verify_only"`，`is_real_person_acceptance = false`，`real_person_modeling_complete = false`，`p0_1_passed = true`；
+   - 磁盘回读测量（`plane_source = "explicit_overrides"`）：身高 `1750.0 mm`（目标 `1750.0`）、肩宽 `435.25 mm`（目标 `435.0`）、胸围 `939.41 mm`（目标 `940.0`）、腰围 `780.69 mm`（目标 `780.0`）、臀围 `956.77 mm`（目标 `950.0`）、颈围 `361.13 mm`（目标 `370.0`）、内侧腿长 `830.0 mm`、大腿围 `512.08 mm`、估算体重 `64.73 kg`（估算 BMI `21.13`，`in_calibration_scope = true`）。
+
+### 8.3 诚实边界与未完成声明
+
+> **明确结论**：**`person-002` 真人模特建模尚未完成，当前仅完成工程流水线加固与真实 SMPL-X 权重的 `tech_verify_only` 闭环验证。**
+> - 仓库中及本地外部测试目录均**缺少 `person-002` 真人实测 `body/measurements.json`、全身 6 视角清晰采集与 V9 真人头部视频重建目录**；
+> - 缺失真人采集与真实体测前，**严禁将 `tech-verify` 输出、`stand-in` 测试资产或单元测试全过包装为“第二真实模特已建模完成”**，亦未在真实 `person-002` 体型上完成 6 件衣物的真人体形重拟合与真机外观验收。

@@ -147,3 +147,19 @@ B 取得完整目录后放进自己工作副本的 `outputs/handoff/person-001/f
      - `top-003` 大缺口实测（于隔离输出目录验证，未入公开仓库）：留出背面弧段 `frame-00030..00070`（41 帧）后，`defect_report.json` 自动判别 `back` 为 `missing_patch`（`hit_ratio = 0.3459`，中位 `2.0` 视角）；随后输入 13 张无位姿 `OOTD_patch_` 补拍帧自动抠图并零泄漏融合：**13/13 (100%)** 完成配准（重投影误差 `2.826–4.278 px`），新填补缺失像素 `97,862` 个、质量升级 `51,471` 个，原有清晰区域 `locked_existing_max_drift = 0.0`，`back` 命中率跃升至 **`0.9108`**（中位 `9.0` 视角，状态恢复 `ok`），外表面总命中率由 `0.5775` 提至 `0.8340`，全视角重投影 PSNR 提升 **`+0.241 dB`**（`16.45 -> 16.691 dB`）。
 
 
+
+---
+
+## 2026-12-09 全仓工程加固与质量门禁技术纪要
+
+1. **PR #66 衣物重建与多轴贴合管线加固（[`garment_pipeline_core.py`](../reconstruction/garment_pipeline_core.py)）**：
+   - 修复 PLY 文件头读取在截断文件上的死循环风险，校验坐标属性与点数；移除所有个人绝对路径硬编码；
+   - Solidify 前合并重合顶点避免破坏 UV；依据 `inner_top`/`outerwear`/`bottom` 分槽位区段拟合；`push_out` 改用有符号体表法线判定、加严最近同向射线防穿透对侧、分轴处理左右腿内侧/腋下/裆部等非单连通截面（43 项 `reconstruction/tests` 实测通过）。
+2. **`person-002` SMPL-X `kintree_table` 真实权重校验与正侧面联合拟合**：
+   - 解包真实 `SMPLX_NEUTRAL_2020.npz` 发现 `kintree_table[0][0]` 存储为无符号 32 位哨兵 `4294967295`（`0xFFFFFFFF`），直接 `astype(int64)` 会保留正大数而非 `-1`。新增 [`verify_kintree_table`](../reconstruction/person002/adapters.py) 规范化为 `-1` 并校验 55 关节父子拓扑序；
+   - 新增 [`resolve_anatomical_planes`](../reconstruction/person002/measure_body_mesh.py) 统一优化期与导出回读截面高度，消除因关节比例差异导致的 `17.63 mm` 胸围测量漂移；同时接入正面 + 侧面轮廓宽高比、`WEIGHT_ESTIMATION_SCOPE`（BMI `16–35`）与身体比例软约束（见 [person-002-audit.md](person-002-audit.md)）。
+3. **4K 终版包资源内存与拓扑门禁实测（`fullbody-2dgs-v5-final`）**：
+   - 全部 7 个 GLB 磁盘合计 `27.77 MiB`（`29,118,436 B`，其中 5 件基础衣物已吸收 `v5-g12` 无损 PNG 接缝修色版；`person-001.glb` 含 `4096×4096 JPEG`、`2048×2048` 与 `1024×1024` 贴图共占 `100.0 MB` 未压缩 RGBA），全部资产解压 RGBA 共约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）；
+   - [`_check_garment_body_clearance`](../server/asset_validation.py) 采用 Y 区间裁剪 + 共线法线筛选（`abs(dot) >= 0.20` 兼容双面 Solidify 壳与防对向缝隙误报）+ 切平面有符号距离，实测 `v5-final` 六件衣物深入体表 >2mm 占比分别为：`top-001` `3.7%`、`top-002` `6.2%`、`bottom-001` `11.7%`、`bottom-002` `10.9%`、`outer-001` `1.6%`、`outer-002` `1.6%`。
+4. **AI 推荐 Prompt 与确定性约束护栏（[`recommender.py`](../server/recommender.py)）**：
+   - 修复中文非颜色词（如“白天”）误触发浅色、以及“藏青”未匹配深色标签的问题；拦截 `garment_id=null` 夹带非空套装及跨字段同槽冲突；在 `fullbody-2dgs-v5-final` 上扩充至 **54 条推荐 + 20 条采集引导**评测集，`mock` 与离线 LLM 异常纠偏均达 `100%`。

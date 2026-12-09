@@ -4,16 +4,17 @@
 
 ---
 
-## 一、目录结构与清单（共 30 个文件，约 61.4 MB）
+## 一、目录结构与清单（保留 v4 回退包并新增 v5-final 定稿包）
 
 | 子目录 | 内容与用途 |
 | :--- | :--- |
-| `fullbody-2dgs-v4/` | 可直接发布与联调的 7 件标准 GLB 资产包（`person-001.glb` 2DGS 头像嫁接体、`top-001/002`、`bottom-001/002`、`outer-001` 实拍投影连帽卫衣、`outer-002` 斜纹夹克 + `manifest.json`） |
+| `fullbody-2dgs-v5-final/` | **当前主推 v5 定稿资产包（7 件 GLB + `manifest.json`）**：以 4K 近景环绕水密人头嫁接版 `person-001.glb` 为唯一参考人体，统一坐标/姿态/尺寸基准并精选 6 件视觉验收通过的衣物 |
+| `fullbody-2dgs-v4/` | 保留的历史回退包（7 件标准 GLB + `manifest.json`，完整保留不覆盖） |
 | `2dgs-scans/capture-me-upperbody-v9/` | 上半身 14 万面 2DGS 重建源模型（`upperbody-textured.glb`、`albedo_2048.png`、`normal_2048.png` 及 SfM/训练统计），供头像高精重制与 2DGS 短袖对齐优化 |
 | `2dgs-scans/capture-me-v9-head/` | 独立头部 2DGS 扫描源模型（`head-textured.glb`、`albedo_2048.png`、`normal_2048.png` 等），供局部高清重烘、发际线与耳廓优化参考 |
 | `2dgs-checkpoints/garment-hoodie-v2/` | 穿着态连帽卫衣 2DGS 10,000 步训练权重（`point_cloud_iter10000.ply`、`refined_poses.json`、`train_stats.json`、`mesh_stats.json`、`sfm_report.json`） |
 | `2dgs-checkpoints/garment-hanger-v1/` | 静态衣架连帽卫衣 2DGS 10,000 步训练权重（`point_cloud_iter10000.ply`、`refined_poses.json`、`train_stats.json`、`mesh_stats.json`、`sfm_report.json`） |
-| `SHA256SUMS.txt` | 全量 30 个文件的 SHA-256 完整性校验清单 |
+| `SHA256SUMS.txt` | 全量资产与权重文件的 SHA-256 完整性校验清单（含 `v4` 30 项与 `v5-final` 8 项） |
 
 ---
 
@@ -41,18 +42,18 @@ git lfs pull
 ### 2. 同步到服务端发布目录与 Android 本地演示资产
 
 ```powershell
-# 1) 同步为本地 outputs/fullbody-2dgs-v4 并导入后端 SQLite + server-assets
-New-Item -ItemType Directory -Force -Path 'outputs\fullbody-2dgs-v4' | Out-Null
-Copy-Item 'shared-models\fullbody-2dgs-v4\*' 'outputs\fullbody-2dgs-v4\' -Force
+# 1) 同步为本地 outputs/fullbody-2dgs-v5-final 并导入后端 SQLite + server-assets
+New-Item -ItemType Directory -Force -Path 'outputs\fullbody-2dgs-v5-final' | Out-Null
+Copy-Item 'shared-models\fullbody-2dgs-v5-final\*' 'outputs\fullbody-2dgs-v5-final\' -Force
 
 Set-Location 'server'
-.\.venv\Scripts\python.exe -u validate_asset_package.py '..\outputs\fullbody-2dgs-v4' --expected-garments 6
-.\.venv\Scripts\python.exe -u import_package.py '..\outputs\fullbody-2dgs-v4' --expected-garments 6
+.\.venv\Scripts\python.exe -u validate_asset_package.py '..\outputs\fullbody-2dgs-v5-final' --expected-garments 6
+.\.venv\Scripts\python.exe -u import_package.py '..\outputs\fullbody-2dgs-v5-final' --expected-garments 6
 
 # 2) 同步到 Android 本地离线演示目录（已 gitignore）
 Set-Location '..'
 New-Item -ItemType Directory -Force -Path 'android\app\src\main\assets\local-demo' | Out-Null
-Copy-Item 'shared-models\fullbody-2dgs-v4\*' 'android\app\src\main\assets\local-demo\' -Force
+Copy-Item 'shared-models\fullbody-2dgs-v5-final\*' 'android\app\src\main\assets\local-demo\' -Force
 ```
 
 ```bash

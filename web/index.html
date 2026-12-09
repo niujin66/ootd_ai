@@ -16,6 +16,11 @@
         </div>
 
         <div class="bar-actions">
+          <div id="personSwitcher" class="person-switcher" hidden>
+            <span class="person-switcher-label">模特</span>
+            <select id="personSelect" class="person-select" aria-label="切换模特"></select>
+          </div>
+
           <div class="segmented-bar" role="group" aria-label="摄影棚光影">
             <button type="button" class="seg-btn is-active" data-backdrop="gallery">柔光暖白</button>
             <button type="button" class="seg-btn" data-backdrop="mist">雾面冷灰</button>
@@ -93,6 +98,13 @@
           <div class="panel-scroll">
             <!-- Tab 1: 试衣间（顶部当前造型 3 槽位条 + 全部单品网格） -->
             <section id="tab-layers" class="tab-panel" role="tabpanel">
+              <div id="remotePersonBar" class="remote-person-bar" hidden>
+                <div class="remote-person-head">
+                  <span class="remote-person-badge">云端模特</span>
+                  <span id="remotePersonSpecs" class="muted-note"></span>
+                </div>
+                <select id="remotePersonSelect" class="remote-person-select" aria-label="切换云端试衣模特"></select>
+              </div>
               <div class="section-head">
                 <h2>当前造型</h2>
                 <span id="outfitCountNote" class="muted-note">已搭 3 件</span>
@@ -336,7 +348,7 @@
               <div id="scanSlotGroup" class="template-grid">
                 <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套成衣</button>
                 <button type="button" class="template-btn" data-scan-slot="inner_top">内搭上衣</button>
-                <button type="button" class="template-btn" data-scan-slot="bottom">下装成衣</button>
+                <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="当前暂不支持下装视频自动重建">下装（暂不支持）</button>
               </div>
             </div>
 
@@ -361,12 +373,16 @@
             <div id="scanProgressCard" class="scan-progress-card" hidden>
               <div class="scan-progress-head">
                 <span id="scanStageText">准备中</span>
-                <strong id="scanProgressPct">0%</strong>
+                <div class="scan-progress-right">
+                  <strong id="scanProgressPct">0%</strong>
+                  <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消任务</button>
+                </div>
               </div>
               <div class="scan-progress-track">
                 <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>
               </div>
               <p id="scanMessageText" class="scan-progress-msg"></p>
+              <button type="button" id="cancelScanJobBtn" class="btn btn-outline" hidden style="margin-top:8px;width:100%">取消重建任务</button>
             </div>
 
             <div id="scanUploadErr" class="form-error" hidden></div>

@@ -67,6 +67,7 @@ import com.ootd.ai.data.RecommendationRequest
 import com.ootd.ai.data.RecommendationResult
 import com.ootd.ai.data.RemotePackage
 import com.ootd.ai.data.RemotePackageRepository
+import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.data.SavedOutfit
 import com.ootd.ai.data.ServerEndpoint
 import com.ootd.ai.data.ServerEndpointConfig
@@ -156,10 +157,17 @@ private fun readableSyncError(t: Throwable): String = when (t) {
 @Composable
 fun TryOnScreen(
     onBack: () -> Unit,
-    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig()
+    launchConfig: TryOnLaunchConfig = TryOnLaunchConfig(),
+    selectedPersonId: String = "person-001",
+    availablePersons: List<RemotePerson> = emptyList(),
+    onSelectPerson: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var activePersonOverride by remember(launchConfig) { mutableStateOf<String?>(null) }
+    val effectivePersonId = activePersonOverride
+        ?: launchConfig.initialPersonId?.takeIf { it.isNotBlank() }
+        ?: selectedPersonId
 
     val localRepository = remember { LocalAssetRepository(context) }
     val lookbookStore = remember { OutfitLookbookStore(context) }
@@ -184,6 +192,10 @@ fun TryOnScreen(
     var localError by remember { mutableStateOf<String?>(null) }
 
     var remoteAssets by remember { mutableStateOf<ActiveAssets?>(null) }
+    var remotePersons by remember { mutableStateOf<List<RemotePerson>>(emptyList()) }
+    var showPersonDialog by remember { mutableStateOf(false) }
+    var loadingPersons by remember { mutableStateOf(false) }
+    var personDialogError by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
     var syncStatus by remember { mutableStateOf<String?>(null) }
     var syncError by remember { mutableStateOf<String?>(null) }
@@ -199,41 +211,37 @@ fun TryOnScreen(
     val operationSeq = remember { mutableIntStateOf(0) }
     var lightPreset by remember { mutableStateOf(StudioLightPreset.GALLERY) }
 
-    LaunchedEffect(Unit) {
-        val restored = runCatchingNotCancelling { remoteRepository.restoreLast() }.getOrNull()
-        if (restored != null) {
-            val assets = restored.toActiveAssets()
-            remoteAssets = assets
-            active = assets
-            usingRestored = true
-            offlineNotice = null
-            return@LaunchedEffect
-        }
-
-        runCatching { localRepository.loadActiveAssets() }
-            .onSuccess {
-                localAssets = it
-                if (active == null) {
-                    active = it
-                    offlineNotice = null
-                }
-            }
-            .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
-    }
-
-    fun syncRemote(overrideRepo: RemotePackageRepository = remoteRepository) {
+    fun syncRemote(
+        overrideRepo: RemotePackageRepository = remoteRepository,
+        overrideApi: CatalogApi = api,
+        targetPersonId: String? = null
+    ) {
         if (syncing) return
         syncing = true
         syncError = null
         syncStatus = "正在连接云端试衣库…"
         scope.launch {
             runCatchingNotCancelling {
-                overrideRepo.sync(personId = "person-001") { syncStatus = it }
+                val persons = runCatchingNotCancelling {
+                    withContext(Dispatchers.IO) { overrideApi.persons() }
+                }.getOrElse { emptyList() }
+                if (persons.isNotEmpty()) {
+                    remotePersons = persons
+                }
+                val resolvedPerson = targetPersonId
+                    ?: effectivePersonId.takeIf { pid -> persons.isEmpty() || persons.any { it.personId == pid } }
+                    ?: persons.firstOrNull()?.personId
+                    ?: active?.personId
+                    ?: "person-001"
+                activePersonOverride = resolvedPerson
+                overrideRepo.sync(personId = resolvedPerson) { syncStatus = it }
             }.onSuccess { pkg ->
                 val assets = pkg.toActiveAssets()
                 if (publishPending == null) previousActive = active
                 remoteAssets = assets
                 active = assets
+                activePersonOverride = assets.personId
+                onSelectPerson(assets.personId)
                 usingRestored = false
                 offlineNotice = null
                 publishPending = pkg
@@ -244,6 +252,55 @@ fun TryOnScreen(
                 syncStatus = null
             }
             syncing = false
+        }
+    }
+
+    fun openPersonPicker() {
+        showPersonDialog = true
+        loadingPersons = true
+        personDialogError = null
+        scope.launch {
+            val res = runCatchingNotCancelling {
+                withContext(Dispatchers.IO) { api.persons() }
+            }
+            loadingPersons = false
+            res.onSuccess { list ->
+                remotePersons = list
+                if (list.isEmpty()) {
+                    personDialogError = "云端暂无已发布的模特资产"
+                }
+            }.onFailure { t ->
+                personDialogError = readableSyncError(t)
+            }
+        }
+    }
+
+    LaunchedEffect(effectivePersonId) {
+        syncError = null
+        val restored = runCatchingNotCancelling {
+            remoteRepository.restoreForPerson(effectivePersonId)
+        }.getOrNull()
+        if (restored != null) {
+            val assets = restored.toActiveAssets()
+            remoteAssets = assets
+            active = assets
+            usingRestored = true
+            offlineNotice = null
+            operationSeq.intValue++
+            return@LaunchedEffect
+        }
+
+        if (effectivePersonId == "person-001") {
+            runCatching { localRepository.loadActiveAssets() }
+                .onSuccess {
+                    localAssets = it
+                    active = it
+                    offlineNotice = null
+                    operationSeq.intValue++
+                }
+                .onFailure { localError = it.message ?: "本地试衣资产读取失败" }
+        } else {
+            syncRemote(targetPersonId = effectivePersonId)
         }
     }
 
@@ -332,6 +389,7 @@ fun TryOnScreen(
                 },
                 onBack = onBack,
                 onSyncRemote = { syncRemote() },
+                onOpenPersonPicker = { openPersonPicker() },
                 onOpenServerSettings = { showServerDialog = true },
                 onSaveToLookbook = { outfit -> lookbookStore.saveOutfit(outfit) },
                 syncing = syncing,
@@ -380,11 +438,9 @@ fun TryOnScreen(
                     syncStatus = "已更新云端地址"
                     syncError = null
                     if (syncNow) {
-                        val nextRepo = RemotePackageRepository(
-                            context,
-                            CatalogApi(next.baseUrl, next.token)
-                        )
-                        syncRemote(nextRepo)
+                        val nextApi = CatalogApi(next.baseUrl, next.token)
+                        val nextRepo = RemotePackageRepository(context, nextApi)
+                        syncRemote(overrideRepo = nextRepo, overrideApi = nextApi)
                     }
                 },
                 onReset = {
@@ -397,6 +453,22 @@ fun TryOnScreen(
                     showServerDialog = false
                     syncStatus = "已恢复默认地址"
                     syncError = null
+                }
+            )
+        }
+        if (showPersonDialog) {
+            RemotePersonPickerDialog(
+                currentPersonId = current?.personId ?: effectivePersonId,
+                persons = remotePersons.ifEmpty { availablePersons },
+                loading = loadingPersons,
+                error = personDialogError,
+                onDismiss = { showPersonDialog = false },
+                onRefresh = { openPersonPicker() },
+                onSelectPerson = { chosen ->
+                    showPersonDialog = false
+                    activePersonOverride = chosen.personId
+                    onSelectPerson(chosen.personId)
+                    syncRemote(targetPersonId = chosen.personId)
                 }
             )
         }
@@ -414,6 +486,7 @@ private fun TryOnContent(
     onCycleLightPreset: () -> Unit,
     onBack: () -> Unit,
     onSyncRemote: () -> Unit,
+    onOpenPersonPicker: () -> Unit,
     onOpenServerSettings: () -> Unit,
     onSaveToLookbook: (SavedOutfit) -> Unit,
     syncing: Boolean,
@@ -778,6 +851,14 @@ private fun TryOnContent(
                                 onClick = {
                                     menuExpanded = false
                                     onCycleLightPreset()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("切换云端模特（当前：${assets.personDisplayName}）") },
+                                enabled = !syncing,
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenPersonPicker()
                                 }
                             )
                             DropdownMenuItem(
@@ -1693,6 +1774,84 @@ private fun ServerEndpointDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun RemotePersonPickerDialog(
+    currentPersonId: String,
+    persons: List<RemotePerson>,
+    loading: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectPerson: (RemotePerson) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择云端试衣模特") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (loading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("正在获取云端模特列表…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                persons.forEach { p ->
+                    val isCurrent = p.personId == currentPersonId
+                    val hNote = p.bodyHeightCm?.let { "${it.toInt()}cm" } ?: "未测身高"
+                    val wNote = p.bodyWeightKg?.let { "${it.toInt()}kg" } ?: "未测体重"
+                    Surface(
+                        onClick = { onSelectPerson(p) },
+                        color = if (isCurrent) OotdLinen else OotdPaper,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (isCurrent) OotdInk else OotdHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${p.displayName} (${p.personId})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = OotdInk
+                                )
+                                Text(
+                                    text = "$hNote · $wNote · ${p.garmentCount} 件成衣 · ${p.catalogVersion}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OotdInkMuted
+                                )
+                            }
+                            if (isCurrent) {
+                                Text(
+                                    text = "当前",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OotdRose
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onRefresh, enabled = !loading) { Text("刷新列表") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
         }
     )
 }

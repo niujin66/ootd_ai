@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "person_id": "person-001",
+  "catalog_version": "fullbody-2dgs-v5-final",
+  "pose_id": "standing-001",
+  "body_measurements": {
+    "target": {
+      "height_cm": 168.0,
+      "weight_kg": 60.0,
+      "chest_cm": 88.0,
+      "waist_cm": 74.0,
+      "hip_cm": 90.0
+    },
+    "measured": {
+      "height_cm": 167.98,
+      "weight_kg": 60.0,
+      "chest_cm": 88.0,
+      "waist_cm": 74.0,
+      "hip_cm": 90.0
+    }
+  },
+  "assets": [
+    {
+      "asset_type": "person",
+      "asset_id": "person-001",
+      "relative_file": "person-001.glb",
+      "source": "2dgs-4k-closeup-head-graft-v5-harmonized",
+      "slot": "body",
+      "layer": 0,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "top-001",
+      "relative_file": "top-001.glb",
+      "source": "fabric-upgraded-standing-tee-v5-seamfix",
+      "display_name": "炭黑高密短袖 T 恤",
+      "tags": [
+        "dark",
+        "black",
+        "tshirt",
+        "casual",
+        "daily"
+      ],
+      "available": true,
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "top-002",
+      "relative_file": "top-002.glb",
+      "source": "standing-body-layered-shell-v5-seamfix",
+      "display_name": "浅灰白印花短袖",
+      "tags": [
+        "white",
+        "light",
+        "tshirt",
+        "casual",
+        "daily"
+      ],
+      "available": true,
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "bottom-001",
+      "relative_file": "bottom-001.glb",
+      "source": "standing-body-layered-shell-v5-seamfix",
+      "display_name": "米白直筒工装裤",
+      "tags": [
+        "white",
+        "khaki",
+        "cargo",
+        "casual"
+      ],
+      "available": true,
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "bottom-002",
+      "relative_file": "bottom-002.glb",
+      "source": "standing-body-layered-shell-v5-seamfix",
+      "display_name": "深蓝直筒牛仔裤",
+      "tags": [
+        "dark",
+        "blue",
+        "jeans",
+        "casual",
+        "commute"
+      ],
+      "available": true,
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "outer-001",
+      "relative_file": "outer-001.glb",
+      "source": "2dgs-real-capture-hoodie-v5-seamfix",
+      "display_name": "2DGS 实拍藏青连帽卫衣",
+      "tags": [
+        "dark",
+        "navy",
+        "blue",
+        "hoodie",
+        "outerwear",
+        "commute"
+      ],
+      "available": true,
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": [
+        "inner_top"
+      ]
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "outer-002",
+      "relative_file": "outer-002.glb",
+      "source": "fabric-upgraded-outerwear-v5-seamfix",
+      "display_name": "深灰立领拉链夹克",
+      "tags": [
+        "dark",
+        "gray",
+        "jacket",
+        "outerwear",
+        "commute",
+        "semi-formal"
+      ],
+      "available": true,
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": [
+        "inner_top"
+      ]
+    }
+  ]
+}
