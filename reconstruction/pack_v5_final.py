@@ -183,15 +183,20 @@ def build_v5_final_package(
     shared_dir: Path | None = None,
     renders_dir: Path | None = None,
     seamfix_dir: Path | None = None,
+    person_glb: Path | None = None,
+    person_source: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. 复制并剥离禁用扩展（人物与 outer-001 锁定 head4k 版；5 件修色基础衣优先采用 seamfix_dir）
+    # 1. 复制并剥离禁用扩展（若提供协调版 person_glb 优先使用；其余从 head4k 版，5 件修色基础衣优先采用 seamfix_dir）
     files_to_copy = ["person-001.glb"] + [g["relative_file"] for g in GARMENT_SPECS]
     file_origins: dict[str, str] = {}
+    has_custom_person = person_glb is not None and person_glb.is_file()
     for rel in files_to_copy:
         src = Path()
-        if seamfix_dir is not None and rel in SEAMFIX_GARMENTS and (seamfix_dir / rel).is_file():
+        if rel == "person-001.glb" and has_custom_person:
+            src = person_glb
+        elif seamfix_dir is not None and rel in SEAMFIX_GARMENTS and (seamfix_dir / rel).is_file():
             src = seamfix_dir / rel
         if not src.is_file():
             src = head4k_dir / rel
@@ -250,7 +255,8 @@ def build_v5_final_package(
                 "asset_type": "person",
                 "asset_id": "person-001",
                 "relative_file": "person-001.glb",
-                "source": "2dgs-4k-closeup-head-graft-v5",
+                "source": person_source
+                or ("2dgs-4k-closeup-head-graft-v5-harmonized" if has_custom_person else "2dgs-4k-closeup-head-graft-v5"),
                 "slot": "body",
                 "layer": 0,
                 "covers_slots": [],
@@ -334,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=REPO_ROOT / "outputs" / "fullbody-2dgs-v5-final")
     ap.add_argument("--shared-dir", type=Path, default=REPO_ROOT / "shared-models" / "fullbody-2dgs-v5-final")
     ap.add_argument("--renders-dir", type=Path, default=REPO_ROOT / "outputs" / "fullbody-2dgs-v5-final" / "renders")
+    ap.add_argument("--person-glb", type=Path, default=None, help="可选：覆盖 person-001.glb（如 V5 协调版人模）")
+    ap.add_argument("--person-source", type=str, default=None, help="可选：自定义 person-001 在 manifest.json 中的 source")
     args = ap.parse_args(argv)
 
     meta = build_v5_final_package(
@@ -343,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
         shared_dir=args.shared_dir,
         renders_dir=args.renders_dir,
         seamfix_dir=args.seamfix_dir,
+        person_glb=args.person_glb,
+        person_source=args.person_source,
     )
     meta_out = args.out_dir / "release-metadata.json"
     meta_out.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
