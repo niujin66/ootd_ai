@@ -46,6 +46,7 @@ from recommender import (
     check_daily_cap,
     check_minute_cap,
     create_recommender_from_env,
+    enforce_deterministic_constraints,
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.status import HTTP_307_TEMPORARY_REDIRECT
@@ -162,81 +163,47 @@ def _log_entry(request_id: str, status: str, garment_id, reason, latency_seconds
 
 # ---------------- explicit mock recommender (mode=mock) ----------------
 
-WHITE_KEYWORDS = ("浅", "白", "亮")
-DARK_KEYWORDS = ("深", "黑", "暗")
-RED_KEYWORDS = ("红", "粉")
-OUTERWEAR_KEYWORDS = ("外套", "夹克", "卫衣", "冷", "风", "通勤", "秋", "冬")
-TAG_RULES = (("white", WHITE_KEYWORDS), ("dark", DARK_KEYWORDS), ("red", RED_KEYWORDS))
-
-
-def _row_slot(row) -> str:
+def _row_field(row, key: str, default):
     try:
-        return row["slot"] or "inner_top"
+        val = row[key]
+        return val if val is not None else default
     except (KeyError, IndexError):
-        return "inner_top"
-
-
-def _row_layer(row) -> int:
-    try:
-        val = row["layer"]
-        return int(val) if val is not None else 1
-    except (KeyError, IndexError):
-        return 1
+        return default
 
 
 def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | None, str, list[str]]:
-    """Deterministic demo behaviour.  Supports single-slot and multi-slot layered outfits."""
-    candidates = [row for row in garments if row["available"]]
+    """Deterministic demo behaviour reusing recommender slot/layer/tag rules."""
+    candidates = [
+        {
+            "asset_id": row["asset_id"],
+            "display_name": _row_field(row, "display_name", row["asset_id"]),
+            "tags": json.loads(row["tags"] or "[]"),
+            "slot": _row_field(row, "slot", "inner_top") or "inner_top",
+            "layer": int(_row_field(row, "layer", 1) or 1),
+            "covers_slots": json.loads(_row_field(row, "covers_slots", "[]") or "[]"),
+            "source": _row_field(row, "source", None),
+        }
+        for row in garments
+        if row["available"]
+    ]
     if not candidates:
         return "no_match", None, "当前版本没有可用衣物", []
 
-    def has_tag(row, tag: str) -> bool:
-        return tag in json.loads(row["tags"])
-
-    slots_present = {_row_slot(row) for row in candidates}
-    if len(slots_present) <= 1:
-        for tag, keywords in TAG_RULES:
-            if any(keyword in preference for keyword in keywords):
-                matched = [row for row in candidates if has_tag(row, tag)]
-                if matched:
-                    gid = matched[0]["asset_id"]
-                    return "ok", gid, f"推荐 {matched[0]['display_name']}：符合场合与偏好（demo 模拟）", [gid]
-                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
-        chosen = candidates[0]
-        gid = chosen["asset_id"]
-        return "ok", gid, f"推荐 {chosen['display_name']}：符合场合与偏好（demo 模拟）", [gid]
-
-    # Multi-slot layered outfit composition (inner_top + bottom + optional outerwear)
-    combined_query = f"{scene} {preference}"
-    for tag, keywords in TAG_RULES:
-        if any(keyword in preference for keyword in keywords):
-            if not any(has_tag(row, tag) for row in candidates):
-                return "no_match", None, f"没有符合「{preference}」的可用衣物", []
-
-    def pick_for_slot(slot_name: str, prefer_tags: list[str]):
-        pool = [r for r in candidates if _row_slot(r) == slot_name]
-        if not pool:
-            return None
-        for pt in prefer_tags:
-            hit = [r for r in pool if has_tag(r, pt)]
-            if hit:
-                return hit[0]
-        return pool[0]
-
-    prefer_tags = [tag for tag, kws in TAG_RULES if any(kw in combined_query for kw in kws)]
-    inner = pick_for_slot("inner_top", prefer_tags)
-    bottom = pick_for_slot("bottom", prefer_tags)
-    need_outer = any(kw in combined_query for kw in OUTERWEAR_KEYWORDS)
-    outer = pick_for_slot("outerwear", prefer_tags) if need_outer else None
-
-    chosen_rows = [r for r in (inner, bottom, outer) if r is not None]
-    if not chosen_rows:
-        chosen_rows = [candidates[0]]
-    chosen_rows.sort(key=lambda r: (_row_layer(r), r["asset_id"]))
-    outfit_ids = [r["asset_id"] for r in chosen_rows]
-    primary = outer or inner or chosen_rows[0]
-    names = " + ".join(r["display_name"] or r["asset_id"] for r in chosen_rows)
-    return "ok", primary["asset_id"], f"推荐分层搭配：{names}（demo 模拟）", outfit_ids
+    resolved = enforce_deterministic_constraints(
+        {"status": "no_match", "garment_id": None, "outfit_garment_ids": [], "reason": ""},
+        scene=scene,
+        preference=preference,
+        candidates=candidates,
+    )
+    reason = resolved["reason"]
+    if resolved["status"] == "ok" and "demo" not in reason:
+        reason = f"{reason}（demo 模拟）"
+    return (
+        resolved["status"],
+        resolved["garment_id"],
+        reason,
+        resolved.get("outfit_garment_ids") or [],
+    )
 
 
 # ---------------- app factory ----------------
