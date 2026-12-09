@@ -2,6 +2,7 @@ package com.ootd.ai.data
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -195,6 +196,120 @@ class CatalogApi(
             return CatalogParser.parseReconstructJob(readBody(conn))
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * POST /v1/reconstruct/jobs：以流式分块上传环拍视频并创建云端 2DGS 重建任务。
+     *
+     * 严禁对整段 MP4 调用 readBytes()，统一按 64 KiB 分块写入连接输出流以防 OOM。
+     */
+    fun submitReconstructJob(
+        mode: String,
+        personId: String,
+        displayName: String,
+        slot: String = "outerwear",
+        tags: List<String> = emptyList(),
+        assetId: String? = null,
+        fast: Boolean = false,
+        contentType: String = "video/mp4",
+        contentLengthBytes: Long? = null,
+        openStream: () -> InputStream
+    ): ReconstructJobStatus {
+        validateReconstructParams(
+            mode = mode,
+            displayName = displayName,
+            slot = slot,
+            sizeBytes = contentLengthBytes
+        )?.let { msg -> throw IllegalArgumentException(msg) }
+
+        val cleanName = displayName.trim()
+        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
+        val query = buildString {
+            append("/v1/reconstruct/jobs?")
+            append("mode=").append(enc(mode))
+            append("&person_id=").append(enc(personId.ifBlank { "person-001" }))
+            append("&display_name=").append(enc(cleanName))
+            append("&slot=").append(enc(if (mode == "head") "outerwear" else slot))
+            append("&tags=").append(enc(tags.joinToString(",")))
+            if (!assetId.isNullOrBlank()) {
+                append("&asset_id=").append(enc(assetId.trim()))
+            }
+            append("&fast=").append(fast)
+        }
+
+        val conn = open(query, "POST", connectTimeout = 15000)
+        conn.readTimeout = 120000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", contentType.ifBlank { "video/mp4" })
+            if (contentLengthBytes != null && contentLengthBytes > 0L) {
+                conn.setFixedLengthStreamingMode(contentLengthBytes)
+            } else {
+                conn.setChunkedStreamingMode(STREAM_CHUNK_BYTES)
+            }
+
+            openStream().use { input ->
+                conn.outputStream.use { output ->
+                    val buffer = ByteArray(STREAM_CHUNK_BYTES)
+                    var totalWritten = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n <= 0) break
+                        totalWritten += n
+                        if (totalWritten > MAX_RECONSTRUCT_VIDEO_BYTES) {
+                            throw IllegalArgumentException("视频体积超过 512 MiB 上限，请缩短录制或压缩后重试")
+                        }
+                        output.write(buffer, 0, n)
+                    }
+                    output.flush()
+                }
+            }
+            return CatalogParser.parseReconstructJob(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        const val MAX_RECONSTRUCT_VIDEO_BYTES: Long = 512L * 1024L * 1024L
+        private const val STREAM_CHUNK_BYTES = 64 * 1024
+
+        /** 端上提交前前置校验，提前拦截空名称、下装 422 与超大视频。 */
+        fun validateReconstructParams(
+            mode: String,
+            displayName: String,
+            slot: String,
+            sizeBytes: Long?
+        ): String? {
+            if (displayName.isBlank()) return "请填写展示名称后再上传重建"
+            if (mode != "garment" && mode != "head") return "不支持的重建模式：$mode"
+            if (mode == "garment" && slot == "bottom") {
+                return "下装（bottom）暂不支持云端 2DGS 重建，仅支持内搭或外套"
+            }
+            if (sizeBytes != null && sizeBytes > MAX_RECONSTRUCT_VIDEO_BYTES) {
+                return "视频体积超过 512 MiB 上限，请缩短录制或压缩后重试"
+            }
+            return null
+        }
+
+        /** 将服务端 / 网络异常翻译为端上可直接展示的可读中文提示。 */
+        fun readableReconstructError(error: Throwable, isCancel: Boolean = false): String {
+            if (error is ApiException) {
+                return when (error.code) {
+                    409 -> if (isCancel) {
+                        "任务已进入最终发布阶段，无法取消，请稍候自动完成"
+                    } else {
+                        "重建状态冲突（409）：${error.message}"
+                    }
+                    422 -> "参数或类型校验未通过（下装暂不支持 2DGS 重建）：${error.message}"
+                    503 -> "云端 GPU 重建服务暂不可用（503），请确认后端已挂载 GPU 或稍后重试"
+                    413 -> "视频体积超出服务端上传上限（413），请缩短录制后重试"
+                    401 -> "鉴权失败（401），请检查服务端令牌配置"
+                    else -> error.message?.takeIf { it.isNotBlank() } ?: "服务端返回异常（HTTP ${error.code}）"
+                }
+            }
+            return error.message?.takeIf { it.isNotBlank() } ?: "重建请求失败，请检查网络连接"
         }
     }
 }

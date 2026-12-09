@@ -263,6 +263,46 @@ private fun OotdAppRoot() {
         }
     }
 
+    fun handleReconstructSucceeded(targetPersonId: String, publishedAssetId: String?) {
+        val pid = targetPersonId.ifBlank { selectedPersonId }
+        if (syncing) return
+        syncing = true
+        syncErr = null
+        syncMsg = "正在拉取云端重建资产…"
+        scope.launch {
+            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+            val repo = RemotePackageRepository(context, api)
+            val remotePersons = runCatchingNotCancelling {
+                withContext(Dispatchers.IO) { api.persons() }
+            }.getOrNull()
+            runCatchingNotCancelling {
+                repo.sync(personId = pid) { syncMsg = it }
+            }.onSuccess { pkg ->
+                runCatchingNotCancelling { repo.publishActive(pkg) }
+                selectedPersonId = pkg.catalog.personId
+                activeAssets = customStore.mergeInto(pkg.toActiveAssets())
+                availablePersons = mergeAvailablePersons(remotePersons.orEmpty(), repo.listCachedPersons(), activeAssets)
+                syncMsg = "已同步 ${com.ootd.ai.ui.GarmentUiCatalog.personDisplayName(pkg.catalog.personId)} 新建资产"
+                val garmentIds = publishedAssetId
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("person-") && it != pkg.catalog.personId }
+                    ?.let { listOf(it) }
+                    ?: emptyList()
+                route = AppRoute.TryOn(
+                    TryOnLaunchConfig(
+                        initialGarmentIds = garmentIds,
+                        openAiTab = false,
+                        initialPersonId = pkg.catalog.personId
+                    )
+                )
+            }.onFailure { t ->
+                syncErr = t.message?.takeIf { it.isNotBlank() } ?: "同步云端重建资产失败"
+                syncMsg = null
+            }
+            syncing = false
+        }
+    }
+
     when (val r = route) {
         is AppRoute.TryOn -> TryOnScreen(
             onBack = {
@@ -278,8 +318,11 @@ private fun OotdAppRoot() {
         is AppRoute.CaptureGuide -> CaptureGuideScreen(
             onBack = {
                 route = AppRoute.MainShell
-                refreshShellSnapshot()
-            }
+                refreshShellSnapshot(selectedPersonId)
+            },
+            availablePersons = availablePersons,
+            initialPersonId = selectedPersonId,
+            onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) }
         )
 
         is AppRoute.MainShell -> Scaffold(
@@ -323,7 +366,7 @@ private fun OotdAppRoot() {
         ) { innerPadding ->
             when (currentTab) {
                 MainTab.HOME -> HomeScreen(
-                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
                     onEnterCaptureGuide = { route = AppRoute.CaptureGuide },
                     onLaunchTryOnWithConfig = { cfg -> route = AppRoute.TryOn(cfg) },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
@@ -344,6 +387,7 @@ private fun OotdAppRoot() {
                     selectedPersonId = selectedPersonId,
                     availablePersons = availablePersons,
                     onSelectPerson = { selectPerson(it) },
+                    onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) },
                     onTryGarment = { g ->
                         route = AppRoute.TryOn(
                             TryOnLaunchConfig(
@@ -353,7 +397,7 @@ private fun OotdAppRoot() {
                             )
                         )
                     },
-                    onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
                     onCreateFromPhoto = { templateId, slot, displayName, chestOnly, photoUri, syncToServer ->
                         withContext(Dispatchers.IO) {
                             runCatching {
@@ -455,7 +499,7 @@ private fun OotdAppRoot() {
                     onDeleteOutfit = { id ->
                         lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
                     },
-                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig()) },
+                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
                     modifier = Modifier.padding(innerPadding)
                 )
             }

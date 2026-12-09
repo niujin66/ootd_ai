@@ -61,6 +61,7 @@ import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdHangerIcon
+import com.ootd.ai.ui.components.ReconstructUploadCard
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
 import com.ootd.ai.ui.theme.OotdInk
@@ -82,8 +83,9 @@ private enum class WardrobeFilter(val label: String, val slotKey: String?) {
 }
 
 private enum class UploadModalMode(val title: String) {
-    PHOTO("照片变 3D 成衣"),
-    GLB("导入 3D 模型")
+    PHOTO("照片变 3D"),
+    GLB("导入模型"),
+    RECONSTRUCT_VIDEO("视频 3D 重建")
 }
 
 private data class TemplateChoice(val templateId: String, val slot: String, val title: String)
@@ -133,6 +135,7 @@ fun WardrobeScreen(
     selectedPersonId: String = "person-001",
     availablePersons: List<RemotePerson> = emptyList(),
     onSelectPerson: (String) -> Unit = {},
+    onReconstructSucceeded: (personId: String, publishedAssetId: String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableStateOf(WardrobeFilter.ALL) }
@@ -352,6 +355,8 @@ fun WardrobeScreen(
         UploadCustomAssetDialog(
             hasRemoteServer = assets?.sourceLabel == "服务端",
             customPersons = customPersons,
+            availablePersons = availablePersons,
+            selectedPersonId = selectedPersonId,
             onDismiss = { showUploadDialog = false },
             onCreateFromPhoto = { tplId, slot, name, chestOnly, uri, sync ->
                 val res = onCreateFromPhoto(tplId, slot, name, chestOnly, uri, sync)
@@ -368,6 +373,10 @@ fun WardrobeScreen(
                     onOpenTryOn()
                 }
                 res.map { }
+            },
+            onReconstructSucceeded = { pid, aid ->
+                showUploadDialog = false
+                onReconstructSucceeded(pid, aid)
             },
             onActivateCustomPerson = onActivateCustomPerson,
             onDeleteCustomAsset = onDeleteCustomAsset
@@ -502,6 +511,8 @@ private fun GarmentWardrobeCard(
 private fun UploadCustomAssetDialog(
     hasRemoteServer: Boolean,
     customPersons: List<CustomStoredItem>,
+    availablePersons: List<RemotePerson>,
+    selectedPersonId: String,
     onDismiss: () -> Unit,
     onCreateFromPhoto: suspend (
         templateId: String,
@@ -518,6 +529,7 @@ private fun UploadCustomAssetDialog(
         glbUri: Uri,
         syncToServer: Boolean
     ) -> Result<Unit>,
+    onReconstructSucceeded: (personId: String, publishedAssetId: String?) -> Unit,
     onActivateCustomPerson: (String?) -> Unit,
     onDeleteCustomAsset: (String) -> Unit
 ) {
@@ -541,6 +553,9 @@ private fun UploadCustomAssetDialog(
     var glbSlot by remember { mutableStateOf(LayeredOutfitState.SLOT_INNER_TOP) }
     var glbName by remember { mutableStateOf("") }
 
+    // 环拍视频 2DGS 云端重建状态
+    var videoUri by remember { mutableStateOf<Uri?>(null) }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             photoUri = uri
@@ -554,6 +569,13 @@ private fun UploadCustomAssetDialog(
             if (glbName.isBlank()) {
                 glbName = if (glbRoleType == "person") "我的三维分身" else "自定义成衣"
             }
+            errorMsg = null
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            videoUri = uri
             errorMsg = null
         }
     }
@@ -652,6 +674,32 @@ private fun UploadCustomAssetDialog(
                                 )
                             }
                         }
+                    }
+                } else if (mode == UploadModalMode.RECONSTRUCT_VIDEO) {
+                    OutlinedButton(
+                        onClick = { videoPicker.launch("video/*") },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, OotdHairlineStrong),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (videoUri == null) "选择环拍视频云端 2DGS 重建" else "已选环拍视频 · 点击更换")
+                    }
+
+                    val pickedVideo = videoUri
+                    if (pickedVideo != null) {
+                        ReconstructUploadCard(
+                            videoUri = pickedVideo,
+                            initialMode = "garment",
+                            availablePersons = availablePersons,
+                            initialPersonId = selectedPersonId,
+                            onJobSucceeded = { pid, aid, _ -> onReconstructSucceeded(pid, aid) }
+                        )
+                    } else {
+                        Text(
+                            text = "支持从相册选取 MP4 环拍视频，流式上传后在云端执行 2DGS 重建并自动同步至试衣间。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OotdInkMuted
+                        )
                     }
                 } else {
                     Text("导入类型与槽位", style = MaterialTheme.typography.labelMedium, color = OotdInk)
@@ -753,7 +801,7 @@ private fun UploadCustomAssetDialog(
                     }
                 }
 
-                if (hasRemoteServer) {
+                if (hasRemoteServer && mode != UploadModalMode.RECONSTRUCT_VIDEO) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable { syncRemote = !syncRemote }
@@ -769,10 +817,11 @@ private fun UploadCustomAssetDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = !working,
-                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
-                onClick = {
+            if (mode != UploadModalMode.RECONSTRUCT_VIDEO) {
+                Button(
+                    enabled = !working,
+                    colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                    onClick = {
                     errorMsg = null
                     if (mode == UploadModalMode.PHOTO) {
                         val u = photoUri
@@ -823,19 +872,20 @@ private fun UploadCustomAssetDialog(
                         }
                     }
                 }
-            ) {
-                if (working) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    Text("处理中…")
-                } else {
-                    Text(if (mode == UploadModalMode.PHOTO) "生成并试穿" else "导入并生效")
+                ) {
+                    if (working) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text("处理中…")
+                    } else {
+                        Text(if (mode == UploadModalMode.PHOTO) "生成并试穿" else "导入并生效")
+                    }
                 }
             }
         },
         dismissButton = {
             TextButton(enabled = !working, onClick = onDismiss) {
-                Text("取消")
+                Text(if (mode == UploadModalMode.RECONSTRUCT_VIDEO) "关闭" else "取消")
             }
         }
     )
