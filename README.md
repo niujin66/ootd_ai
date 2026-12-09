@@ -4,7 +4,7 @@
 
 ## 2026-12-09 全仓工程审查与最终版收口（`fullbody-2dgs-v5-final`）
 
-- **统一终版资产包 [`shared-models/fullbody-2dgs-v5-final`](shared-models/fullbody-2dgs-v5-final)**：由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，含 4K 头部与 2K 躯干贴图）与 6 件统一坐标系的精选衣物组成（`top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-001`/`outer-002`，全包 `25.20 MB`，解压 RGBA 显存约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`，`content_digest = d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`）；**完整保留 [`shared-models/fullbody-2dgs-v4`](shared-models/fullbody-2dgs-v4) 回退包不覆盖**。
+- **统一终版资产包 [`shared-models/fullbody-2dgs-v5-final`](shared-models/fullbody-2dgs-v5-final)**：由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，含 4K 头部与 2K 躯干贴图）与 6 件统一坐标系的精选衣物组成（去青绿 `outer-001` + 吸收 `v5-g12` 接缝修色版 `top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-002`，全包 `27.77 MiB`，解压 RGBA 显存约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`，`content_digest = 615e4ef25b01384453eea9b35fe56085ef046e622e85475550499df222ca5c6f`）；**完整保留 [`shared-models/fullbody-2dgs-v4`](shared-models/fullbody-2dgs-v4) 回退包不覆盖**。
 - **全端真实多模特切换**：打通 `GET /v1/persons` + `display_name` + `body_measurements` + `source` 全链路，Web（`#remotePersonBar`）与 Android（`CatalogApi.persons()` / `RemotePersonPickerDialog`）均可独立切换人物与目录，清除旧人物选中衣物、不再硬编码 `168/60`。
 - **衣物管线、异步重建与推荐可靠性**：加固 PR #66 有符号 SDF 穿模/多轴拟合与 PLY/UV 焊接；重构 `/v1/reconstruct/jobs`（`bottom` 明确拒绝返回 422、取消/发布原子锁 409 冲突、进程树清理、视频 TTL、`413` 上传限流与环境变量化）；强化 `recommender.py` 5 条硬规则与确定性护栏，在 `v5-final` 上跑通 **54 条推荐 + 20 条采集引导评测**（`mock` 模式 `100%` 命中与零违规，离线模拟 LLM 异常纠偏回归全过）。
 - **资产质量门禁与自动化 CI**：`server/asset_validation.py`、`reconstruction/mesh_weld.py`、`check_package_seams.py` 新增非流形边、焊接边界环、GLB 禁用扩展与共线法线切平面穿模检查（`v5-final` 全部衣物实测穿模率 `1.6%–11.7%`）；新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（5 个 CI Job）。

@@ -159,7 +159,7 @@ B 取得完整目录后放进自己工作副本的 `outputs/handoff/person-001/f
    - 解包真实 `SMPLX_NEUTRAL_2020.npz` 发现 `kintree_table[0][0]` 存储为无符号 32 位哨兵 `4294967295`（`0xFFFFFFFF`），直接 `astype(int64)` 会保留正大数而非 `-1`。新增 [`verify_kintree_table`](../reconstruction/person002/adapters.py) 规范化为 `-1` 并校验 55 关节父子拓扑序；
    - 新增 [`resolve_anatomical_planes`](../reconstruction/person002/measure_body_mesh.py) 统一优化期与导出回读截面高度，消除因关节比例差异导致的 `17.63 mm` 胸围测量漂移；同时接入正面 + 侧面轮廓宽高比、`WEIGHT_ESTIMATION_SCOPE`（BMI `16–35`）与身体比例软约束（见 [person-002-audit.md](person-002-audit.md)）。
 3. **4K 终版包资源内存与拓扑门禁实测（`fullbody-2dgs-v5-final`）**：
-   - 全部 7 个 GLB 磁盘合计 `25.20 MB`（`person-001.glb` 含 `4096×4096 JPEG`、`2048×2048` 与 `1024×1024` 贴图共占 `100.0 MB` 未压缩 RGBA），全部资产解压 RGBA 共约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）；
+   - 全部 7 个 GLB 磁盘合计 `27.77 MiB`（`29,118,436 B`，其中 5 件基础衣物已吸收 `v5-g12` 无损 PNG 接缝修色版；`person-001.glb` 含 `4096×4096 JPEG`、`2048×2048` 与 `1024×1024` 贴图共占 `100.0 MB` 未压缩 RGBA），全部资产解压 RGBA 共约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）；
    - [`_check_garment_body_clearance`](../server/asset_validation.py) 采用 Y 区间裁剪 + 共线法线筛选（`abs(dot) >= 0.20` 兼容双面 Solidify 壳与防对向缝隙误报）+ 切平面有符号距离，实测 `v5-final` 六件衣物深入体表 >2mm 占比分别为：`top-001` `3.7%`、`top-002` `6.2%`、`bottom-001` `11.7%`、`bottom-002` `10.9%`、`outer-001` `1.6%`、`outer-002` `1.6%`。
 4. **AI 推荐 Prompt 与确定性约束护栏（[`recommender.py`](../server/recommender.py)）**：
    - 修复中文非颜色词（如“白天”）误触发浅色、以及“藏青”未匹配深色标签的问题；拦截 `garment_id=null` 夹带非空套装及跨字段同槽冲突；在 `fullbody-2dgs-v5-final` 上扩充至 **54 条推荐 + 20 条采集引导**评测集，`mock` 与离线 LLM 异常纠偏均达 `100%`。

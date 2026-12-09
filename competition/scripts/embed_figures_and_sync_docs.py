@@ -328,7 +328,7 @@ def main() -> None:
             COMP_DIR / "待填-技术研究报告.docx",
             "核心管线、v5 终版实证与 2026-12-09 全仓工程加固",
             [
-                "截至 2026-12-09，项目已完成 `fullbody-2dgs-v5-final` 统一资产包打包（`content_digest = d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`），由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，头顶开孔归零、解剖颈部焊接、右脸贴图断层消除）与 6 件统一坐标系衣物（`top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-001`/`outer-002`，全包 `25.20 MB`，解压 RGBA 约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`）构成，并完整保留 `fullbody-2dgs-v4` 回退包。",
+                "截至 2026-12-09，项目已完成 `fullbody-2dgs-v5-final` 统一资产包打包（`content_digest = 615e4ef25b01384453eea9b35fe56085ef046e622e85475550499df222ca5c6f`），由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，头顶开孔归零、解剖颈部焊接、右脸贴图断层消除）与 6 件统一坐标系衣物（去青绿 `outer-001` 与已吸收 `v5-g12` 接缝修色版的 `top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-002`，全包 `27.77 MiB`，解压 RGBA 约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`）构成，并完整保留 `fullbody-2dgs-v4` 回退包。",
                 "技术加固（feat/v5-engineering-hardening）：① 修复 PR #66 衣物管线 PLY EOF、UV 拆点先焊再 Solidify、按 `inner_top`/`outerwear`/`bottom` 分区域拟合及有符号法线/同向射线穿模修复（43 项 `reconstruction/tests` 通过，1 项因本机无 Blender 跳过）；② 加固 `person-002` SMPL-X 管线，解包真实 `SMPLX_NEUTRAL_2020.npz` 并规范 `kintree_table` 无符号根哨兵 `4294967295 -> -1`，统一优化与回读测量截面并加入正侧面轮廓联合约束，实权重集成测试 `12/12` 全过（同时诚实标明缺真人采集与体测，仅完成 `tech_verify_only` 工程闭环）；③ `asset_validation.py` 与 `check_package_seams.py` 上线非流形边、GLB 禁用扩展与共线法线切平面有符号穿模检查（`v5-final` 6 件衣物深入体表占比 `1.6%–11.7%`）。",
             ],
             [

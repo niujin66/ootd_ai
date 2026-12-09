@@ -2,37 +2,43 @@
 
 **打包脚本：** [`reconstruction/pack_v5_final.py`](../reconstruction/pack_v5_final.py)
 **版本标识：** `fullbody-2dgs-v5-final`
-**内容摘要（Content Digest）：** `d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`
+**内容摘要（Content Digest）：** `615e4ef25b01384453eea9b35fe56085ef046e622e85475550499df222ca5c6f`
 **回退策略：** 完整保留 `shared-models/fullbody-2dgs-v4/` 与 `outputs/fullbody-2dgs-v4/` 作为回退基准，未作任何覆盖。
 
 ---
 
 ## 一、选型与统一基准说明
 
-1. **参考人体**：采用 `outputs/fullbody-2dgs-v5-head4k/person-001.glb`（4K 近景环绕头颅水密修补 + 颈部解剖桥接定版），身高 `1.6834 m`（`y_min = 0.0001 m`, `y_max = 1.6835 m`），77,754 顶点 / 112,402 三角面。
-2. **精选衣物策略**：优先保留视觉质量最高、且已完成同坐标系对齐与穿模检验的 6 件核心衣物；未强行混入未去背景的点云残片或粗糙程序化兜底壳。
+1. **参考人体**：锁定 `outputs/fullbody-2dgs-v5-head4k/person-001.glb`（4K 近景环绕头颅水密修补 + 颈部解剖桥接定版），身高 `1.6834 m`（`y_min = 0.0001 m`, `y_max = 1.6835 m`），77,754 顶点 / 112,402 三角面（拒绝回退至 `v5-g12` 中旧版模糊头模）。
+2. **精选与吸收策略（优先视觉质量，不盲目凑数）**：
+   - 从 A 岗 `v5-g12` 交付包筛选并吸收 **5 件完成接缝色差修复的基础衣物**（`top-001`、`top-002`、`bottom-001`、`bottom-002`、`outer-002`，采用无损 PNG 贴图，`top-002`/`bottom-002`/`outer-002` `audit_seam_color` 0 处超标直接通过，`top-001` 超标点数由 `143 → 16`，`bottom-001` 由 `344 → 75`）；
+   - `outer-001` 保留已完成 `--despill-cyan` 去青绿溢色修复的 `v5-head4k` 实拍版本（`dE_max = 12.12`，仅 1 处热点）；
+   - **明确淘汰 `v5-g12` 中新增 6 件未达标衣物与 `v5-g12-p2` 旧模拉伸体**：经检查 `top-003`/`outer-003` 缺 `TEXCOORD_0` 与贴图且带水平拉丝翼片、`outer-004` 高领遮面、`top-004`/`bottom-003`/`bottom-004` 存在 `134–233` 条非流形边与 `137–761` 个孤立碎面，`v5-g12-p2/person-002.glb` 为基于旧 `v4 person-001` 的等比拉伸 `Stand-in`（`174.6 cm`），均不纳入 `v5-final`。
 
 ---
 
 ## 二、资产清单、真实来源与 SHA-256
 
-| 资产 / 文件 | 槽位 / 层级 | 真实来源 (`source`) | 体积 (Bytes) | 穿模率 (%) | 中位有符号间隙 (mm) | SHA-256 |
+| 资产 / 文件 | 槽位 / 层级 | 真实来源 (`source`) | 体积 (Bytes) | 切平面穿模率 (%) | 接缝色差 `dE_max` | SHA-256 |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| `person-001.glb` | `body` / L0 | `2dgs-4k-closeup-head-graft-v5` | 12,804,168 | — | — | `101cb2489f145eb9adaa49ee1b257e0a42393d56ac4930048e4ad8415683b944` |
-| `top-001.glb` | `inner_top` / L1 | `fabric-upgraded-standing-tee-v4` | 3,205,736 | 3.723% | 6.27 | `941691d9b4ceb0ac2bcde80e54874a66383a8de7c24f386b6563252649ceebe5` |
-| `top-002.glb` | `inner_top` / L1 | `standing-body-layered-shell` | 1,303,456 | 2.531% | 2.81 | `ce97ded9843602b970d1395d82b42ec790dfd497ff3d23eb38d3202db218eaf1` |
-| `bottom-001.glb` | `bottom` / L1 | `standing-body-layered-shell` | 1,619,316 | 1.155% | 1.65 | `dc0f0b6bec78bb76cce27fba6cdc826e595335260c79441eacc0303f7bc8bc80` |
-| `bottom-002.glb` | `bottom` / L1 | `standing-body-layered-shell` | 1,693,876 | 0.784% | 2.23 | `e0b6100502571002b4f35cbe80e773655f33d40a1ef42f3cd5a8f5162e551290` |
-| `outer-001.glb` | `outerwear` / L2 | `2dgs-real-capture-hoodie-v5-seamfix` | 3,032,980 | **0.0%** | 19.63 | `53bd1b38e48522a9a756dfea616c6c8cd52b504c6ee52f156b4b82848067ed33` |
-| `outer-002.glb` | `outerwear` / L2 | `fabric-upgraded-outerwear-v4` | 2,760,224 | **0.0%** | 19.63 | `e9514c3b593e6dc5aeaee316302278a0db8ba6615469d6067eed3e8b4d7e5982` |
-| `manifest.json` | — | — | 3,429 | — | — | `76dcf280afde6c43936d69a4ad0b3f7664a734518fe11f0843d6e14a3002055b` |
+| `person-001.glb` | `body` / L0 | `2dgs-4k-closeup-head-graft-v5` | 12,804,168 | — | 84.11 | `101cb2489f145eb9adaa49ee1b257e0a42393d56ac4930048e4ad8415683b944` |
+| `top-001.glb` | `inner_top` / L1 | `fabric-upgraded-standing-tee-v5-seamfix` | 3,965,336 | 3.7% | 15.16 | `735f0427a41f9554d3c14520b479683ed85f1ef05f5fe249d5cf131c9f39fab2` |
+| `top-002.glb` | `inner_top` / L1 | `standing-body-layered-shell-v5-seamfix` | 1,783,428 | 6.2% | **11.11 (通过)** | `586ef89184de9d330f6579dc534a44ad404fdb0749f60c8adebf8eda4b0f492d` |
+| `bottom-001.glb` | `bottom` / L1 | `standing-body-layered-shell-v5-seamfix` | 2,314,504 | 11.7% | 25.93 | `f5c5b76c0f8099390051e5e46369ab39e84f70e775c0a56bacbfdfa6898a9077` |
+| `bottom-002.glb` | `bottom` / L1 | `standing-body-layered-shell-v5-seamfix` | 1,934,920 | 10.9% | **11.91 (通过)** | `01aa3e602cec1e9461b7acfe33c92f7f0f779593ac919080b3d929becd8a3d69` |
+| `outer-001.glb` | `outerwear` / L2 | `2dgs-real-capture-hoodie-v5-seamfix` | 3,032,980 | **1.6%** | 12.12 | `53bd1b38e48522a9a756dfea616c6c8cd52b504c6ee52f156b4b82848067ed33` |
+| `outer-002.glb` | `outerwear` / L2 | `fabric-upgraded-outerwear-v5-seamfix` | 3,283,100 | **1.6%** | **7.23 (通过)** | `0a2a76822043006e85b86d3498a22ba224cc53ef75fde5863e559fd72bfc0d87` |
+| `manifest.json` | — | — | 3,478 | — | — | `00a6b0f336595ad0fe65343d59383f2ac42cf97c25e50fd16e05ec62336bfadc` |
+
+- **7 个 GLB 磁盘合计**：`29,118,436 B`（`27.77 MiB`）；**贴图像素分辨率保持不变**，端侧解压 RGBA 显存仍约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）。
 
 ---
 
 ## 三、验收门禁记录
 
 1. `export_glb_guard.py check`：**7/7 clean; 0 blocked**（无任何 `KHR_materials_specular` / `KHR_materials_sheen` 禁用扩展）。
-2. `validate_asset_package.py --expected-garments 6`：**通过（0 error, 0 warning）**。
-3. `check_package_seams.py`：完成全部 7 件资产的边界环、UV 拆点与接缝 ΔE76 审计（注：`top-001` / `bottom-001` / `person-001` 的结构对比边界与历史发皮接缝存在设计性色差对比，后续将在 P1-4 门禁中做更细粒度的分项评估与白名单分级）。
-4. 独立测试库（`outputs/v5-final-test.db`）导入与 API 全量下载校验：`/v1/persons`、`/v1/catalog` 与 7 个 `/v1/assets/...` 下载流 SHA-256 逐字节吻合。
-5. 4 视角（Front / 3/4 / Side / Back）视觉检查（`outputs/fullbody-2dgs-v5-final/renders/`）：裸模及 3 套叠穿搭配坐标系一致、双脚落地、无穿模或错位。
+2. `validate_asset_package.py --expected-garments 6`：**通过（exit 0）**。
+3. `check_package_seams.py --head-scan`：完成 7 件资产边界环、非流形边、接缝 `ΔE` 与共线法线切平面穿模审计（`top-002`/`bottom-002`/`outer-002` `ΔE <= 12.0` 全过；历史 `bottom-001/002` 约 `10.9%–11.7%` 局部深入体表 >2mm 已留作人工核查提示）。
+4. `shared-models/SHA256SUMS.txt`：全量 38 项资产与权重 SHA-256 校验通过。
+5. `eval_ai_benchmark.py --package-dir shared-models/fullbody-2dgs-v5-final`（`OOTD_AI_MODE=mock`）：**54/54 (100%)** + **20/20 (100%)**。
+6. 4 视角（Front / 3/4 / Side / Back）渲染图（`outputs/fullbody-2dgs-v5-final/renders/`）视觉核验通过。

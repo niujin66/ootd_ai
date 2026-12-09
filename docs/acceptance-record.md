@@ -7,16 +7,16 @@
 
 ### 1. 终版资产包 `fullbody-2dgs-v5-final`（P0-3 / P1-4）
 
-- **唯一版本**：`shared-models/fullbody-2dgs-v5-final`（`person-001` 4K 水密头身融合模型 + 6 件统一坐标系分层衣物；保留 `fullbody-2dgs-v4` 回退包未覆盖）。
-- **`content_digest`**：`d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`
-- **资产明细与 4K 显存 / 穿模实测**（磁盘合计 `25.20 MB`，解压 RGBA 共 `136.0 MB`，含 Mipmap 约 `181.3 MB`）：
+- **唯一版本**：`shared-models/fullbody-2dgs-v5-final`（`person-001` 4K 水密头身融合模型 + 6 件统一坐标系分层衣物，已吸收 A 岗 `v5-g12` 5 件接缝修色基础衣物并淘汰 6 件破损新衣与 `v4` 拉伸版 `person-002`；保留 `fullbody-2dgs-v4` 回退包未覆盖）。
+- **`content_digest`**：`615e4ef25b01384453eea9b35fe56085ef046e622e85475550499df222ca5c6f`
+- **资产明细与 4K 显存 / 穿模实测**（7 个 GLB 磁盘合计 `27.77 MiB` / `29,118,436 B`，解压 RGBA 仍共 `136.0 MB`，含 Mipmap 约 `181.3 MB`）：
   - `person-001.glb`：`12,804,168 B`（`12.21 MB`，`2048²` + `4096²` 等 4 张贴图、`100.0 MB` RGBA）
-  - `top-001.glb`：`3,205,736 B`，共线法线切平面穿模占比 `3.7%`
-  - `top-002.glb`：`1,303,456 B`，双面加厚壳切平面穿模占比 `6.2%`
-  - `bottom-001.glb`：`1,619,316 B`，穿模占比 `11.7%`
-  - `bottom-002.glb`：`1,693,876 B`，穿模占比 `10.9%`
+  - `top-001.glb`：`3,965,336 B`，共线法线切平面穿模占比 `3.7%`（接缝 `dE_max = 15.16`）
+  - `top-002.glb`：`1,783,428 B`，双面加厚壳切平面穿模占比 `6.2%`（`dE_max = 11.11`，色差门禁通过）
+  - `bottom-001.glb`：`2,314,504 B`，穿模占比 `11.7%`（`dE_max = 25.93`）
+  - `bottom-002.glb`：`1,934,920 B`，穿模占比 `10.9%`（`dE_max = 11.91`，色差门禁通过）
   - `outer-001.glb`（2DGS 实拍连帽卫衣）：`3,032,980 B`，穿模占比 **`1.6%`**，`open_seam_pairs = 0`，`nonmanifold_edges = 0`
-  - `outer-002.glb`：`2,760,224 B`，穿模占比 **`1.6%`**，`open_seam_pairs = 0`，`nonmanifold_edges = 0`
+  - `outer-002.glb`：`3,283,100 B`，穿模占比 **`1.6%`**，`open_seam_pairs = 0`，`nonmanifold_edges = 0`（`dE_max = 7.23`，色差门禁通过）
 - **机器门禁结果**：`export_glb_guard.py check` **7/7 clean**；`validate_asset_package.py --expected-garments 6` **exit 0**；`check_package_seams.py --head-scan` 头扫（`welded_loops=2, nonman=0, dE_max=33.89`）vs 融合人物（`welded_loops=172, dE_max=84.11`）对比归档。
 
 ### 2. 全端自动化回归测试汇总

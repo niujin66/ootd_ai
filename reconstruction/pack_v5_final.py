@@ -48,7 +48,7 @@ GARMENT_SPECS: list[dict[str, Any]] = [
         "asset_type": "garment",
         "asset_id": "top-001",
         "relative_file": "top-001.glb",
-        "source": "fabric-upgraded-standing-tee-v4",
+        "source": "fabric-upgraded-standing-tee-v5-seamfix",
         "display_name": "炭黑高密短袖 T 恤",
         "tags": ["dark", "black", "tshirt", "casual", "daily"],
         "available": True,
@@ -60,7 +60,7 @@ GARMENT_SPECS: list[dict[str, Any]] = [
         "asset_type": "garment",
         "asset_id": "top-002",
         "relative_file": "top-002.glb",
-        "source": "standing-body-layered-shell",
+        "source": "standing-body-layered-shell-v5-seamfix",
         "display_name": "浅灰白印花短袖",
         "tags": ["white", "light", "tshirt", "casual", "daily"],
         "available": True,
@@ -72,7 +72,7 @@ GARMENT_SPECS: list[dict[str, Any]] = [
         "asset_type": "garment",
         "asset_id": "bottom-001",
         "relative_file": "bottom-001.glb",
-        "source": "standing-body-layered-shell",
+        "source": "standing-body-layered-shell-v5-seamfix",
         "display_name": "米白直筒工装裤",
         "tags": ["white", "khaki", "cargo", "casual"],
         "available": True,
@@ -84,7 +84,7 @@ GARMENT_SPECS: list[dict[str, Any]] = [
         "asset_type": "garment",
         "asset_id": "bottom-002",
         "relative_file": "bottom-002.glb",
-        "source": "standing-body-layered-shell",
+        "source": "standing-body-layered-shell-v5-seamfix",
         "display_name": "深蓝直筒牛仔裤",
         "tags": ["dark", "blue", "jeans", "casual", "commute"],
         "available": True,
@@ -108,7 +108,7 @@ GARMENT_SPECS: list[dict[str, Any]] = [
         "asset_type": "garment",
         "asset_id": "outer-002",
         "relative_file": "outer-002.glb",
-        "source": "fabric-upgraded-outerwear-v4",
+        "source": "fabric-upgraded-outerwear-v5-seamfix",
         "display_name": "深灰立领拉链夹克",
         "tags": ["dark", "gray", "jacket", "outerwear", "commute", "semi-formal"],
         "available": True,
@@ -167,20 +167,34 @@ def _mesh_coord_summary(mesh: trimesh.Trimesh) -> dict[str, Any]:
     }
 
 
+SEAMFIX_GARMENTS = {
+    "top-001.glb",
+    "top-002.glb",
+    "bottom-001.glb",
+    "bottom-002.glb",
+    "outer-002.glb",
+}
+
+
 def build_v5_final_package(
     head4k_dir: Path,
     fallback_v4_dir: Path,
     out_dir: Path,
     shared_dir: Path | None = None,
     renders_dir: Path | None = None,
+    seamfix_dir: Path | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. 复制并剥离禁用扩展
+    # 1. 复制并剥离禁用扩展（人物与 outer-001 锁定 head4k 版；5 件修色基础衣优先采用 seamfix_dir）
     files_to_copy = ["person-001.glb"] + [g["relative_file"] for g in GARMENT_SPECS]
     file_origins: dict[str, str] = {}
     for rel in files_to_copy:
-        src = head4k_dir / rel
+        src = Path()
+        if seamfix_dir is not None and rel in SEAMFIX_GARMENTS and (seamfix_dir / rel).is_file():
+            src = seamfix_dir / rel
+        if not src.is_file():
+            src = head4k_dir / rel
         if not src.is_file():
             src = fallback_v4_dir / rel
         if not src.is_file():
@@ -191,7 +205,10 @@ def build_v5_final_package(
         exts = find_extensions(js)
         if exts:
             raise RuntimeError(f"{dst} 仍存在禁用扩展：{exts}")
-        file_origins[rel] = str(src.relative_to(REPO_ROOT)).replace("\\", "/")
+        try:
+            file_origins[rel] = str(src.relative_to(REPO_ROOT)).replace("\\", "/")
+        except ValueError:
+            file_origins[rel] = src.name
 
     # 2. 统一坐标系、姿势、尺寸与间隙审计
     person_mesh = ensure_outward_mesh(load_single_mesh_yup(out_dir / "person-001.glb"))
@@ -312,6 +329,7 @@ def build_v5_final_package(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="统一构建 fullbody-2dgs-v5-final 标准资产包")
     ap.add_argument("--head4k-dir", type=Path, default=REPO_ROOT / "outputs" / "fullbody-2dgs-v5-head4k")
+    ap.add_argument("--seamfix-dir", type=Path, default=None, help="可选：含 v5-seam-color-fixed 5 件修色基础衣物的目录")
     ap.add_argument("--fallback-v4-dir", type=Path, default=REPO_ROOT / "shared-models" / "fullbody-2dgs-v4")
     ap.add_argument("--out-dir", type=Path, default=REPO_ROOT / "outputs" / "fullbody-2dgs-v5-final")
     ap.add_argument("--shared-dir", type=Path, default=REPO_ROOT / "shared-models" / "fullbody-2dgs-v5-final")
@@ -324,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         shared_dir=args.shared_dir,
         renders_dir=args.renders_dir,
+        seamfix_dir=args.seamfix_dir,
     )
     meta_out = args.out_dir / "release-metadata.json"
     meta_out.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

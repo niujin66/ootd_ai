@@ -313,7 +313,7 @@ def build_slides_spec() -> list[SlideSpec]:
                 (40, 118, 285, 530, "299 项自动化护城河", "全链 0 失败", [
                     "1. 后端与重建单测：",
                     "   server/tests 144 项（skipped=1）；reconstruction 43 项（skipped=1）；SMPL-X 实权重 12/12（0 跳过）。",
-                    "2. 资产与穿模门禁（v5-final 7 件，25.20 MB）：",
+                    "2. 资产与穿模门禁（v5-final 7 件，27.77 MiB）：",
                     "   共线法线切平面穿模 1.6%–11.7%，7/7 零禁用扩展；RGBA 显存约 136 MB。",
                     "3. 双端与 CI 闭环：",
                     "   Android 19 类 100 项全过，arm64 Release APK 48.38 MB；Web E2E 双人物切换 0 报错；新增 5 路 CI 工作流。",
@@ -352,7 +352,7 @@ def build_slides_spec() -> list[SlideSpec]:
             page_tag="P11 / 12",
             cards=[
                 (60, 132, 570, 505, "已验证交付成果（截至 12/09）", "可复现依据", [
-                    "• 终版资产包：fullbody-2dgs-v5-final（7 件，25.20 MB），export_glb_guard 7/7 clean，保留 v4。",
+                    "• 终版资产包：fullbody-2dgs-v5-final（7 件，27.77 MiB），export_glb_guard 7/7 clean，保留 v4。",
                     "• 全链路回归：后端 144 + 重建 43 + SMPL-X 12 + Android 100 全过，Web E2E 0 console error。",
                     "• Android Release：arm64-v8a 单 ABI APK（48.38 MB）构建通过；全端支持 /v1/persons 动态切换。",
                     "• CI 与源码：新增 5 路 GitHub Actions CI；源码 ZIP 已重打并解压复验无私密与编译通过。",
