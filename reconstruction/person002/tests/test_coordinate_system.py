@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,7 @@ for _p in (str(RECON_DIR), str(SERVER_TOOLS_DIR)):
         sys.path.insert(0, str(SERVER_TOOLS_DIR))
 
 from export_glb_guard import find_extensions, read_glb  # noqa: E402
-from person002.adapters import DEFAULT_SMPLX_NPZ, SmplxBodyAdapter  # noqa: E402
+from person002.adapters import has_smplx_weights  # noqa: E402
 from person002.capture_schema import BodyMeasurements, check_coordinate_system  # noqa: E402
 from person002.fit_body_person002 import main as fit_main  # noqa: E402
 
@@ -48,7 +49,7 @@ class CoordinateSystemTests(unittest.TestCase):
         bad_nan.vertices[0, 0] = np.nan
         self.assertFalse(check_coordinate_system(bad_nan)["ok"])
 
-    @unittest.skipUnless(DEFAULT_SMPLX_NPZ.is_file(), "SMPLX_NEUTRAL_2020.npz not available")
+    @unittest.skipUnless(has_smplx_weights(), "SMPLX_NEUTRAL_2020.npz not available")
     def test_cli_fit_outputs_clean_canonical_glb(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "body_out"
@@ -56,9 +57,16 @@ class CoordinateSystemTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             glb = out_dir / "body-fit.glb"
             self.assertTrue(glb.is_file())
-            self.assertTrue((out_dir / "body-measurement-report.json").is_file())
+            report_path = out_dir / "body-measurement-report.json"
+            self.assertTrue(report_path.is_file())
             self.assertTrue((out_dir / "body-fit-params.json").is_file())
             self.assertTrue((out_dir / "body-fit-4views.png").is_file())
+
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["schema_version"], 2)
+            self.assertFalse(report["is_real_person_acceptance"])
+            self.assertFalse(report["real_person_modeling_complete"])
+            self.assertIn("plane_consistency_delta_mm", report)
 
             # Zero blocked Filament KHR extensions
             _, _, js, _ = read_glb(str(glb))
@@ -66,6 +74,23 @@ class CoordinateSystemTests(unittest.TestCase):
 
             reloaded = trimesh.load_mesh(str(glb), process=False)
             self.assertTrue(check_coordinate_system(reloaded)["ok"])
+
+    @unittest.skipUnless(has_smplx_weights(), "SMPLX_NEUTRAL_2020.npz not available")
+    def test_scanned_head_dir_missing_files_fails_explicitly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_head = Path(tmp) / "missing_head"
+            empty_head.mkdir()
+            out_dir = Path(tmp) / "body_out"
+            with self.assertRaises(FileNotFoundError):
+                fit_main(
+                    [
+                        "--tech-verify-preset",
+                        "--scanned-head-dir",
+                        str(empty_head),
+                        "--output-dir",
+                        str(out_dir),
+                    ]
+                )
 
 
 if __name__ == "__main__":

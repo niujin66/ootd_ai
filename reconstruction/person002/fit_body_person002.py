@@ -49,10 +49,12 @@ from person002.capture_schema import (  # noqa: E402
     load_measurements,
 )
 from person002.measure_body_mesh import (  # noqa: E402
+    WEIGHT_ESTIMATION_SCOPE,
     _closed_mesh_volume_m3,
     _pick_central_torso_contour,
     compare_against_targets,
     measure_body_mesh,
+    resolve_anatomical_planes,
     slice_horizontal_contours,
 )
 
@@ -127,7 +129,18 @@ def _extract_silhouette_aspect_priors(views_dir: Path | None) -> dict[str, float
                     priors[f"{view_key}_wh_ratio"] = round(cc_w / cc_h, 4)
         except Exception:
             continue
+    side_vals = [priors[k] for k in ("left_wh_ratio", "right_wh_ratio") if k in priors]
+    if side_vals:
+        priors["side_wh_ratio"] = round(sum(side_vals) / len(side_vals), 4)
     return priors
+
+
+def _hinge_band_residual(val: float, lo: float, hi: float, scale: float) -> float:
+    if val < lo:
+        return (lo - val) / scale
+    if val > hi:
+        return (val - hi) / scale
+    return 0.0
 
 
 def _fast_parametric_metrics(
@@ -135,18 +148,21 @@ def _fast_parametric_metrics(
     torso_face_mask: np.ndarray,
     no_distal_face_mask: np.ndarray,
     need_neck: bool = False,
+    need_inseam_or_thigh: bool = False,
 ) -> dict[str, float]:
     """Fast anatomical measurement inside the least-squares optimization loop."""
     v = mesh_res.vertices
     f = mesh_res.faces
     j = mesh_res.joints
 
-    shoulder_mid_y = 0.5 * float(j[J_L_SHOULDER, 1] + j[J_R_SHOULDER, 1])
-    neck_y = float(j[J_NECK, 1])
-    shoulder_y = 0.55 * neck_y + 0.45 * shoulder_mid_y
-    chest_y = float(0.55 * j[J_SPINE3, 1] + 0.45 * j[J_SPINE2, 1])
-    waist_center_y = float(j[J_SPINE1, 1] + 0.015)
-    hip_center_y = float(0.5 * (j[J_PELVIS, 1] + j[J_L_HIP, 1]) - 0.020)
+    y_min = float(v[:, 1].min())
+    height_m = float(v[:, 1].max() - y_min)
+    planes = resolve_anatomical_planes(y_min=y_min, height_m=height_m, joints=j)
+    shoulder_y = float(planes["shoulder_y_m"])
+    neck_y = float(planes["neck_y_m"])
+    chest_y = float(planes["chest_y_m"])
+    waist_center_y = float(planes["waist_y_m"])
+    hip_center_y = float(planes["hip_y_m"])
 
     sh_loop = _pick_central_torso_contour(
         slice_horizontal_contours(v, f, shoulder_y, face_mask=no_distal_face_mask),
@@ -176,16 +192,45 @@ def _fast_parametric_metrics(
         if neck_vals:
             neck_circ_m = min(neck_vals)
 
+    crotch_y = None
+    thigh_circ_m = None
+    if need_inseam_or_thigh:
+        scan_hi = y_min + 0.52 * height_m
+        scan_lo = y_min + 0.34 * height_m
+        for y_s in np.arange(scan_hi, scan_lo, -0.008):
+            loops = [
+                c
+                for c in slice_horizontal_contours(v, f, float(y_s), face_mask=torso_face_mask)
+                if c["closed"] and c["perimeter_m"] >= 0.25 and abs(c["center_x_m"]) < 0.22
+            ]
+            left_leg = [c for c in loops if c["center_x_m"] > 0.02 and c["x_min_m"] > -0.02]
+            right_leg = [c for c in loops if c["center_x_m"] < -0.02 and c["x_max_m"] < 0.02]
+            if left_leg and right_leg:
+                crotch_y = float(y_s)
+                break
+        if crotch_y is not None:
+            th_loops = [
+                c
+                for c in slice_horizontal_contours(v, f, crotch_y - 0.050, face_mask=torso_face_mask)
+                if c["closed"] and 0.22 <= c["perimeter_m"] <= 0.95 and abs(c["center_x_m"]) < 0.24
+            ]
+            l_legs = [c for c in th_loops if c["center_x_m"] > 0.02]
+            r_legs = [c for c in th_loops if c["center_x_m"] < -0.02]
+            if l_legs and r_legs:
+                thigh_circ_m = 0.5 * (
+                    max(l_legs, key=lambda c: c["perimeter_m"])["perimeter_m"]
+                    + max(r_legs, key=lambda c: c["perimeter_m"])["perimeter_m"]
+                )
+
     arm_len_m = 0.5 * (
         float(np.linalg.norm(j[J_L_ELBOW] - j[J_L_SHOULDER]) + np.linalg.norm(j[J_L_WRIST] - j[J_L_ELBOW]))
         + float(np.linalg.norm(j[J_R_ELBOW] - j[J_R_SHOULDER]) + np.linalg.norm(j[J_R_WRIST] - j[J_R_ELBOW]))
     )
-    vol_kg = _closed_mesh_volume_m3(v, f) * 1015.0
+    vol_kg = _closed_mesh_volume_m3(v, f) * float(WEIGHT_ESTIMATION_SCOPE["assumed_density_kg_m3"])
     x_span = float(v[:, 0].max() - v[:, 0].min())
     z_span = float(v[:, 2].max() - v[:, 2].min())
-    height_m = float(v[:, 1].max() - v[:, 1].min())
 
-    return {
+    out: dict[str, float] = {
         "height_mm": height_m * 1000.0,
         "shoulder_width_mm": float(sh_loop["x_span_m"] * 1000.0) if sh_loop is not None else 430.0,
         "chest_circumference_mm": float(ch_loop["perimeter_m"] * 1000.0) if ch_loop is not None else 940.0,
@@ -197,6 +242,11 @@ def _fast_parametric_metrics(
         "front_wh_ratio": x_span / max(height_m, 1e-6),
         "side_wh_ratio": z_span / max(height_m, 1e-6),
     }
+    if crotch_y is not None:
+        out["inseam_mm"] = (crotch_y - y_min) * 1000.0
+    if thigh_circ_m is not None:
+        out["thigh_circumference_mm"] = thigh_circ_m * 1000.0
+    return out
 
 
 def _apply_constrained_local_refinement(
@@ -299,6 +349,17 @@ def fit_body_to_measurements(
     target_height_m = targets.height_mm / 1000.0
     n_b = min(int(num_opt_betas), adapter.num_betas)
     sil_priors = silhouette_priors or {}
+    need_inseam_thigh = targets.inseam_mm is not None or targets.thigh_circumference_mm is not None
+
+    lo_bmi, hi_bmi = WEIGHT_ESTIMATION_SCOPE["valid_bmi_range"]
+    lo_h, hi_h = WEIGHT_ESTIMATION_SCOPE["valid_height_m_range"]
+    weight_target_out_of_scope = False
+    weight_res_w = 0.70
+    if targets.weight_kg is not None:
+        target_bmi = float(targets.weight_kg) / max(target_height_m * target_height_m, 1e-6)
+        if not (lo_h <= target_height_m <= hi_h and lo_bmi <= target_bmi <= hi_bmi):
+            weight_target_out_of_scope = True
+            weight_res_w = 0.20
 
     def _run_scaled(betas_vec: np.ndarray) -> tuple[BodyMeshResult, float]:
         full_b = np.zeros(adapter.num_betas, dtype=np.float64)
@@ -309,6 +370,12 @@ def fit_body_to_measurements(
         scaled = adapter.generate_mesh(full_b, rotvecs=rotvecs, global_scale=g_scale, align_foot_origin=True)
         return scaled, g_scale
 
+    side_target_ratio = sil_priors.get("side_wh_ratio")
+    if side_target_ratio is None:
+        side_candidates = [sil_priors[k] for k in ("left_wh_ratio", "right_wh_ratio") if k in sil_priors]
+        if side_candidates:
+            side_target_ratio = sum(side_candidates) / len(side_candidates)
+
     def residuals(b_vec: np.ndarray) -> np.ndarray:
         mesh_res, _ = _run_scaled(b_vec)
         fm = _fast_parametric_metrics(
@@ -316,6 +383,7 @@ def fit_body_to_measurements(
             torso_face_mask=torso_face_mask,
             no_distal_face_mask=no_distal_face_mask,
             need_neck=(targets.neck_circumference_mm is not None),
+            need_inseam_or_thigh=need_inseam_thigh,
         )
         res_list = [
             (fm["shoulder_width_mm"] - targets.shoulder_width_mm) / 10.0,
@@ -326,13 +394,31 @@ def fit_body_to_measurements(
         if targets.neck_circumference_mm is not None:
             res_list.append(0.6 * (fm["neck_circumference_mm"] - targets.neck_circumference_mm) / 12.0)
         if targets.arm_length_mm is not None:
-            res_list.append(0.6 * (fm["arm_length_mm"] - targets.arm_length_mm) / 15.0)
+            res_list.append(0.65 * (fm["arm_length_mm"] - targets.arm_length_mm) / 14.0)
+        if targets.inseam_mm is not None and "inseam_mm" in fm:
+            res_list.append(0.65 * (fm["inseam_mm"] - targets.inseam_mm) / 14.0)
+        if targets.thigh_circumference_mm is not None and "thigh_circumference_mm" in fm:
+            res_list.append(0.65 * (fm["thigh_circumference_mm"] - targets.thigh_circumference_mm) / 14.0)
         if targets.weight_kg is not None:
-            res_list.append(0.7 * (fm["weight_kg"] - targets.weight_kg) / 4.0)
+            res_list.append(weight_res_w * (fm["weight_kg"] - targets.weight_kg) / 4.0)
         if "front_wh_ratio" in sil_priors:
-            res_list.append(0.15 * (fm["front_wh_ratio"] - sil_priors["front_wh_ratio"]) / 0.10)
-        # Shape regularization prior
-        res_list.extend((lambda_prior * b_vec).tolist())
+            res_list.append(0.20 * (fm["front_wh_ratio"] - sil_priors["front_wh_ratio"]) / 0.10)
+        if side_target_ratio is not None:
+            res_list.append(0.20 * (fm["side_wh_ratio"] - side_target_ratio) / 0.08)
+
+        # Soft anthropometric proportion guardrails (activate only outside physiological band)
+        h_mm = max(fm["height_mm"], 1e-3)
+        res_list.append(1.5 * _hinge_band_residual(fm["shoulder_width_mm"] / h_mm, 0.21, 0.30, 0.03))
+        res_list.append(1.5 * _hinge_band_residual(fm["waist_circumference_mm"] / max(fm["hip_circumference_mm"], 1.0), 0.65, 1.05, 0.06))
+        res_list.append(1.2 * _hinge_band_residual(fm["arm_length_mm"] / h_mm, 0.28, 0.38, 0.03))
+        if "inseam_mm" in fm:
+            res_list.append(1.2 * _hinge_band_residual(fm["inseam_mm"] / h_mm, 0.40, 0.52, 0.03))
+
+        # Shape regularization prior (slightly stronger on higher-order shape modes b_vec[4:])
+        prior_weights = np.full(n_b, lambda_prior, dtype=np.float64)
+        if n_b > 4:
+            prior_weights[4:] = lambda_prior * 1.35
+        res_list.extend((prior_weights * b_vec).tolist())
         return np.array(res_list, dtype=np.float64)
 
     x0 = np.zeros(n_b, dtype=np.float64)
@@ -374,6 +460,17 @@ def fit_body_to_measurements(
             verts_final = verts_final + np.array([-cx, -y_min, -cz], dtype=np.float64)[None, :]
 
     normals_final = _compute_smooth_normals(verts_final, stage_a_res.faces)
+    final_y_min = float(verts_final[:, 1].min())
+    final_height_m = float(verts_final[:, 1].max() - final_y_min)
+    resolved_planes = resolve_anatomical_planes(
+        y_min=final_y_min,
+        height_m=final_height_m,
+        joints=stage_a_res.joints,
+    )
+    plane_heights_m = {
+        k: float(resolved_planes[k])
+        for k in ("shoulder_y_m", "neck_y_m", "chest_y_m", "waist_y_m", "hip_y_m")
+    }
     return {
         "vertices": verts_final,
         "faces": stage_a_res.faces,
@@ -384,6 +481,8 @@ def fit_body_to_measurements(
         "global_scale": g_scale,
         "optimizer_nfev": int(opt.nfev),
         "optimizer_cost": round(float(opt.cost), 6),
+        "plane_heights_m": plane_heights_m,
+        "weight_target_out_of_scope": weight_target_out_of_scope,
         "stage_a_measurements": stage_a_meas,
         "stage_a_comparison": stage_a_cmp,
         "local_refinement_shifts_mm": local_shifts,
@@ -512,8 +611,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="仅用于工程联调验证的合成预设尺寸（报告中强制标明非真人验收）",
     )
-    parser.add_argument("--views-dir", type=Path, default=None, help="可选多视角采集目录（提取轮廓比例先验）")
-    parser.add_argument("--smplx-npz", type=Path, default=None, help="SMPLX_NEUTRAL_2020.npz 路径")
+    parser.add_argument("--views-dir", type=Path, default=None, help="可选多视角采集目录（提取正面与侧面轮廓比例先验）")
+    parser.add_argument("--smplx-npz", type=Path, default=None, help="SMPLX_NEUTRAL_2020.npz 路径（未传则读取 OOTD_SMPLX_NPZ）")
+    parser.add_argument("--scanned-head-dir", type=Path, default=None, help="可选 V9 头部重建目录（用于串联头身融合并核验头颈法线与肤色）")
     parser.add_argument("--output-dir", required=True, type=Path, help="输出目录")
     parser.add_argument("--no-local-refine", action="store_true", help="关闭阶段 B 限幅局部微调")
     args = parser.parse_args(argv)
@@ -578,18 +678,92 @@ def main(argv: list[str] | None = None) -> int:
     if not coord_check["ok"]:
         raise RuntimeError(f"坐标系校验未通过：{coord_check['errors']}")
 
-    measured_final = measure_body_mesh(reloaded.vertices, reloaded.faces)
+    measured_final = measure_body_mesh(
+        reloaded.vertices,
+        reloaded.faces,
+        plane_overrides=fit_res["plane_heights_m"],
+    )
+    measured_ratio_only = measure_body_mesh(reloaded.vertices, reloaded.faces)
+    plane_delta_mm: dict[str, float | None] = {}
+    for key in (
+        "shoulder_width_mm",
+        "chest_circumference_mm",
+        "waist_circumference_mm",
+        "hip_circumference_mm",
+    ):
+        v1 = measured_final.get(key)
+        v2 = measured_ratio_only.get(key)
+        plane_delta_mm[key] = round(abs(float(v1) - float(v2)), 2) if (v1 is not None and v2 is not None) else None
     cmp_final = compare_against_targets(measured_final, targets.to_dict())
 
+    head_graft_report: dict[str, Any] | None = None
+    if args.scanned_head_dir is not None:
+        from build_fullbody_layered_avatar import build_front_back_uv_mesh  # noqa: E402
+        from graft_v9_head_to_body import graft_v9_head_onto_smplx_body  # noqa: E402
+
+        body_bridged_mesh, head_mesh, graft_meta = graft_v9_head_onto_smplx_body(
+            scanned_head_dir=args.scanned_head_dir,
+            body_verts=reloaded.vertices,
+            body_faces=reloaded.faces,
+            joints=fit_res["joints"],
+            height_m=targets.height_mm / 1000.0,
+            build_front_back_uv_mesh_fn=build_front_back_uv_mesh,
+        )
+        y_seam = float(graft_meta["y_head_bot_m"])
+        bv = np.asarray(body_bridged_mesh.vertices, dtype=np.float64)
+        bn = np.asarray(body_bridged_mesh.vertex_normals, dtype=np.float64)
+        hv = np.asarray(head_mesh.vertices, dtype=np.float64)
+        hn = np.asarray(head_mesh.vertex_normals, dtype=np.float64)
+        b_ring = bv[np.abs(bv[:, 1] - y_seam) < 2e-3]
+        bn_ring = bn[np.abs(bv[:, 1] - y_seam) < 2e-3]
+        h_ring = hv[np.abs(hv[:, 1] - y_seam) < 2e-3]
+        hn_ring = hn[np.abs(hv[:, 1] - y_seam) < 2e-3]
+        seam_min_dot = None
+        if len(b_ring) and len(h_ring):
+            d2 = np.sum((h_ring[:, None, :] - b_ring[None, :, :]) ** 2, axis=2)
+            nn_idx = np.argmin(d2, axis=1)
+            dots = np.sum(hn_ring * bn_ring[nn_idx], axis=1)
+            seam_min_dot = round(float(dots.min()), 4)
+
+        raw_grafted = out_dir / "_raw_body-head-grafted.glb"
+        final_grafted = out_dir / "body-head-grafted.glb"
+        grafted_scene = trimesh.Scene([body_bridged_mesh, head_mesh])
+        grafted_scene.export(str(raw_grafted))
+        strip_file(str(raw_grafted), str(final_grafted))
+        raw_grafted.unlink(missing_ok=True)
+        graft_exts = find_extensions(read_glb(str(final_grafted))[2])
+        if graft_exts:
+            raise RuntimeError(f"导出 body-head-grafted.glb 仍残留 Filament 禁用 KHR 扩展：{graft_exts}")
+
+        head_graft_report = {
+            "scanned_head_dir": str(args.scanned_head_dir),
+            "grafted_glb": str(final_grafted),
+            "grafted_sha256": hashlib.sha256(final_grafted.read_bytes()).hexdigest(),
+            "graft_meta": graft_meta,
+            "neck_seam_normal_min_dot": seam_min_dot,
+            "forbidden_extensions": graft_exts,
+            "passed": bool(not graft_exts and (seam_min_dot is None or seam_min_dot >= 0.85)),
+        }
+        (out_dir / "head-graft-report.json").write_text(
+            json.dumps(head_graft_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
     meas_report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "mode": mode,
         "is_real_person_acceptance": mode == "real_person_fit",
+        "real_person_modeling_complete": bool(
+            mode == "real_person_fit" and head_graft_report is not None and head_graft_report.get("passed", False)
+        ),
         "mesh_file": str(final_glb),
         "mesh_sha256": hashlib.sha256(final_glb.read_bytes()).hexdigest(),
         "coordinate_check": coord_check,
         "targets": targets.to_dict(),
         "measured": measured_final,
+        "measured_ratio_only": measured_ratio_only,
+        "plane_consistency_delta_mm": plane_delta_mm,
+        "weight_target_out_of_scope": fit_res["weight_target_out_of_scope"],
+        "head_graft_report": head_graft_report,
         "targets_comparison": cmp_final,
         "p0_1_passed": cmp_final["p0_1_passed"],
     }
