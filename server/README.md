@@ -106,3 +106,23 @@ mock 选择按偏好中的浅/白/亮、深/黑/暗、红/粉匹配已有标签�
 & .\server\.venv\Scripts\python.exe server/tools/analyze_capture.py `
     --input <frames_dir_or_video> --target-type garment --call-guide
 ```
+
+## 2026-12-09 工程加固更新
+
+1. **多模特目录与元数据接口增强（`GET /v1/persons`、`GET /v1/catalog`）**：
+   - 响应中补充人物 `display_name`、`body_measurements`（透传 `manifest.json` 身高/体重/三围，消除前端硬编码）及 `person_source` / 逐资产 `source` 溯源字段。
+2. **异步重建任务链路加固（`server/reconstruct_jobs.py`）**：
+   - `bottom` 槽位明确拒绝返回 HTTP `422`，防止将下装错误拟合为上衣；
+   - `head` 嫁接严格校验目标 `person_id` 已发布身体资产，禁止回退 `person-001`；
+   - 新增状态 `queued` / `running` / `succeeded` / `failed` / `cancelled` 与 `publishing` 原子互斥锁（发布期取消返回 `409 Conflict`）；
+   - 取消时通过 Windows JobObject + `taskkill /T /F`（或 POSIX 进程组）终止完整子进程树，任务终态清理工作目录并对原始上传视频强制过期清理（默认 TTL `86400 s`）；
+   - 流式读取上传体限制大小（超限返回 `413`），所有 Python/2DGS/缓存路径均由 `OOTD_*` 环境变量配置，缺失 GPU 环境提前报 `503`。
+3. **AI 推荐护栏与 54+20 批量评测（`recommender.py`、`tools/eval_ai_benchmark.py`）**：
+   - 优化 `build_prompt` 5 条硬规则与 `enforce_deterministic_constraints` 确定性护栏（拦截 `no_match` 非空套装、同槽重复与层序倒置，纠偏深色/藏青同义词误判）。
+   - 支持 `--package-dir` 直接在真实资产包上执行 54 条推荐 + 20 条采集引导评测：
+     ```powershell
+     & .\server\.venv\Scripts\python.exe .\server\tools\eval_ai_benchmark.py --package-dir .\shared-models\fullbody-2dgs-v5-final
+     ```
+4. **增强资产质量门禁（`asset_validation.py`）**：
+   - 新增焊后 `nonmanifold_edges`、`welded_boundary_loops`、`is_watertight`、UV 有效性、GLB 禁用扩展与材质检查、共线法线体表有符号穿模率（`fit_clearance`）及 `inspect_head_and_fused_pair`；输出明确区分 `automated_gate_passed` 与 `manual_visual_acceptance_required`。
+5. **最新测试基线**：`.\server\.venv\Scripts\python.exe -m unittest discover -s server/tests -v` -> **Ran 144 tests — OK (skipped=1 [Windows symlink])**。

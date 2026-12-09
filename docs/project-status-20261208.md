@@ -128,3 +128,22 @@ flowchart TD
    - **方案 3b**：用当前接口回归 + `stand-in` 作为框架验证留档，真机主流程重点展示高精 `person-001` 与多线程/多模特工程能力？
 4. **Git LFS（`shared-models/`）是否升级至 `v5`**：是否要把最新验证通过的 **`fullbody-2dgs-v5-head4k-r3`（含 4K 水密 `person-001.glb` 与修复后 `outer-001.glb`）** 及合包结果同步推上 Git LFS 并部署到共享测试后端，供 B/C 立即全员对齐？
 5. **AI 推荐与竞赛文档收口节奏**：是否今日起即要求 C 岗针对 `Q04-ai` 深色通勤 5 条偏差修改 Prompt 复测达标（≥ 95%），并确定 `competition/` 最终去 `待填-` 定稿日（建议不晚于 `12/13` 晚完成全部 Word/PPT/源码包互审）？
+
+---
+
+## 六、 2026-12-09 全仓工程审查与完善收口对照
+
+按上述决策基线推进工程加固（分支 `feat/v5-engineering-hardening`），截至 `2026-12-09` 实际完成与诚实边界如下：
+
+| 原 12/08 缺口 / 任务书项 | 2026-12-09 实际落地状态 | 实测结果与客观限制 |
+| :--- | :---: | :--- |
+| **P0-1 PR #66 衣物管线缺陷** | ✅ 已修复 | 提取 `garment_pipeline_core.py`，修复 PLY EOF/UV 焊接/有符号 SDF/同向射线/下肢分叉拟合；`reconstruction/tests` **43 项全过（skipped=1[Blender]）** |
+| **P0-2 异步重建任务与上传** | ✅ 已修复 | `bottom` 返回 422、禁止跨人物回退、`publishing` 原子锁 `409`、进程树强杀与 TTL、流式 `413` 限流、环境变量配置与 Web 取消态 |
+| **P0-3 `v5-final` 终版统一包** | ✅ 已发布 | `shared-models/fullbody-2dgs-v5-final`（7 件，LFS + `SHA256SUMS.txt`），保留 `v4` 不覆盖；`export_glb_guard` 7/7 clean，隔离 DB API 下载 SHA-256 全一致 |
+| **P1-1 全端多模特动态切换** | ✅ 已打通 | `/v1/persons` 与 `body_measurements`/`source` 打通；Web `#remotePersonBar` 与 Android `RemotePersonPickerDialog` 可动态切换，移除 `168/60` 硬编码 |
+| **P1-2 `person-002` SMPL-X 拟合** | 🟡 工程就绪（非真人完成） | `kintree_table`（`uint32` 哨兵规范化）、正侧面联合拟合与统一平面跑通实权重 **12/12（0 skipped）**；缺真人采集素材，诚实标记 `tech_verify_only` |
+| **P1-3 AI 推荐（>=95%）** | 🟢 规则与测试全过（mock + 模拟LLM） | `recommender.py` 5 条 Prompt 规则 + 确定性护栏 + 54 条推荐/20 条引导评测集；`v5-final` `mock` 评测 **54/54 (100%)**，离线 LLM 纠偏全过；线上真 Key 复测待配环境变量执行 |
+| **P1-4 资产质量门禁** | ✅ 已增强 | 非流形边、焊后破洞环、UV 异常、GLB 禁用扩展与材质、共线法线切平面穿模统计及 `--head-scan` 头扫对比；区分自动过检与人工外观验收 |
+| **P1-5 Release APK & Web E2E** | 🟡 APK+Web 完成（待真机录屏） | `arm64-v8a` Release APK（`48.38 MB`，`SHA-256 = 23a8883d...`）+ JUnit **19 类 100 项**通过；Web E2E 全 6 件 + 双人物切换 `0 error`；本机未接 Xiaomi 真机，真机录屏待补 |
+| **P1-6 自动化 CI** | ✅ 已建立 | 新增 `.github/workflows/ci.yml`（5 个 Job），YAML 校验及本地全部非 Android 命令复跑通过 |
+| **P1-7 文档与竞赛材料** | ✅ 已同步 | 同步更新全仓 Markdown、5 份竞赛 Word、2026-12-09 版 PPT 及重建并解压复验干净源码 ZIP |

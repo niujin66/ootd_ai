@@ -187,3 +187,16 @@ adb reverse --list                 # 确认映射还在（拔插后可能需要�
 
 - 仓库是公开的：个人信息、影像素材、密钥不要提交
 - `local.properties` 与 `assets/local-demo/` 均已被忽略
+
+## 2026-12-09 多模特切换与 `arm64-v8a` Release 构建更新
+
+- **远端多模特切换与离线恢复**：
+  - `CatalogApi.kt` 新增 `persons()` 解析 `/v1/persons`；`CatalogModels.kt` 新增 `RemotePerson` 与 `bodyMeasurements`、`displayName`、`source` 字段；
+  - `PersistentCatalogStore.kt` 支持在应用重启时按激活 `personId`（不再硬编码 `person-001`）离线恢复人物体测、目录与造型；
+  - `TryOnScreen.kt` 新增 `RemotePersonPickerDialog` 允许实时切换云端模特并重置跨人物穿搭状态。
+- **`arm64-v8a` Release APK 与单元测试实测**：
+  - 构建命令：`.\gradlew.bat :app:assembleRelease "-Pandroid.overridePathCheck=true" --no-daemon` -> **BUILD SUCCESSFUL**；
+  - 产出 `android/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`（`50,734,718 B` / **`48.38 MB`**，`SHA-256 = 23a8883dd6d589bc87109d9f330deb422a77cd700f2d1f5521817145f48e4205`，包内 `lib/` 确认仅含 **`arm64-v8a`**）；
+  - 全量端侧单元测试（通过 JBR `org.junit.runner.JUnitCore` 运行 Gradle 编译产物）：**19 个测试类 100 项全部通过**（`OK (100 tests)`）；
+  - `fullbody-2dgs-v5-final` 全套 7 个 GLB 端侧显存压力估算：磁盘合计 `25.20 MB`（含 `person-001.glb` 4K+2K 贴图），解压 RGBA 约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）；
+  - **待真机验证项**：本机当前未连接目标 Xiaomi 真机，Release 包真机长稳连续换衣与录屏验收待连接真机后补充执行。

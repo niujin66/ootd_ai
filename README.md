@@ -1,6 +1,24 @@
 # OOTD AI · 衣序
 
-衣序面向日常穿搭，在 Android 上展示本人的三维人物，根据场合和偏好推荐已有衣物，点击后切换独立三维上衣。
+衣序面向日常穿搭，在 Android 与 Web 端展示人物 3D 模型、分层试穿多槽位衣物，并提供基于场景与偏好的智能推荐及 360° 采集引导与异步 2DGS 重建。
+
+## 2026-12-09 全仓工程审查与最终版收口（`fullbody-2dgs-v5-final`）
+
+- **统一终版资产包 [`shared-models/fullbody-2dgs-v5-final`](shared-models/fullbody-2dgs-v5-final)**：由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，含 4K 头部与 2K 躯干贴图）与 6 件统一坐标系的精选衣物组成（`top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-001`/`outer-002`，全包 `25.20 MB`，解压 RGBA 显存约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`，`content_digest = d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`）；**完整保留 [`shared-models/fullbody-2dgs-v4`](shared-models/fullbody-2dgs-v4) 回退包不覆盖**。
+- **全端真实多模特切换**：打通 `GET /v1/persons` + `display_name` + `body_measurements` + `source` 全链路，Web（`#remotePersonBar`）与 Android（`CatalogApi.persons()` / `RemotePersonPickerDialog`）均可独立切换人物与目录，清除旧人物选中衣物、不再硬编码 `168/60`。
+- **衣物管线、异步重建与推荐可靠性**：加固 PR #66 有符号 SDF 穿模/多轴拟合与 PLY/UV 焊接；重构 `/v1/reconstruct/jobs`（`bottom` 明确拒绝返回 422、取消/发布原子锁 409 冲突、进程树清理、视频 TTL、`413` 上传限流与环境变量化）；强化 `recommender.py` 5 条硬规则与确定性护栏，在 `v5-final` 上跑通 **54 条推荐 + 20 条采集引导评测**（`mock` 模式 `100%` 命中与零违规，离线模拟 LLM 异常纠偏回归全过）。
+- **资产质量门禁与自动化 CI**：`server/asset_validation.py`、`reconstruction/mesh_weld.py`、`check_package_seams.py` 新增非流形边、焊接边界环、GLB 禁用扩展与共线法线切平面穿模检查（`v5-final` 全部衣物实测穿模率 `1.6%–11.7%`）；新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（5 个 CI Job）。
+- **最新全仓验证快照（`feat/v5-engineering-hardening`）**：
+  - 后端 `server/tests`：**144 tests OK (skipped=1 [symlink])**
+  - 重建核心 `reconstruction/tests`：**43 tests OK (skipped=1 [blender])**
+  - 第二模特 `person002/tests`：含真实 `SMPLX_NEUTRAL_2020.npz` 权重 **12/12 OK (0 skipped)**；无权重 CI 模式 **8 passed, 4 skipped**
+  - Web 前端：`npx tsc --noEmit && npm run build` 0 报错；隔离测试后端浏览器 E2E 360° 与双人物切换 **0 console errors / 0 失败请求**
+  - Android：`arm64-v8a` Release APK 编译通过（`48.38 MB` / `50,734,718 B`，`SHA-256 = 23a8883dd6d589bc87109d9f330deb422a77cd700f2d1f5521817145f48e4205`，仅含 `arm64-v8a`），JBR `JUnitCore` 全量 **19 类 100 tests OK**
+- **诚实能力边界声明**：
+  1. `person-002` 因缺少真人 360° 采集与实测数据，**仅完成真实 SMPL-X 权重的 `tech_verify_only` 工程闭环与客户端 `stand-in` 切换验证**，未完成真人第二模特交付；
+  2. 当前运行环境未配置线上大模型 API Key，54+20 批量评测实测口径为 `OOTD_AI_MODE=mock` + 离线模拟 LLM 异常纠偏回归；
+  3. 当前未连接 Xiaomi 真机，Release APK 真机实装性能与录屏待连接目标设备后补齐；
+  4. 本仓库仅公开源码与脱敏文档，个人原图/视频/API Key/未授权第三方权重（`SMPLX_NEUTRAL_2020.npz` 等）均已严格隔离排除。
 
 ## 2026-11-26 晚收口进度
 

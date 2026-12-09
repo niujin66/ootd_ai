@@ -222,3 +222,22 @@ sequenceDiagram
 4. 12/7 功能冻结，12/14 提交包复验，12/15 提交。多用户、动态体型、实时布料或 2D 试穿在首版通过后另排。
 
 具体输入、责任与复测步骤见[实施清单](implementation-plan.md)；C 在[现有总表](https://github.com/niujin66/ootd_ai/issues/1)与[验收记录](acceptance-record.md)维护实际状态。
+
+---
+
+## 9 2026-12-09 v5 终版架构与协议增量
+
+### 9.1 多模特与动态元数据契约
+- **`GET /v1/persons`**：返回远端可切换模特清单，每项含 `person_id`、`display_name`、`catalog_version`、`pose_id`、`body_measurements`（`target`/`measured` 身高/体重/胸腰臀围）与 `person_source`（严格区分 `2dgs-4k-closeup-head-graft-v5` 真实人物与 `stand-in-tech-verify` 工程测试资产）。
+- **`GET /v1/catalog?person_id=...`**：响应新增 `display_name`、`body_measurements`、每资产 `source`、`slot`（`body` / `inner_top` / `outerwear` / `bottom`）、`layer`（`0` / `1` / `2`）与 `covers_slots`。Web 与 Android 端均据此动态切换人物、重置旧人物穿搭并同步持久化。
+
+### 9.2 异步重建任务协议与资源生命周期
+- **`POST /v1/reconstruct/jobs`**：
+  - 槽位防误配：`garment` 任务暂仅支持 `inner_top` 与 `outerwear`，传入 `bottom` 直接返回 HTTP `422`；
+  - 跨人物防串用：`head` 嫁接任务强制校验目标 `person_id` 已发布身体资产，严禁隐式回退 `person-001`；
+  - 状态机：`queued` → `running` → `publishing`（不可取消原子临界区，此时取消返回 HTTP `409 Conflict`）→ `succeeded` / `failed` / `cancelled`；
+  - 进程与磁盘治理：流式校验上传体积（超限 `413`）；取消通过进程树强杀（Windows JobObject + `taskkill /T /F`）；终态自动清理工作目录并对原始上传视频设置保留期 TTL；全路径改由环境变量注入，缺 GPU 环境提前返回 `503`。
+
+### 9.3 质量门禁双口径与自动化 CI
+- `asset_validation.py` 输出明确分离 `automated_gate_passed`（格式、路径、GLB 禁用扩展、非流形边、UV 异常、共线法线体表有符号穿模比例 `fit_clearance`）与 `manual_visual_acceptance_required: true`（真人外观相似度与 360° 贴合须人工目视判定）。
+- 仓库新增 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（`server-tests`、`reconstruction-cpu-tests`、`web-build`、`android-build-and-test`、`asset-gates` 五个独立 Job），所有 GPU 重建训练与真机实拍验收均另行保留本地/隔离验收日志。

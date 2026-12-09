@@ -54,8 +54,8 @@ NAMESPACES = {
 for prefix, uri in NAMESPACES.items():
     ET.register_namespace(prefix, uri)
 
-SECTION_MARKER = "【2026-11-29 参赛收口图表与实证同步】"
-SECTION_PREFIX_SUBSTR = "参赛收口图表与实证同步】"
+SECTION_MARKER = "【2026-12-09 参赛终版实测与工程边界同步】"
+OLD_MARKERS = ("参赛收口图表与实证同步】", "参赛终版实测与工程边界同步】")
 
 
 def _qn(ns: str, tag: str) -> str:
@@ -156,7 +156,8 @@ def _strip_previous_marker_section(body: ET.Element) -> None:
     children = list(body)
     start_idx = None
     for idx, child in enumerate(children):
-        if child.tag == _qn(W_NS, "p") and SECTION_PREFIX_SUBSTR in _p_text(child):
+        txt = _p_text(child)
+        if child.tag == _qn(W_NS, "p") and any(m in txt for m in OLD_MARKERS):
             start_idx = idx
             break
     if start_idx is None:
@@ -325,40 +326,39 @@ def main() -> None:
     jobs = [
         (
             COMP_DIR / "待填-技术研究报告.docx",
-            "核心管线流程、实测消融轨迹、纹理迁移 v2 与增量补拍实证",
+            "核心管线、v5 终版实证与 2026-12-09 全仓工程加固",
             [
-                "为支撑技术评审直观核验，本节集中补入系统 V9 重建管线架构、无引导 vs App 引导 COLMAP 轨迹消融四联图、top-003 建模路线与纹理迁移 v2 实测对比，以及 11/28 新增的“采集质控门控 + 无位姿增量补拍”闭环对比。",
-                "截至 2026-11-29，A 侧已完成 V9 写实头部（head-v9-neckcut-aligned-1024.glb，3.36 MB）与躯干+长裤鞋拼装，生成 person-001_v2.glb（4.03 MB）、模板改形兜底长袖版 top-003.glb（1.08 MB，C_half=54.36 cm）及 Scan-to-Template v2 纹理迁移（2048px 轮廓 IoU=0.8105、PSNR +5.499 dB）；并在 top-003 留出 41 帧背面大缺口上验证了 13 帧无位姿 LightGlue+PnP 增量补拍：13/13 (100%) 配准，背面命中率 34.6% -> 91.1%，原清晰区漂移 0.0。",
-                "PR #50 实测分段耗时与静态预检补充：top-003 实拍+质检 17 min（3 条视频及质检 JSON），Blender 精修与合包 38 min，A 侧诊断至合包总计 71 min（未含队长侧 2DGS 训练等待）；Blender BVHTree 静态预检显示躯干最小间隙 12.05 mm（0 穿入）、下摆 7.64 mm（0 穿入），腋下/胸区间最小间隙 0.08 mm、72 个内侧顶点、最大穿入 3.08 mm（待 C 侧真机四视角核验）。",
+                "截至 2026-12-09，项目已完成 `fullbody-2dgs-v5-final` 统一资产包打包（`content_digest = d0da9e54a82a80c7af7ce024d3ba48eeed0894503d65c83f6107b46c8fb55e27`），由 4K 水密头身融合人物 `person-001.glb`（`12.21 MB`，头顶开孔归零、解剖颈部焊接、右脸贴图断层消除）与 6 件统一坐标系衣物（`top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-001`/`outer-002`，全包 `25.20 MB`，解压 RGBA 约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`）构成，并完整保留 `fullbody-2dgs-v4` 回退包。",
+                "技术加固（feat/v5-engineering-hardening）：① 修复 PR #66 衣物管线 PLY EOF、UV 拆点先焊再 Solidify、按 `inner_top`/`outerwear`/`bottom` 分区域拟合及有符号法线/同向射线穿模修复（43 项 `reconstruction/tests` 通过，1 项因本机无 Blender 跳过）；② 加固 `person-002` SMPL-X 管线，解包真实 `SMPLX_NEUTRAL_2020.npz` 并规范 `kintree_table` 无符号根哨兵 `4294967295 -> -1`，统一优化与回读测量截面并加入正侧面轮廓联合约束，实权重集成测试 `12/12` 全过（同时诚实标明缺真人采集与体测，仅完成 `tech_verify_only` 工程闭环）；③ `asset_validation.py` 与 `check_package_seams.py` 上线非流形边、GLB 禁用扩展与共线法线切平面有符号穿模检查（`v5-final` 6 件衣物深入体表占比 `1.6%–11.7%`）。",
             ],
             [
                 (fig2, "附图 1：V9 真人头部与服装三维重建全链路及止损决策流程"),
                 (fig3, "附图 2：无引导 vs App 实时引导消融实验真实 COLMAP 轨道与 2DGS 指标对比"),
-                (fig5, "附图 3：三维服装建模路线实测对比、止损诊断与 fixture-face-04 体积构成"),
+                (fig5, "附图 3：三维服装建模路线实测对比、止损诊断与体积构成"),
                 (fig7, "附图 4：端侧采集质控升级与无位姿增量补拍闭环实测对比"),
             ],
             [],
         ),
         (
             COMP_DIR / "待填-作品创新性分析报告.docx",
-            "三端协同架构图谱、引导轨迹实证、增量补拍闭环与真实大模型评测",
+            "三端协同架构、多模特切换与 2026-12-09 工程门禁实证",
             [
-                "以下四幅实证图谱分别对应本作品四大核心创新点：①「端-云-重建」闭环门禁与写实全身拼装架构；② App 12 扇区引导对 COLMAP 配准与 2DGS 新视角合成（+4.041 dB PSNR）的真实增益；③ 采集端曝光/防扭手腕门控 + AI 一键定向补拍与无位姿局部增量融合（背面命中 34.6% -> 91.1%）；④ 共享后端真实大模型（Hy4-flash）30+20 全量零违反语义交互评测。",
+                "本报告附图对应作品四大核心技术创新：端-云-重建三端协同与零禁用扩展门禁、App 12 扇区引导对 2DGS 渲染增益（`+4.041 dB`）、增量补拍无位姿局部精修（背面命中 `34.6% -> 91.1%`），以及严谨边界 AI 推荐引擎。截至 2026-12-09，已完成 Web/Android/Server 全栈 `/v1/persons` 远端多模特切换与体测动态透传、异步重建队列取消原子锁（409/413/422）及 GitHub Actions 五维自动化 CI。",
             ],
             [
                 (fig1, "附图 1：OOTD AI 端-云-重建三端协同系统架构"),
                 (fig3, "附图 2：无引导 vs App 实时引导真实 COLMAP 相机轨迹与 2DGS 渲染质量对比"),
                 (fig7, "附图 3：端侧质控升级与无位姿“增量补拍”闭环实测对比"),
-                (fig4, "附图 4：共享测试后端 30+20 AI 接口全量评测统计（Hy4-flash vs Mock）"),
+                (fig4, "附图 4：共享测试后端 30+20 AI 接口评测统计基线（2026-11-27 Hy4-flash 实测）"),
             ],
             [],
         ),
         (
             COMP_DIR / "待填-项目开发文档.docx",
-            "三端协同架构、V9 增量补拍流水线与端云可靠性闭环图谱",
+            "三端协同、异步重建治理与 2026-12-09 v5 终版工程定稿",
             [
-                "截至 2026-11-29，C 侧已部署共享测试后端（OOTD_AI_MODE=ai，Hy4-flash）并完成 30+20 真实模型全量压测（50/50 有效、0 违反）；A 侧已按合龙方案交出 fixture-face-04 三衣写实全身包（6.69 MB，4/4 clean），并在采集引导与重建端新增挂拍防遮挡、曝光/防扭手腕门控、AI 一键定向补拍（OOTD_patch_）及无位姿增量纹理优化脚本 refine_texture_with_reshoot.py。",
-                "Android 端收口（3f9a49a / 6090470）：TryOnScreen.kt 底部衣物选择区已由均分 Row 升级为 LazyRow（单件按钮固定 132dp 宽，支持 3 件及以上衣物横滑），「拉取目录」「返回首页」已收进右上角 ⋯ 下拉菜单；build.gradle.kts 已开启 ABI 过滤（11/27 双 ABI 基线瘦身至 55.80 MiB / -34.2%，11/29 进一步切换为仅打 arm64-v8a 单 ABI 以满足 < 40 MB 目标）。",
+                "截至 2026-12-09：资产侧发布 `fullbody-2dgs-v5-final`（7 件，LFS + `SHA256SUMS.txt`）并保留 `v4`；服务端落地 `/v1/persons` 体测元数据、`/v1/reconstruct/jobs` 原子取消锁（`publishing` 阶段冲突返回 `409`）、进程树终止（JobObject + `taskkill /T /F`）、原始视频 TTL、流式上传 `413` 限流、`bottom` 槽位明确拒绝 `422` 与跨人物严格隔离。",
+                "端侧与 CI 定稿：Web（`#remotePersonBar`）与 Android（`CatalogApi.persons()` / `RemotePersonPickerDialog`）均落地多模特切换与跨人物选中清理；Android 成功产出 `arm64-v8a` Release APK（`48.38 MB` / `50,734,718 B`，`SHA-256 = 23a8883dd6d589bc87109d9f330deb422a77cd700f2d1f5521817145f48e4205`，仅含单一 `arm64-v8a` ABI）；仓库新增 `.github/workflows/ci.yml` 覆盖服务端/CPU 几何/Web/Android/资产五路自动化检查。",
             ],
             [
                 (fig1, "附图 1：OOTD AI 端-云-重建三端协同系统架构"),
@@ -370,43 +370,43 @@ def main() -> None:
                 (
                     "实际联网结果待测",
                     "实际联网结果待测。",
-                    "已于 2026-11-27 在 C 侧共享测试后端接入真实大模型（Hy4-flash）完成 30+20 全量评测，有效率 100% 且条件违反 0 条（见测试文档表 C/D/E）。",
+                    "已于 2026-11-27 在 C 侧共享测试后端接入真实大模型（Hy4-flash）完成 30+20 全量评测（50/50 有效、0 违反，见表 C/D/E）；2026-12-09 进一步将评测集扩至 54+20 并在 v5-final 上完成 mock 全量与离线模拟 LLM 纠偏验证。",
                 ),
             ],
         ),
         (
             COMP_DIR / "待填-项目测试文档.docx",
-            "可视化评测统计图、增量补拍定量实测与端云可靠性基线（修订 0.6）",
+            "2026-12-09 全量自动化回归、Web E2E、Release 校验与诚实边界汇总",
             [
-                "说明：本节完整保留上方表 C / 表 D / 表 E 真实大模型（Hy4-flash）实测数据，并补入量化可视化图表与截至 11/29 的全量自动化测试、APK 瘦身及真机性能基线结论：",
-                "• 全量自动化基线：2026-11-29 本机复跑后端 server/tests 105 项（104 通过、1 Windows 符号链接跳过、0 失败）与 Android JUnitCore 14 类 83 项全通过（:app:assembleDebug 通过）；重建 reconstruction/tests 3 项沿用 11/28 基线通过记录（本机当前 venv 缺 cv2/trimesh 或 PIL _imaging DLL 受限未重跑）。",
-                "• APK 瘦身与真机性能基线（docs/evidence/apk-slimming-1127/README.md，Xiaomi 17 Pro）：基于本地完整构建基线 84.84 MiB（88,958,052 B），保留 arm64-v8a + x86_64 后瘦身至 55.80 MiB（58,511,819 B，-34.2%，内置降级素材完整保留）；冷启动 5 次中位 363 ms（354–386 ms）；连续换衣 20 次 PSS 273 MiB / VmHWM 462 MiB，无 OOM、无崩溃。11/29 提交 6090470 进一步改为仅打包 arm64-v8a（本机含合成兜底包构建为 37.29 MiB / 39.10 MB）；release+R8 与多轮内存泄漏趋势采样尚未执行，如实记为待测。",
-                "• 增量补拍大缺口实测（2026-11-28）：top-003 留出 41 帧背面后，13 帧无位姿自动抠图补拍 100% 配准，背面命中 34.6% -> 91.1%（status=ok），新填补 97,862 纹素，原清晰区漂移 0.0。",
-                "• 03b 双签闭合与 fixture-face-04 门禁就绪（2026-11-27/28）：person-001_v2 (4.03 MB) + 三衣合计 6.691 MB，export_glb_guard.py check 4/4 clean；导入时须显式加 --expected-garments 3（top-003 腋下 0.08 mm 静态间隙待 C 真机四视角核验）。",
+                "说明：本节保留上方表 C / 表 D / 表 E（2026-11-27 Hy4-flash 真实大模型 `30+20` 评测原值），并同步 2026-12-09 `feat/v5-engineering-hardening` 分支最终实测结果与诚实能力边界：",
+                "• 全仓自动化测试全量基线：服务端 `server/tests` 144 项（143 通过、1 Windows 符号链接跳过）；重建核心 `reconstruction/tests` 43 项（42 通过、1 无 Blender 跳过）；`person002/tests` 实权重 12/12 全过（0 跳过）；Android `:app:assembleRelease` 成功（48.38 MB 单 ABI `arm64-v8a`）且 19 类 100 项 `JUnitCore` 单元测试全过；Web `tsc --noEmit && vite build` 0 报错。",
+                "• AI 54+20 评测（`v5-final`）：新增 `recommender.py` 5 条硬规则与确定性护栏；因本机未配置线上大模型 Key，本次实跑 `OOTD_AI_MODE=mock` 54/54 (100%) + 20/20 (100%) 及 `test_recommender.py` 离线模拟 LLM 异常纠偏回归全过（线上真模型待配凭据以 `--mode ai` 复测）。",
+                "• 质量门禁与 Web E2E：对 `v5-final` 执行 `export_glb_guard`（7/7 clean）、`validate_asset_package --expected-garments 6`（exit 0）及共线法线切平面穿模统计（6 件衣物 `1.6%–11.7%`）；浏览器端到端完成 6 件叠穿、360° 视角与 `person-001`（168/60）↔ `person-002` Stand-in（175/66）切换验证，0 console error、0 失败请求。",
+                "• 诚实保留项（未宣称完成）：① 本机当前未连接 Xiaomi 真机，`arm64-v8a` Release APK 真机实装性能与录屏待连接目标设备补测；② `person-002` 缺真人多视角采集与真实体测，当前仅完成 SMPL-X 实权重 `tech_verify_only` 工程验证与 `stand-in` 切换验证；③ 严格 `--seam-gate` 下 `v5-final` 的 `person-001`/`top`/`bottom` 历史扫描/壳网格仍存留待迭代非流形边或未闭合接缝告警，已在报告中分离标注 `automated_gate_passed` 与 `manual_visual_acceptance_required`。",
             ],
             [
-                (fig4, "附图 1：共享测试后端 Hy4-flash 真实模型 vs Mock 基线 30+20 评测统计图"),
+                (fig4, "附图 1：共享测试后端 Hy4-flash 真实模型 vs Mock 基线评测统计图"),
                 (fig7, "附图 2：端侧质控升级与 top-003 无位姿增量补拍实测效果对比"),
-                (fig6, "附图 3：端-云可靠性防护链与全量自动化测试基线（后端 105 / 重建 3 / Android 83）"),
+                (fig6, "附图 3：端-云可靠性防护链与全量自动化测试基线（后端 144 / 重建 43+12 / Android 100）"),
             ],
             [
                 (
                     "03b 两衣外观与切换中断后的真机独立验收待补",
                     "03b 两衣外观与切换中断后的真机独立验收待补。",
-                    "03b 两衣四视角已于 2026-11-27 由 A 侧（11/24）与 C 侧（11/27）双签正式闭合通过；切换中断及 fixture-face-04 三衣真机验收随冻结节点收口。",
+                    "03b 两衣四视角已由 A 侧与 C 侧双签闭合；截至 2026-12-09 已完成 fullbody-2dgs-v5-final Web E2E 360° 与双人物切换验证，arm64 Release 真机复测随最终交接设备完成。",
                 ),
             ],
         ),
         (
             COMP_DIR / "待填-AI辅助编程交互记录文档.docx",
-            "11 月 27–28 日收口协同记录：图谱生成、增量补拍闭环与文档同步",
+            "2026-12-09 全仓工程审查、多模特链路与质量门禁协同记录",
             [
-                "4. 从零实现零重依赖高清图谱生成与 OOXML 无损回填：团队协同 AI 编写纯 Pillow/NumPy 双倍超采样绘图工具读取真实 COLMAP 位姿、PR #49 实测统计、Issue #13 几何度量及 11/28 增量补拍对比实测生成 7 张脱敏高清配图，并以标准 OOXML 节点方式幂等写入五份参赛文档（严格保护原有页眉页脚及 PR #49 表 C/D/E 表格）。",
-                "5. 端侧-重建闭环联动：AI 辅助设计“衣架挂拍 + 曝光/逆光/视差门控 + 三色扇区 + AI 一键定向补拍 -> SuperPoint+LightGlue+PnP 无位姿融合”完整闭环，全链路新增单测全部实跑通过。",
+                "4. 全仓审查与 P0/P1 逐项加固（2026-12-08 至 2026-12-09）：协同 AI 完成 8 阶段系统性修复——包含 PR #66 点云/程序化衣物管线重构（`garment_pipeline_core.py`）、异步重建任务取消原子锁与 413 限流、`fullbody-2dgs-v5-final` 终版包统一发布、Server/Web/Android 全栈 `/v1/persons` 切换、SMPL-X `kintree_table` 哨兵规范化与正侧面优化、AI 54+20 护栏、共线法线切平面穿模门禁及 5 路 GitHub Actions CI。",
+                "5. 诚实口径与验证约束：全过程坚持实测证据优先，明确区分 `tech_verify_only`/`stand-in` 与真人第二模特、`mock` 与真模型评测、`arm64-v8a` Release 编译与真机实装验收，每项修复均配套独立提交与完整自动化测试回归。",
             ],
             [
-                (fig4, "附图 1：AI 辅助生成的 30+20 接口评测统计可视化图"),
-                (fig5, "附图 2：AI 辅助诊断后的建模路线对比与止损交付体量图"),
+                (fig4, "附图 1：AI 辅助生成的接口评测统计可视化图"),
+                (fig5, "附图 2：AI 辅助诊断后的建模路线对比与交付体量图"),
                 (fig7, "附图 3：AI 辅助实现的采集质控升级与增量补拍闭环对比图"),
             ],
             [],
