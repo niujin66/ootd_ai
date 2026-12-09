@@ -64,6 +64,16 @@ class CatalogApi(
         }
     }
 
+    /** GET /v1/persons */
+    fun persons(): List<RemotePerson> {
+        val conn = open("/v1/persons", "GET")
+        try {
+            return CatalogParser.parsePersons(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** GET /v1/catalog?person_id= */
     fun catalog(personId: String): RemoteCatalog {
         val conn = open("/v1/catalog?person_id=${java.net.URLEncoder.encode(personId, "UTF-8")}", "GET")

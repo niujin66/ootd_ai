@@ -6,6 +6,7 @@ export interface CatalogAsset {
   assetId: string;
   assetType: "person" | "garment";
   displayName: string;
+  assetSource?: string;
   tags: string[];
   available: boolean;
   slot: string;
@@ -19,15 +20,48 @@ export interface CatalogAsset {
   fitOffset?: FitOffset;
 }
 
+export interface BodyMeasurementsPayload {
+  measured?: {
+    height_cm?: number;
+    height_mm?: number;
+    weight_kg?: number;
+    chest_cm?: number;
+    waist_cm?: number;
+    hip_cm?: number;
+  };
+  target?: {
+    height_cm?: number;
+    height_mm?: number;
+    weight_kg?: number;
+  };
+  height_cm?: number;
+  height_mm?: number;
+  weight_kg?: number;
+}
+
+export interface RemotePersonSummary {
+  personId: string;
+  displayName: string;
+  catalogVersion: string;
+  poseId: string;
+  publishedAt: string;
+  garmentCount: number;
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+  personSource: string;
+}
+
 export interface ActiveCatalog {
   source: "local" | "remote";
   baseUrl: string;
   token: string;
   personId: string;
+  personDisplayName: string;
   catalogVersion: string;
   poseId: string;
-  bodyHeightCm: number;
-  bodyWeightKg: number;
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+  bodyMeasurements?: BodyMeasurementsPayload;
   person: CatalogAsset;
   garments: CatalogAsset[];
 }
@@ -72,6 +106,7 @@ export interface ServerConfig {
   mode: "local" | "remote";
   baseUrl: string;
   token: string;
+  personId?: string;
 }
 
 const SERVER_CFG_KEY = "ootd_web_server_cfg_v1";
@@ -375,18 +410,39 @@ export function resolveRemoteAssetUrl(baseUrl: string, assetUrl: string): string
   return `${cleanBase}${cleanPath}`;
 }
 
+function parseHeightCmAndWeightKg(bm?: BodyMeasurementsPayload): {
+  bodyHeightCm: number | null;
+  bodyWeightKg: number | null;
+} {
+  if (!bm) return { bodyHeightCm: null, bodyWeightKg: null };
+  const rawHeightCm =
+    bm.measured?.height_cm ??
+    bm.target?.height_cm ??
+    bm.height_cm ??
+    (bm.measured?.height_mm !== undefined ? bm.measured.height_mm / 10 : undefined) ??
+    (bm.target?.height_mm !== undefined ? bm.target.height_mm / 10 : undefined) ??
+    (bm.height_mm !== undefined ? bm.height_mm / 10 : undefined);
+  const rawWeightKg = bm.measured?.weight_kg ?? bm.target?.weight_kg ?? bm.weight_kg;
+  return {
+    bodyHeightCm: typeof rawHeightCm === "number" && Number.isFinite(rawHeightCm) ? rawHeightCm : null,
+    bodyWeightKg: typeof rawWeightKg === "number" && Number.isFinite(rawWeightKg) ? rawWeightKg : null,
+  };
+}
+
 export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
   const resp = await fetch("/demo-assets/manifest.json", { cache: "no-store" });
   if (!resp.ok) throw new Error(`内置示范清单加载失败（HTTP ${resp.status}）`);
   const data = (await resp.json()) as {
     person_id: string;
+    person_display_name?: string;
     catalog_version: string;
     pose_id: string;
-    body_measurements?: { target?: { height_cm?: number; weight_kg?: number } };
+    body_measurements?: BodyMeasurementsPayload;
     assets: Array<{
       asset_id: string;
       asset_type: "person" | "garment";
       relative_file: string;
+      source?: string;
       display_name?: string;
       tags?: string[];
       available?: boolean;
@@ -400,6 +456,7 @@ export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
     assetId: a.asset_id,
     assetType: a.asset_type,
     displayName: a.display_name || a.asset_id,
+    assetSource: a.source,
     tags: a.tags || [],
     available: a.available ?? true,
     slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
@@ -410,19 +467,56 @@ export async function fetchLocalCatalog(): Promise<ActiveCatalog> {
 
   const person = mapped.find((x) => x.assetType === "person");
   if (!person) throw new Error("本地清单缺少 person 资产");
+  const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(data.body_measurements);
 
   return {
     source: "local",
     baseUrl: "",
     token: "",
     personId: data.person_id,
+    personDisplayName: data.person_display_name || person.displayName || data.person_id,
     catalogVersion: data.catalog_version,
     poseId: data.pose_id || "standing-001",
-    bodyHeightCm: data.body_measurements?.target?.height_cm ?? 168,
-    bodyWeightKg: data.body_measurements?.target?.weight_kg ?? 60,
+    bodyHeightCm,
+    bodyWeightKg,
+    bodyMeasurements: data.body_measurements,
     person,
     garments: mapped.filter((x) => x.assetType === "garment" && x.available),
   };
+}
+
+export async function fetchRemotePersons(baseUrl: string, token: string): Promise<RemotePersonSummary[]> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/v1/persons`;
+  const resp = await fetch(url, { headers: buildHeaders(token) });
+  if (!resp.ok) {
+    throw new Error(`拉取云端模特列表失败（HTTP ${resp.status}）`);
+  }
+  const data = (await resp.json()) as {
+    persons?: Array<{
+      person_id: string;
+      display_name?: string;
+      catalog_version: string;
+      pose_id?: string;
+      published_at?: string;
+      garment_count?: number;
+      body_measurements?: BodyMeasurementsPayload;
+      person_source?: string;
+    }>;
+  };
+  return (data.persons || []).map((p) => {
+    const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(p.body_measurements);
+    return {
+      personId: p.person_id,
+      displayName: p.display_name || p.person_id,
+      catalogVersion: p.catalog_version,
+      poseId: p.pose_id || "standing-001",
+      publishedAt: p.published_at || "",
+      garmentCount: p.garment_count ?? 0,
+      bodyHeightCm,
+      bodyWeightKg,
+      personSource: p.person_source || "",
+    };
+  });
 }
 
 export async function fetchRemoteCatalog(baseUrl: string, token: string, personId = "person-001"): Promise<ActiveCatalog> {
@@ -440,12 +534,15 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
   }
   const data = (await resp.json()) as {
     person_id: string;
+    display_name?: string;
     catalog_version: string;
     pose_id: string;
+    body_measurements?: BodyMeasurementsPayload;
     assets: Array<{
       asset_id: string;
       asset_type: "person" | "garment";
       display_name?: string;
+      source?: string;
       tags?: string[];
       available?: boolean;
       slot?: string;
@@ -460,6 +557,7 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
     assetId: a.asset_id,
     assetType: a.asset_type,
     displayName: a.display_name || a.asset_id,
+    assetSource: a.source,
     tags: a.tags || [],
     available: a.available ?? true,
     slot: a.slot || (a.asset_type === "person" ? "body" : "inner_top"),
@@ -471,16 +569,19 @@ export async function fetchRemoteCatalog(baseUrl: string, token: string, personI
 
   const person = mapped.find((x) => x.assetType === "person");
   if (!person) throw new Error("远端目录缺少 person 资产");
+  const { bodyHeightCm, bodyWeightKg } = parseHeightCmAndWeightKg(data.body_measurements);
 
   return {
     source: "remote",
     baseUrl,
     token,
     personId: data.person_id,
+    personDisplayName: data.display_name || person.displayName || data.person_id,
     catalogVersion: data.catalog_version,
     poseId: data.pose_id || "standing-001",
-    bodyHeightCm: 168,
-    bodyWeightKg: 60,
+    bodyHeightCm,
+    bodyWeightKg,
+    bodyMeasurements: data.body_measurements,
     person,
     garments: mapped.filter((x) => x.assetType === "garment" && x.available),
   };

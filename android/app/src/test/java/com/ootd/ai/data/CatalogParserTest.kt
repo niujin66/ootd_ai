@@ -224,6 +224,62 @@ class CatalogParserTest {
         assertEquals("Bearer tok", headers["Authorization"])
     }
 
+    @Test
+    fun `parsePersons 与多模特体测字段解析正常`() {
+        val personsJson = """
+            {
+              "persons": [
+                {
+                  "person_id": "person-001",
+                  "display_name": "标准模特 A",
+                  "catalog_version": "fullbody-2dgs-v5-final",
+                  "pose_id": "standing-001",
+                  "garment_count": 6,
+                  "person_source": "2dgs-4k",
+                  "body_measurements": {"measured": {"height_cm": 168.0, "weight_kg": 60.0}}
+                },
+                {
+                  "person_id": "person-002",
+                  "display_name": "高挑模特 B",
+                  "catalog_version": "p2-v1",
+                  "pose_id": "standing-001",
+                  "garment_count": 4,
+                  "person_source": "smplx-fit",
+                  "body_measurements": {"measured": {"height_mm": 1785.0, "weight_kg": 68.5}}
+                }
+              ]
+            }
+        """.trimIndent()
+        val list = CatalogParser.parsePersons(personsJson)
+        assertEquals(2, list.size)
+        assertEquals("高挑模特 B", list[1].displayName)
+        assertEquals(178.5, list[1].bodyHeightCm!!, 0.01)
+        assertEquals(68.5, list[1].bodyWeightKg!!, 0.01)
+        assertEquals("smplx-fit", list[1].personSource)
+
+        val catJson = """
+            {
+              "person_id": "person-002",
+              "display_name": "高挑模特 B",
+              "catalog_version": "p2-v1",
+              "pose_id": "standing-001",
+              "body_measurements": {"measured": {"height_cm": 178.5, "weight_kg": 68.5}},
+              "assets": [
+                {
+                  "asset_id": "person-002", "asset_type": "person", "display_name": "高挑模特 B",
+                  "source": "smplx-fit", "tags": [], "available": true,
+                  "asset_url": "/v1/assets/person-002/p2-v1/person-002",
+                  "size_bytes": 419572, "sha256": "$goodSha"
+                }
+              ]
+            }
+        """.trimIndent()
+        val cat = CatalogParser.parseCatalog(catJson)
+        assertEquals("高挑模特 B", cat.displayName)
+        assertEquals(178.5, cat.bodyHeightCm!!, 0.01)
+        assertEquals("smplx-fit", cat.person?.source)
+    }
+
     private fun assertRejected(block: () -> Unit) {
         var threw = false
         try {

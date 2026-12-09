@@ -93,6 +93,13 @@
           <div class="panel-scroll">
             <!-- Tab 1: 试衣间（顶部当前造型 3 槽位条 + 全部单品网格） -->
             <section id="tab-layers" class="tab-panel" role="tabpanel">
+              <div id="remotePersonBar" class="remote-person-bar" hidden>
+                <div class="remote-person-head">
+                  <span class="remote-person-badge">云端模特</span>
+                  <span id="remotePersonSpecs" class="muted-note"></span>
+                </div>
+                <select id="remotePersonSelect" class="remote-person-select" aria-label="切换云端试衣模特"></select>
+              </div>
               <div class="section-head">
                 <h2>当前造型</h2>
                 <span id="outfitCountNote" class="muted-note">已搭 3 件</span>

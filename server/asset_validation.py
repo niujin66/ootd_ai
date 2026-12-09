@@ -32,7 +32,7 @@ REQUIRED_MANIFEST_FIELDS = (
     "pose_id",
     "assets",
 )
-OPTIONAL_MANIFEST_FIELDS = ("body_measurements",)
+OPTIONAL_MANIFEST_FIELDS = ("body_measurements", "person_display_name")
 REQUIRED_ASSET_FIELDS = ("asset_type", "asset_id", "relative_file", "source")
 GARMENT_REQUIRED_FIELDS = ("display_name", "available")
 GARMENT_OPTIONAL_FIELDS = ("tags", "slot", "layer", "covers_slots")

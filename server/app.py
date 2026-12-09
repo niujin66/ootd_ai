@@ -324,13 +324,22 @@ def create_app(
         version = db.get_current_version(conn, person_id)
         if version is None:
             raise HTTPException(404, f"人物不存在或未发布：{person_id}")
+        rows = db.get_assets(conn, person_id, version["catalog_version"])
+        person_row = next((r for r in rows if r["asset_type"] == "person"), None)
+        ver_display = (version["display_name"] if "display_name" in version.keys() else "") or ""
+        asset_display = (person_row["display_name"] if person_row is not None else None) or ""
+        display_name = ver_display.strip() or asset_display.strip() or person_id
+        body_measurements = db.parse_measurements_json(
+            version["body_measurements"] if "body_measurements" in version.keys() else "{}"
+        )
         assets = []
-        for row in db.get_assets(conn, person_id, version["catalog_version"]):
+        for row in rows:
             assets.append(
                 {
                     "asset_id": row["asset_id"],
                     "asset_type": row["asset_type"],
                     "display_name": row["display_name"],
+                    "source": row["source"] or "",
                     "tags": json.loads(row["tags"]),
                     "available": bool(row["available"]),
                     "slot": row["slot"],
@@ -345,8 +354,10 @@ def create_app(
             )
         return {
             "person_id": person_id,
+            "display_name": display_name,
             "catalog_version": version["catalog_version"],
             "pose_id": version["pose_id"],
+            "body_measurements": body_measurements,
             "assets": assets,
         }
 

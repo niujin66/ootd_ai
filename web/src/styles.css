@@ -1705,3 +1705,41 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* 云端多模特切换栏（与本地自定义人台清晰区分） */
+.remote-person-bar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+}
+
+.remote-person-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.remote-person-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(31, 122, 77, 0.12);
+  color: var(--jade);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.remote-person-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+}

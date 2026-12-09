@@ -20,7 +20,10 @@ data class ActiveAssets(
     val catalogVersion: String,
     val poseId: String,
     val personPath: String?,
-    val garments: List<GarmentOption>
+    val garments: List<GarmentOption>,
+    val personDisplayName: String = personId,
+    val bodyHeightCm: Double? = null,
+    val bodyWeightKg: Double? = null
 )
 
 /** 远端已下载的包 → 界面用的形状。 */
@@ -41,5 +44,8 @@ fun RemotePackage.toActiveAssets(): ActiveAssets = ActiveAssets(
                 coversSlots = asset.coversSlots
             )
         }
-    }
+    },
+    personDisplayName = catalog.displayName,
+    bodyHeightCm = catalog.bodyHeightCm,
+    bodyWeightKg = catalog.bodyWeightKg
 )

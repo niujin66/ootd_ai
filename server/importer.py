@@ -144,11 +144,31 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
         created_destination = True
 
         published_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        person_entry = next(
+            (a for a in manifest["assets"] if a.get("asset_type") == "person"),
+            {},
+        )
+        person_display_name = (
+            str(manifest.get("person_display_name") or person_entry.get("display_name") or person_id).strip()
+            or person_id
+        )
+        body_meas = manifest.get("body_measurements")
+        body_meas_json = json.dumps(body_meas if isinstance(body_meas, dict) else {}, ensure_ascii=False)
         conn.execute(
             "INSERT INTO catalog_versions"
-            " (person_id, catalog_version, pose_id, content_digest, storage_dir, published_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (person_id, catalog_version, pose_id, digest, str(destination), published_at),
+            " (person_id, catalog_version, pose_id, content_digest, storage_dir, published_at,"
+            "  display_name, body_measurements)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                person_id,
+                catalog_version,
+                pose_id,
+                digest,
+                str(destination),
+                published_at,
+                person_display_name,
+                body_meas_json,
+            ),
         )
         for record in report.assets:
             if not record.get("sha256"):
@@ -268,6 +288,8 @@ def _finalize_version_tx(
     new_version: str,
     pose_id: str,
     next_records: list[dict],
+    display_name: str = "",
+    body_measurements_json: str = "{}",
 ) -> None:
     manifest_assets = []
     for rec in next_records:
@@ -277,6 +299,8 @@ def _finalize_version_tx(
             "relative_file": rec["relative_file"],
             "source": rec["source"],
         }
+        if rec.get("display_name") and rec["asset_type"] == "person":
+            entry["display_name"] = rec["display_name"]
         if rec["asset_type"] == "garment":
             entry.update(
                 {
@@ -290,6 +314,13 @@ def _finalize_version_tx(
             )
         manifest_assets.append(entry)
 
+    try:
+        parsed_meas = json.loads(body_measurements_json or "{}")
+        if not isinstance(parsed_meas, dict):
+            parsed_meas = {}
+    except Exception:
+        parsed_meas = {}
+
     manifest_obj = {
         "schema_version": SUPPORTED_SCHEMA_VERSION,
         "person_id": pid,
@@ -297,6 +328,10 @@ def _finalize_version_tx(
         "pose_id": pose_id,
         "assets": manifest_assets,
     }
+    if display_name.strip():
+        manifest_obj["person_display_name"] = display_name.strip()
+    if parsed_meas:
+        manifest_obj["body_measurements"] = parsed_meas
     (staging / "manifest.json").write_text(
         json.dumps(manifest_obj, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -315,9 +350,19 @@ def _finalize_version_tx(
     published_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     conn.execute(
         "INSERT INTO catalog_versions"
-        " (person_id, catalog_version, pose_id, content_digest, storage_dir, published_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (pid, new_version, pose_id, content_digest, str(destination), published_at),
+        " (person_id, catalog_version, pose_id, content_digest, storage_dir, published_at,"
+        "  display_name, body_measurements)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            pid,
+            new_version,
+            pose_id,
+            content_digest,
+            str(destination),
+            published_at,
+            display_name.strip() or pid,
+            json.dumps(parsed_meas, ensure_ascii=False),
+        ),
     )
     for rec in next_records:
         conn.execute(
@@ -428,7 +473,25 @@ def publish_uploaded_asset(
         }
         next_records.append(new_records_item)
 
-        _finalize_version_tx(conn, staging, destination, pid, new_version, pose_id, next_records)
+        prev_display = (
+            (cur_ver["display_name"] if cur_ver and "display_name" in cur_ver.keys() else "") or ""
+        )
+        prev_meas = (
+            (cur_ver["body_measurements"] if cur_ver and "body_measurements" in cur_ver.keys() else "{}")
+            or "{}"
+        )
+        eff_display = clean_name if asset_type == "person" else (prev_display or pid)
+        _finalize_version_tx(
+            conn,
+            staging,
+            destination,
+            pid,
+            new_version,
+            pose_id,
+            next_records,
+            display_name=eff_display,
+            body_measurements_json=prev_meas,
+        )
         staging = None
         created_destination = True
     except Exception:
@@ -488,7 +551,24 @@ def delete_published_garment(
 
         pose_id = cur_ver["pose_id"]
         next_records = _copy_existing_assets(existing_rows, cur_ver["storage_dir"], staging, aid)
-        _finalize_version_tx(conn, staging, destination, pid, new_version, pose_id, next_records)
+        prev_display = (
+            (cur_ver["display_name"] if "display_name" in cur_ver.keys() else "") or pid
+        )
+        prev_meas = (
+            (cur_ver["body_measurements"] if "body_measurements" in cur_ver.keys() else "{}")
+            or "{}"
+        )
+        _finalize_version_tx(
+            conn,
+            staging,
+            destination,
+            pid,
+            new_version,
+            pose_id,
+            next_records,
+            display_name=prev_display,
+            body_measurements_json=prev_meas,
+        )
         staging = None
         created_destination = True
     except Exception:

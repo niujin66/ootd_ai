@@ -85,8 +85,11 @@ class PersistentCatalogStore internal constructor(private val root: File) {
         val json = JSONObject().apply {
             put("schema", MANIFEST_SCHEMA)
             put("person_id", catalog.personId)
+            put("display_name", catalog.displayName)
             put("catalog_version", catalog.catalogVersion)
             put("pose_id", catalog.poseId)
+            catalog.bodyHeightCm?.let { put("body_height_cm", it) }
+            catalog.bodyWeightKg?.let { put("body_weight_kg", it) }
             put("saved_at", System.currentTimeMillis())
             put(
                 "assets",
@@ -105,6 +108,7 @@ class PersistentCatalogStore internal constructor(private val root: File) {
                                 put("slot", a.slot)
                                 put("layer", a.layer)
                                 put("covers_slots", JSONArray(a.coversSlots))
+                                put("source", a.source)
                             }
                         )
                     }
@@ -176,7 +180,8 @@ class PersistentCatalogStore internal constructor(private val root: File) {
                             sha256 = item.optString("sha256").lowercase(),
                             slot = slot,
                             layer = layer,
-                            coversSlots = coversSlots
+                            coversSlots = coversSlots,
+                            source = item.optString("source").orEmpty()
                         )
                     )
                 }
@@ -185,11 +190,24 @@ class PersistentCatalogStore internal constructor(private val root: File) {
             // 没有人物就没法开场景，这份快照不算可恢复
             if (assets.none { it.assetType == "person" }) return null
 
+            val resolvedPid = root.optString("person_id").ifBlank { personId }
+            val hCm = if (root.has("body_height_cm") && !root.isNull("body_height_cm")) {
+                root.optDouble("body_height_cm").takeIf { !it.isNaN() && it > 0.0 }
+            } else null
+            val wKg = if (root.has("body_weight_cm") && !root.isNull("body_weight_cm")) {
+                root.optDouble("body_weight_cm").takeIf { !it.isNaN() && it > 0.0 }
+            } else if (root.has("body_weight_kg") && !root.isNull("body_weight_kg")) {
+                root.optDouble("body_weight_kg").takeIf { !it.isNaN() && it > 0.0 }
+            } else null
+
             RemoteCatalog(
-                personId = root.optString("person_id").ifBlank { personId },
+                personId = resolvedPid,
                 catalogVersion = root.optString("catalog_version").ifBlank { catalogVersion },
                 poseId = root.optString("pose_id"),
-                assets = assets
+                assets = assets,
+                displayName = root.optString("display_name").ifBlank { resolvedPid },
+                bodyHeightCm = hCm,
+                bodyWeightKg = wKg
             )
         }.getOrNull()
     }
