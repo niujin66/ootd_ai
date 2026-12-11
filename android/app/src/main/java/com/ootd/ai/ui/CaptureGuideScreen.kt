@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
@@ -113,6 +114,8 @@ import com.ootd.ai.capture.RotationSensorBridge
 import com.ootd.ai.capture.SectorQuality
 import com.ootd.ai.capture.TargetedReshootPlan
 import com.ootd.ai.capture.TrafficLight
+import com.ootd.ai.data.RemotePerson
+import com.ootd.ai.ui.components.ReconstructUploadCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -139,6 +142,9 @@ import kotlin.math.sin
 @Composable
 fun CaptureGuideScreen(
     onBack: () -> Unit,
+    availablePersons: List<RemotePerson> = emptyList(),
+    initialPersonId: String = "person-001",
+    onReconstructSucceeded: (personId: String, publishedAssetId: String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -544,6 +550,10 @@ fun CaptureGuideScreen(
                         reshootPlan = reshootPlan,
                         savedVideoUri = savedVideoUri,
                         recordError = recordError,
+                        initialReconstructMode = if (prepConfig.targetType == CaptureTargetType.HEAD) "head" else "garment",
+                        availablePersons = availablePersons,
+                        initialPersonId = initialPersonId,
+                        onReconstructSucceeded = { pid, aid, _ -> onReconstructSucceeded(pid, aid) },
                         onSpeakResult = {
                             val text = buildString {
                                 append(resp.guide.summary)
@@ -1538,6 +1548,10 @@ private fun CaptureResultContent(
     reshootPlan: TargetedReshootPlan,
     savedVideoUri: String?,
     recordError: String?,
+    initialReconstructMode: String,
+    availablePersons: List<RemotePerson>,
+    initialPersonId: String,
+    onReconstructSucceeded: (personId: String, publishedAssetId: String?, catalogVersion: String?) -> Unit,
     onSpeakResult: () -> Unit,
     onRetakeMissingArcs: () -> Unit,
     onStartFullRetake: () -> Unit,
@@ -1610,6 +1624,13 @@ private fun CaptureResultContent(
                 text = "录像已保存到相册：$savedVideoUri",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ReconstructUploadCard(
+                videoUri = Uri.parse(savedVideoUri),
+                initialMode = initialReconstructMode,
+                availablePersons = availablePersons,
+                initialPersonId = initialPersonId,
+                onJobSucceeded = onReconstructSucceeded
             )
         }
         if (recordError != null) {
