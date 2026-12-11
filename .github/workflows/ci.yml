@@ -44,10 +44,16 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+      - name: Install Open3D system runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1
       - name: Install CPU geometry & pipeline dependencies
         run: |
           python -m pip install --upgrade pip
           pip install numpy scipy trimesh pillow opencv-python-headless open3d rtree networkx
+      - name: Verify Open3D import
+        run: python -c "import open3d as o3d; print(o3d.__version__)"
       - name: Run person-002 unit tests (weight-optional mode)
         run: |
           OOTD_SMPLX_NPZ="" python -m unittest discover -s reconstruction/person002/tests -v
