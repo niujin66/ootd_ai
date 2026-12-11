@@ -46,8 +46,14 @@ class EvalBenchmarkTests(unittest.TestCase):
 
     def test_v5_final_package_benchmark_passes(self):
         v5_dir = Path(__file__).resolve().parents[2] / "shared-models" / "fullbody-2dgs-v5-final"
-        if not (v5_dir / "manifest.json").is_file():
-            self.skipTest("fullbody-2dgs-v5-final not present")
+        person_glb = v5_dir / "person-001.glb"
+        if (
+            not (v5_dir / "manifest.json").is_file()
+            or not person_glb.is_file()
+            or person_glb.stat().st_size < 1024
+            or person_glb.read_bytes()[:4] != b"glTF"
+        ):
+            self.skipTest("fullbody-2dgs-v5-final GLB is not materialized (Git LFS pointer)")
         report = run_benchmark(package_dir=v5_dir)
         rs = report["recommendations_summary"]
         self.assertEqual(rs["total"], 54)

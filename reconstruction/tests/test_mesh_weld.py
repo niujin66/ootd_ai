@@ -123,7 +123,7 @@ class TestGlbCli(unittest.TestCase):
 
     def test_cli_on_shared_model_if_present(self):
         glb = RECON.parent / "shared-models" / "fullbody-2dgs-v4" / "outer-001.glb"
-        if not glb.exists():
+        if not glb.is_file() or glb.stat().st_size < 1024 or glb.read_bytes()[:4] != b"glTF":
             self.skipTest("shared-models 未拉取（git lfs pull）")
         V, F = gather_glb_mesh(glb)
         self.assertGreater(len(V), 1000)
