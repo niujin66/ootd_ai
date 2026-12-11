@@ -2,6 +2,12 @@
 
 衣序面向日常穿搭，在 Android 与 Web 端展示人物 3D 模型、分层试穿多槽位衣物，并提供基于场景与偏好的智能推荐及 360° 采集引导与异步 2DGS 重建。
 
+## 2026-12-11 校赛冲刺进度快照（距 12/15 提交剩余 4 天）
+
+- **主干最新进展（`main`）**：已合并 **PR #67**（全端多模特与 Web 16 模型 LRU 显存回收）、**PR #68**（[T4 360° 人工终签表](docs/acceptance-record.md)）、**PR #69**（Android 端录制/选片直传 `/v1/reconstruct/jobs` 与自动回显闭环 `T3-1`）及 **PR #71**（「衣序」蓝色衣柜兔兔新图标）；**PR #66** 已关闭，**PR #70**（PPT 美化版）因数据停在 `v4` 暂保留待与新版口径融合。详见 **[2026-12-11 项目进度总结](docs/project-status-20261211.md)** 与 **[校赛阶段收尾任务书](docs/closing-tasks-20261209.md)**。
+- **最新验证与 CI 状态**：本机全端回归全绿（服务端 `144` + mock `54/20` + 重建 `50` + SMPL-X 实权重 `12/12` + Web `tsc/build` 0 错 + Android JBR `JUnitCore` **21 类 109 tests OK**），已打出整合版已签名 `arm64-v8a` Release APK（`51.56 MiB` / `54,068,627 B`，`SHA-256 = 1056d5d2d3bf...`）；GitHub Actions `main` Run #15 **4/5 Job 通过**（服务端、安卓、Web、资产门禁全绿，仅 `Reconstruction CPU Unit & Geometry Tests` 待查日志修绿）。
+- **最后 4 天必做收尾**：修绿最后 1 个 CI Job → C 岗部署 `v5-final` 与线上真 Key `54+20` 复测（T2） → 真机对接远端 GPU 联调及 `2m30s` 1080p Demo 录屏（T3-2） → 360° 人工终签（T4） → PPT 整合/去 `待填-` 与 `12/14` 冻结源码包复验（T5–T6）。
+
 ## 2026-12-09 全仓工程审查与最终版收口（`fullbody-2dgs-v5-final`）
 
 - **统一终版资产包 [`shared-models/fullbody-2dgs-v5-final`](shared-models/fullbody-2dgs-v5-final)**：由经通用头身协调管线（[`head_body_harmonization.py`](reconstruction/head_body_harmonization.py)）融合优化的 V5 4K `person-001.glb`（`12.35 MiB`，含 4K 头部与 2K 躯干贴图，头身中位 `ΔE2000: 12.16 → 4.53`）与 6 件统一坐标系的精选衣物组成（去青绿 `outer-001` + 吸收 `v5-g12` 接缝修色版 `top-001`/`top-002`/`bottom-001`/`bottom-002`/`outer-002`，全包 `27.91 MiB`，解压 RGBA 显存约 `136.0 MB` / 含 Mipmap 约 `181.3 MB`，`content_digest = 681623f0fc562485ee73a3f3deecc9e70c55b14a981585a130b33edad250c0bb`）；**完整保留 [`shared-models/fullbody-2dgs-v4`](shared-models/fullbody-2dgs-v4) 回退包不覆盖**。
