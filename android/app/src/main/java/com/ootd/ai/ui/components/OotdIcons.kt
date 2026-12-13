@@ -207,6 +207,120 @@ fun OotdChevronIcon(
     }
 }
 
+/** 顶部光影切换太阳图标（用于试衣间柔光/雾面/暗调切换）。 */
+@Composable
+fun OotdSunIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.085f
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = minOf(w, h) * 0.20f
+        drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = Stroke(width = sw))
+        val innerR = minOf(w, h) * 0.31f
+        val outerR = minOf(w, h) * 0.43f
+        for (i in 0 until 8) {
+            val angle = Math.toRadians(i * 45.0)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = tint,
+                start = Offset(cx + innerR * cos, cy + innerR * sin),
+                end = Offset(cx + outerR * cos, cy + outerR * sin),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** 交叉换一套图标（用于试衣间抽屉底部「换一套」）。 */
+@Composable
+fun OotdShuffleIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.09f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p1 = Path().apply {
+            moveTo(w * 0.14f, h * 0.30f)
+            lineTo(w * 0.38f, h * 0.30f)
+            lineTo(w * 0.62f, h * 0.70f)
+            lineTo(w * 0.86f, h * 0.70f)
+        }
+        val p2 = Path().apply {
+            moveTo(w * 0.14f, h * 0.70f)
+            lineTo(w * 0.38f, h * 0.70f)
+            lineTo(w * 0.62f, h * 0.30f)
+            lineTo(w * 0.86f, h * 0.30f)
+        }
+        drawPath(p1, color = tint, style = stroke)
+        drawPath(p2, color = tint, style = stroke)
+        drawLine(tint, Offset(w * 0.76f, h * 0.21f), Offset(w * 0.86f, h * 0.30f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.76f, h * 0.39f), Offset(w * 0.86f, h * 0.30f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.76f, h * 0.61f), Offset(w * 0.86f, h * 0.70f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.76f, h * 0.79f), Offset(w * 0.86f, h * 0.70f), sw, StrokeCap.Round)
+    }
+}
+
+/** 环形刷新同步图标（用于衣橱同步）。 */
+@Composable
+fun OotdRefreshIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.09f
+        val pad = minOf(w, h) * 0.18f
+        val arcSize = Size(w - 2f * pad, h - 2f * pad)
+        drawArc(
+            color = tint,
+            startAngle = -35f,
+            sweepAngle = 295f,
+            useCenter = false,
+            topLeft = Offset(pad, pad),
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        drawLine(tint, Offset(w * 0.78f, h * 0.16f), Offset(w * 0.84f, h * 0.34f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.65f, h * 0.34f), Offset(w * 0.84f, h * 0.34f), sw, StrokeCap.Round)
+    }
+}
+
+/** 轻量翻页手册图标（用于首页「三步学会试穿」）。 */
+@Composable
+fun OotdGuideBookIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.085f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val book = Path().apply {
+            moveTo(w * 0.14f, h * 0.24f)
+            quadraticTo(w * 0.32f, h * 0.18f, w * 0.50f, h * 0.28f)
+            quadraticTo(w * 0.68f, h * 0.18f, w * 0.86f, h * 0.24f)
+            lineTo(w * 0.86f, h * 0.78f)
+            quadraticTo(w * 0.68f, h * 0.72f, w * 0.50f, h * 0.82f)
+            quadraticTo(w * 0.32f, h * 0.72f, w * 0.14f, h * 0.78f)
+            close()
+        }
+        drawPath(book, color = tint, style = stroke)
+        drawLine(tint, Offset(w * 0.50f, h * 0.28f), Offset(w * 0.50f, h * 0.82f), sw, StrokeCap.Round)
+    }
+}
+
 /** 带微斜纹布料质感的渐变色卡，用于衣橱单品卡和穿搭色标。 */
 @Composable
 fun FabricSwatchCanvas(

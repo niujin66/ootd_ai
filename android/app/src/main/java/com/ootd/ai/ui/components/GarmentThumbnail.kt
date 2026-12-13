@@ -19,22 +19,95 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ootd.ai.R
 import com.ootd.ai.ui.GarmentVisualMeta
-import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdGarmentWellDark
+import com.ootd.ai.ui.theme.OotdGarmentWellLight
 import java.io.File
+import kotlin.math.pow
+
+enum class BuiltinGarmentThumb {
+    TOP_001,
+    TOP_002,
+    BOTTOM_001,
+    BOTTOM_002,
+    OUTER_001_LEGACY,
+    OUTER_001_V5_HOODIE,
+    OUTER_002,
+    FALLBACK_SWATCH
+}
+
+/** 根据目录版本或单品名称校验 outer-001 是否应展示 V5 连帽卫衣实体图，避免新旧包错位。 */
+fun isV5HoodieOuter001(catalogVersion: String, garmentLabel: String): Boolean {
+    if (catalogVersion.contains("v5", ignoreCase = true)) return true
+    return garmentLabel.contains("卫衣") ||
+        garmentLabel.contains("连帽") ||
+        garmentLabel.contains("2DGS", ignoreCase = true)
+}
+
+/** 纯 Kotlin 内置缩略图上下文解析，供 UI 与 JVM 单元测试共用。 */
+fun resolveBuiltinGarmentThumb(
+    assetId: String,
+    catalogVersion: String = "",
+    garmentLabel: String = ""
+): BuiltinGarmentThumb = when (assetId.lowercase()) {
+    "top-001" -> BuiltinGarmentThumb.TOP_001
+    "top-002" -> BuiltinGarmentThumb.TOP_002
+    "bottom-001" -> BuiltinGarmentThumb.BOTTOM_001
+    "bottom-002" -> BuiltinGarmentThumb.BOTTOM_002
+    "outer-001" -> if (isV5HoodieOuter001(catalogVersion, garmentLabel)) {
+        BuiltinGarmentThumb.OUTER_001_V5_HOODIE
+    } else {
+        BuiltinGarmentThumb.OUTER_001_LEGACY
+    }
+    "outer-002" -> BuiltinGarmentThumb.OUTER_002
+    else -> BuiltinGarmentThumb.FALLBACK_SWATCH
+}
+
+private fun srgbChannelLinear(channel8: Int): Double {
+    val c = channel8.coerceIn(0, 255) / 255.0
+    return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+}
+
+/** 基于 sRGB 相对亮度判断是否为浅色衣物（白 T、米白裤），用于自适应切换稍深浅灰托底。 */
+fun isLightGarmentColor(argb: Long): Boolean {
+    val r = ((argb shr 16) and 0xFFL).toInt()
+    val g = ((argb shr 8) and 0xFFL).toInt()
+    val b = (argb and 0xFFL).toInt()
+    val lum = 0.2126 * srgbChannelLinear(r) + 0.7152 * srgbChannelLinear(g) + 0.0722 * srgbChannelLinear(b)
+    return lum >= 0.55
+}
+
+fun garmentWellColorFor(
+    meta: GarmentVisualMeta,
+    isDarkStage: Boolean = false
+): Color = when {
+    isDarkStage -> Color(0xFF2B2E36)
+    isLightGarmentColor(meta.primaryColorArgb) -> OotdGarmentWellLight
+    else -> OotdGarmentWellDark
+}
 
 @DrawableRes
-fun garmentThumbnailResId(assetId: String): Int? = when (assetId.lowercase()) {
-    "top-001" -> R.drawable.garment_top_001
-    "top-002" -> R.drawable.garment_top_002
-    "bottom-001" -> R.drawable.garment_bottom_001
-    "bottom-002" -> R.drawable.garment_bottom_002
-    "outer-001" -> R.drawable.garment_outer_001
-    "outer-002" -> R.drawable.garment_outer_002
-    else -> null
+fun garmentThumbnailResId(assetId: String): Int? =
+    garmentThumbnailResId(assetId = assetId, catalogVersion = "", garmentLabel = "")
+
+@DrawableRes
+fun garmentThumbnailResId(
+    assetId: String,
+    catalogVersion: String = "",
+    garmentLabel: String = ""
+): Int? = when (resolveBuiltinGarmentThumb(assetId, catalogVersion, garmentLabel)) {
+    BuiltinGarmentThumb.TOP_001 -> R.drawable.garment_top_001
+    BuiltinGarmentThumb.TOP_002 -> R.drawable.garment_top_002
+    BuiltinGarmentThumb.BOTTOM_001 -> R.drawable.garment_bottom_001
+    BuiltinGarmentThumb.BOTTOM_002 -> R.drawable.garment_bottom_002
+    BuiltinGarmentThumb.OUTER_001_LEGACY -> R.drawable.garment_outer_001
+    BuiltinGarmentThumb.OUTER_001_V5_HOODIE -> R.drawable.garment_outer_001_v5
+    BuiltinGarmentThumb.OUTER_002 -> R.drawable.garment_outer_002
+    BuiltinGarmentThumb.FALLBACK_SWATCH -> null
 }
 
 /**
- * 真实 3D 成衣抠图托盘：优先展示用户照片定制/自定义缩略图文件，其次内置 3D 抠图资源，未知远端单品回退至面料色卡。
+ * 真实 3D 成衣抠图托盘：
+ * 查找优先级：自定义缩略图 -> 与目录/标签上下文匹配的内置 3D 抠图 -> FabricSwatchCanvas 面料色样。
  */
 @Composable
 fun GarmentThumbnailWell(
@@ -42,7 +115,9 @@ fun GarmentThumbnailWell(
     meta: GarmentVisualMeta,
     modifier: Modifier = Modifier,
     customThumbPath: String? = null,
-    wellColor: Color = OotdLinen,
+    catalogVersion: String = "",
+    garmentLabel: String = "",
+    wellColor: Color = garmentWellColorFor(meta),
     imagePadding: Dp = 8.dp
 ) {
     val customBitmap = remember(customThumbPath) {
@@ -52,7 +127,11 @@ fun GarmentThumbnailWell(
             if (f.isFile) decodeSampledBitmap(f.absolutePath, maxEdgePx = 512)?.asImageBitmap() else null
         }.getOrNull()
     }
-    val resId = garmentThumbnailResId(assetId)
+    val resId = garmentThumbnailResId(
+        assetId = assetId,
+        catalogVersion = catalogVersion,
+        garmentLabel = garmentLabel
+    )
 
     Box(
         modifier = modifier.background(wellColor),

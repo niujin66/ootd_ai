@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,7 +35,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,12 +68,16 @@ import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdHangerIcon
+import com.ootd.ai.ui.components.OotdRefreshIcon
 import com.ootd.ai.ui.components.ReconstructUploadCard
+import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
+import com.ootd.ai.ui.theme.OotdAlabaster
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
 import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
-import com.ootd.ai.ui.theme.OotdInkSubtle
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdPaper
@@ -83,25 +94,18 @@ private enum class WardrobeFilter(val label: String, val slotKey: String?) {
 }
 
 private enum class UploadModalMode(val title: String) {
-    PHOTO("照片变 3D"),
+    PHOTO("用照片制作"),
     GLB("导入模型"),
-    RECONSTRUCT_VIDEO("视频 3D 重建")
+    RECONSTRUCT_VIDEO("视频重建")
 }
 
 private data class TemplateChoice(val templateId: String, val slot: String, val title: String)
 
-private val TEMPLATE_CHOICES = listOf(
-    TemplateChoice("top-001", LayeredOutfitState.SLOT_INNER_TOP, "合身短袖"),
-    TemplateChoice("top-002", LayeredOutfitState.SLOT_INNER_TOP, "宽松印花 T"),
-    TemplateChoice("outer-001", LayeredOutfitState.SLOT_OUTERWEAR, "开襟外套"),
-    TemplateChoice("outer-002", LayeredOutfitState.SLOT_OUTERWEAR, "拉链夹克"),
-    TemplateChoice("bottom-001", LayeredOutfitState.SLOT_BOTTOM, "宽松工装裤"),
-    TemplateChoice("bottom-002", LayeredOutfitState.SLOT_BOTTOM, "直筒牛仔裤")
-)
-
 /**
- * 数字衣橱 Tab：画廊暖白 2 列单品网格 + 真实 3D 成衣抠图，
- * 支持用户从相册传衣服照片生成 3D 成衣、导入自定义 .glb 人物/成衣模型及一键试穿。
+ * 「我的衣橱」页面：
+ * - 单行页头（衣橱总数归入标题）+ 图标同步 + 「+ 上传」
+ * - 轻量文字 + 靛蓝下划线分类筛选
+ * - 2 列 4:5 自适应托底大图卡片（白衣用冷浅灰，深衣用暖灰），去重复角标与每卡黑按钮
  */
 @Composable
 fun WardrobeScreen(
@@ -140,7 +144,9 @@ fun WardrobeScreen(
 ) {
     var selectedFilter by remember { mutableStateOf(WardrobeFilter.ALL) }
     var showUploadDialog by remember { mutableStateOf(false) }
+    var detailGarment by remember { mutableStateOf<GarmentOption?>(null) }
 
+    val catalogVersion = assets?.catalogVersion.orEmpty()
     val allGarments = assets?.garments.orEmpty()
     val filtered = remember(allGarments, selectedFilter, customMetaMap) {
         val key = selectedFilter.slotKey
@@ -156,204 +162,292 @@ fun WardrobeScreen(
         )
     }
 
-    Column(
+    val templateChoices = remember(allGarments, customMetaMap, catalogVersion) {
+        allGarments
+            .filter { !it.assetId.startsWith("custom-") }
+            .map { g ->
+                val meta = GarmentUiCatalog.resolveVisualMeta(g, customMetaMap, catalogVersion)
+                TemplateChoice(templateId = g.assetId, slot = g.slot, title = meta.shortName)
+            }
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(OotdAlabaster)
     ) {
+        val horizontalPad = if (maxWidth < 340.dp) 16.dp else 20.dp
+
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = horizontalPad, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 1. 页头：我的衣橱 6 件 | 同步图标 | + 上传
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "数字衣橱",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = OotdInk,
+                Row(
+                    verticalAlignment = Alignment.Bottom,
                     modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ) {
+                    Text(
+                        text = "我的衣橱",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = OotdInk,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (assets == null) "加载中" else "${allGarments.size} 件",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OotdInkMuted,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !syncing, onClick = onSyncRemote)
+                            .semantics { contentDescription = if (syncing) "正在同步衣橱" else "同步衣橱" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (syncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = OotdAccentIndigo
+                            )
+                        } else {
+                            OotdRefreshIcon(tint = OotdInk, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
                     Button(
                         onClick = { showUploadDialog = true },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 42.dp)
                     ) {
                         Text("+ 上传", style = MaterialTheme.typography.labelLarge)
                     }
-                    OutlinedButton(
-                        onClick = onSyncRemote,
-                        enabled = !syncing,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, OotdHairlineStrong),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                }
+            }
+
+            if (!syncMessage.isNullOrBlank()) {
+                Surface(
+                    color = OotdPaper,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OotdJade.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = syncMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OotdJade,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            if (!syncError.isNullOrBlank()) {
+                Surface(
+                    color = OotdPaper,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OotdRose.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (syncing) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = OotdInk)
-                            Spacer(Modifier.width(5.dp))
-                            Text("同步中")
-                        } else {
-                            Text("同步", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "同步失败：$syncError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OotdRose,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "重试",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OotdAccentIndigo,
+                            modifier = Modifier.clickable(enabled = !syncing, onClick = onSyncRemote)
+                        )
+                    }
+                }
+            }
+
+            if (availablePersons.size > 1) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(availablePersons, key = { it.personId }) { person ->
+                        val active = person.personId == selectedPersonId
+                        val label = buildString {
+                            val shown = person.displayName.takeIf { it.isNotBlank() && it != person.personId }
+                                ?: GarmentUiCatalog.personDisplayName(person.personId)
+                            append(shown)
+                            if (person.garmentCount > 0) append(" · ${person.garmentCount}")
+                        }
+                        Surface(
+                            onClick = { onSelectPerson(person.personId) },
+                            shape = RoundedCornerShape(50),
+                            color = if (active) OotdAccentIndigoSoft else OotdPaper,
+                            border = BorderStroke(1.dp, if (active) OotdAccentIndigo else OotdHairline)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) OotdAccentIndigo else OotdInkMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
             }
-            Text(
-                text = if (allGarments.isNotEmpty()) "共 ${allGarments.size} 件成衣 · 支持上传个人衣物与模型" else "正在整理衣橱…",
-                style = MaterialTheme.typography.bodySmall,
-                color = OotdInkMuted,
-                maxLines = 2
-            )
-        }
 
-        if (!syncMessage.isNullOrBlank()) {
-            Surface(
-                color = OotdPaper,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OotdJade.copy(alpha = 0.35f))
-            ) {
-                Text(
-                    text = syncMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OotdJade,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-        }
-        if (!syncError.isNullOrBlank()) {
-            Surface(
-                color = OotdPaper,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OotdRose.copy(alpha = 0.35f))
-            ) {
-                Text(
-                    text = "更新失败：$syncError",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OotdRose,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        if (availablePersons.size > 1) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(availablePersons) { person ->
-                    val active = person.personId == selectedPersonId
-                    val label = buildString {
-                        val shown = person.displayName.takeIf { it.isNotBlank() && it != person.personId }
-                            ?: GarmentUiCatalog.personDisplayName(person.personId)
-                        append(shown)
-                        if (person.garmentCount > 0) append(" (${person.garmentCount})")
-                    }
-                    Surface(
-                        onClick = { onSelectPerson(person.personId) },
-                        shape = RoundedCornerShape(50),
-                        color = if (active) OotdLinen else OotdPaper,
-                        border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) OotdInk else OotdInkMuted,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+            // 2. 轻量分类筛选（一行文字 + 靛蓝下划线）
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(WardrobeFilter.entries) { filter ->
+                        val count = if (filter.slotKey == null) allGarments.size else allGarments.count { it.slot == filter.slotKey }
+                        val active = filter == selectedFilter
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { selectedFilter = filter }
+                                .padding(top = 4.dp, bottom = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "${filter.label} $count",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (active) OotdAccentIndigo else OotdInkMuted,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(30.dp)
+                                    .height(2.dp)
+                                    .background(if (active) OotdAccentIndigo else Color.Transparent)
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(thickness = 0.8.dp, color = OotdHairline)
             }
-        }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(WardrobeFilter.entries) { filter ->
-                val count = if (filter.slotKey == null) allGarments.size else allGarments.count { it.slot == filter.slotKey }
-                val active = filter == selectedFilter
+            // 3. 成衣 2 列大图展示
+            if (filtered.isEmpty()) {
                 Surface(
-                    onClick = { selectedFilter = filter },
-                    shape = RoundedCornerShape(50),
-                    color = if (active) OotdInk else OotdPaper,
-                    border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                    color = OotdPaper,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, OotdHairline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "${filter.label} ($count)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active) Color.White else OotdInkMuted,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            Surface(
-                color = OotdPaper,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, OotdHairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OotdHangerIcon(tint = OotdInkMuted, modifier = Modifier.size(32.dp))
-                    Text("该分类暂未收录成衣", style = MaterialTheme.typography.titleMedium, color = OotdInk)
-                    Button(
-                        onClick = onOpenTryOn,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White)
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("进入 3D 试衣间")
-                    }
-                }
-            }
-        } else {
-            val rows = filtered.chunked(2)
-            rows.forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    pair.forEach { garment ->
-                        val isCustom = customMetaMap.containsKey(garment.assetId)
-                        GarmentWardrobeCard(
-                            garment = garment,
-                            customThumbPath = customThumbMap[garment.assetId],
-                            customMetaMap = customMetaMap,
-                            canDelete = isCustom,
-                            onTryOn = { onTryGarment(garment) },
-                            onDelete = { onDeleteCustomAsset(garment.assetId) },
-                            modifier = Modifier.weight(1f)
+                        OotdHangerIcon(tint = OotdInkMuted, modifier = Modifier.size(32.dp))
+                        Text(
+                            text = if (allGarments.isEmpty()) "衣橱暂未收录成衣" else "该分类暂未收录成衣",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = OotdInk
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (selectedFilter != WardrobeFilter.ALL && allGarments.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { selectedFilter = WardrobeFilter.ALL },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, OotdHairlineStrong)
+                                ) {
+                                    Text("查看全部", color = OotdInk)
+                                }
+                            }
+                            Button(
+                                onClick = onOpenTryOn,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White)
+                            ) {
+                                Text("进入 3D 试衣间")
+                            }
+                        }
                     }
-                    if (pair.size == 1) {
-                        Spacer(Modifier.weight(1f))
+                }
+            } else {
+                val rows = filtered.chunked(2)
+                rows.forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(13.dp)
+                    ) {
+                        pair.forEach { garment ->
+                            GarmentWardrobeTile(
+                                garment = garment,
+                                catalogVersion = catalogVersion,
+                                customThumbPath = customThumbMap[garment.assetId],
+                                customMetaMap = customMetaMap,
+                                onTryOn = { onTryGarment(garment) },
+                                onOpenDetail = { detailGarment = garment },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    detailGarment?.let { item ->
+        val isCustom = customMetaMap.containsKey(item.assetId) || item.assetId.startsWith("custom-")
+        val meta = GarmentUiCatalog.resolveVisualMeta(item, customMetaMap, catalogVersion)
+        GarmentDetailDialog(
+            garment = item,
+            meta = meta,
+            catalogVersion = catalogVersion,
+            customThumbPath = customThumbMap[item.assetId],
+            canDelete = isCustom,
+            onDismiss = { detailGarment = null },
+            onTryOn = {
+                detailGarment = null
+                onTryGarment(item)
+            },
+            onDeleteConfirmed = {
+                detailGarment = null
+                onDeleteCustomAsset(item.assetId)
+            }
+        )
     }
 
     if (showUploadDialog) {
         UploadCustomAssetDialog(
             hasRemoteServer = assets?.sourceLabel == "服务端",
+            templateChoices = templateChoices,
             customPersons = customPersons,
             availablePersons = availablePersons,
             selectedPersonId = selectedPersonId,
@@ -385,131 +479,215 @@ fun WardrobeScreen(
 }
 
 @Composable
-private fun GarmentWardrobeCard(
+private fun GarmentWardrobeTile(
     garment: GarmentOption,
+    catalogVersion: String,
     customThumbPath: String?,
     customMetaMap: Map<String, GarmentVisualMeta>,
-    canDelete: Boolean,
     onTryOn: () -> Unit,
-    onDelete: () -> Unit,
+    onOpenDetail: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val meta = remember(garment.assetId, garment.label, garment.slot, customMetaMap) {
-        GarmentUiCatalog.resolveVisualMeta(garment, customMetaMap)
+    val meta = remember(garment.assetId, garment.label, garment.slot, customMetaMap, catalogVersion) {
+        GarmentUiCatalog.resolveVisualMeta(garment, customMetaMap, catalogVersion)
     }
+    val wellColor = remember(meta.primaryColorArgb) { garmentWellColorFor(meta) }
 
-    Surface(
-        color = OotdPaper,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, OotdHairline),
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.82f)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onTryOn)
+                .semantics { contentDescription = "试穿 ${meta.shortName}" }
+        ) {
+            GarmentThumbnailWell(
+                assetId = garment.assetId,
+                meta = meta,
+                customThumbPath = customThumbPath,
+                catalogVersion = catalogVersion,
+                garmentLabel = garment.label,
+                wellColor = wellColor,
+                imagePadding = 12.dp,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 行 1：色点 + 单品短名（点击查看详情）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpenDetail)
+                .padding(vertical = 2.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-            ) {
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(meta.primaryColorArgb))
+                    .border(0.8.dp, OotdHairlineStrong, CircleShape)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = meta.shortName,
+                style = MaterialTheme.typography.titleSmall,
+                color = OotdInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 行 2：左侧详情入口 + 右侧轻量「试穿 ↗」（热区分离）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${GarmentUiCatalog.slotSimpleTitle(garment.slot)} ›",
+                style = MaterialTheme.typography.bodySmall,
+                color = OotdInkMuted,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenDetail)
+                    .padding(vertical = 6.dp, horizontal = 2.dp)
+            )
+            Text(
+                text = "试穿 ↗",
+                style = MaterialTheme.typography.labelMedium,
+                color = OotdAccentIndigo,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onTryOn)
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GarmentDetailDialog(
+    garment: GarmentOption,
+    meta: GarmentVisualMeta,
+    catalogVersion: String,
+    customThumbPath: String?,
+    canDelete: Boolean,
+    onDismiss: () -> Unit,
+    onTryOn: () -> Unit,
+    onDeleteConfirmed: () -> Unit
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = OotdPaper,
+        title = { Text(garment.label.ifBlank { meta.shortName }, color = OotdInk) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GarmentThumbnailWell(
                     assetId = garment.assetId,
                     meta = meta,
                     customThumbPath = customThumbPath,
-                    wellColor = OotdLinen,
-                    imagePadding = 10.dp,
-                    modifier = Modifier.matchParentSize()
+                    catalogVersion = catalogVersion,
+                    garmentLabel = garment.label,
+                    wellColor = garmentWellColorFor(meta),
+                    imagePadding = 12.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
-                Surface(
-                    color = OotdPaper.copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(0.5.dp, OotdHairline),
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        color = OotdAccentIndigoSoft,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = GarmentUiCatalog.slotSimpleTitle(garment.slot),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OotdAccentIndigo,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        color = OotdLinen,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = meta.styleTag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OotdInkMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (meta.fabricNote.isNotBlank()) {
                     Text(
-                        text = GarmentUiCatalog.slotSimpleTitle(garment.slot),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OotdInkMuted,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        text = meta.fabricNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OotdInkMuted
                     )
                 }
-                if (canDelete) {
+                if (confirmDelete) {
                     Surface(
-                        onClick = onDelete,
-                        color = OotdPaper.copy(alpha = 0.92f),
-                        shape = CircleShape,
-                        border = BorderStroke(0.5.dp, OotdHairlineStrong),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp)
+                        color = OotdLinen,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, OotdRose.copy(alpha = 0.4f))
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("✕", color = OotdRose, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("确认删除该自定义单品？", style = MaterialTheme.typography.bodySmall, color = OotdRose)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                                TextButton(onClick = onDeleteConfirmed) {
+                                    Text("确认删除", color = OotdRose, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
             }
-
-            Column(
-                modifier = Modifier.padding(11.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        },
+        confirmButton = {
+            Button(
+                onClick = onTryOn,
+                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(meta.primaryColorArgb))
-                            .border(0.8.dp, OotdHairlineStrong, CircleShape)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = meta.shortName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = OotdInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Text("3D 试穿")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (canDelete && !confirmDelete) {
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text("删除单品", color = OotdRose)
+                    }
                 }
-
-                Text(
-                    text = meta.styleTag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OotdInkSubtle,
-                    maxLines = 1
-                )
-
-                Text(
-                    text = meta.fabricNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OotdInkMuted,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(Modifier.height(2.dp))
-                Button(
-                    onClick = onTryOn,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OotdInk,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("3D 试穿", fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
-                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
             }
         }
-    }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UploadCustomAssetDialog(
     hasRemoteServer: Boolean,
+    templateChoices: List<TemplateChoice>,
     customPersons: List<CustomStoredItem>,
     availablePersons: List<RemotePerson>,
     selectedPersonId: String,
@@ -540,10 +718,10 @@ private fun UploadCustomAssetDialog(
     var working by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    // 照片定制状态
+    // 照片定制状态：仅从当前目录确有且槽位匹配的模板中选取
     var photoUri by remember { mutableStateOf<Uri?>(null) }
     var photoName by remember { mutableStateOf("我的定制上衣") }
-    var pickedTemplate by remember { mutableStateOf(TEMPLATE_CHOICES.first()) }
+    var pickedTemplate by remember(templateChoices) { mutableStateOf(templateChoices.firstOrNull()) }
     var chestPrintOnly by remember { mutableStateOf(false) }
     var syncRemote by remember { mutableStateOf(hasRemoteServer) }
 
@@ -582,7 +760,8 @@ private fun UploadCustomAssetDialog(
 
     AlertDialog(
         onDismissRequest = { if (!working) onDismiss() },
-        title = { Text("上传衣物与 3D 模型") },
+        containerColor = OotdPaper,
+        title = { Text("上传衣物与 3D 模型", color = OotdInk) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -608,7 +787,7 @@ private fun UploadCustomAssetDialog(
                                 Text(
                                     text = m.title,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) OotdInk else OotdInkMuted,
+                                    color = if (active) OotdAccentIndigo else OotdInkMuted,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
@@ -617,6 +796,11 @@ private fun UploadCustomAssetDialog(
                 }
 
                 if (mode == UploadModalMode.PHOTO) {
+                    Text(
+                        text = "将衣物照片贴图到现有 3D 版型预览，不执行点云三维重建。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OotdInkMuted
+                    )
                     OutlinedButton(
                         onClick = { photoPicker.launch("image/*") },
                         shape = RoundedCornerShape(10.dp),
@@ -634,25 +818,33 @@ private fun UploadCustomAssetDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text("选择 3D 立体版型", style = MaterialTheme.typography.labelMedium, color = OotdInk)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TEMPLATE_CHOICES.forEach { tpl ->
-                            val active = tpl == pickedTemplate
-                            Surface(
-                                onClick = { pickedTemplate = tpl },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (active) OotdInk else OotdLinen,
-                                border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
-                            ) {
-                                Text(
-                                    text = tpl.title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Color.White else OotdInk,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                    Text("选择已有 3D 立体版型", style = MaterialTheme.typography.labelMedium, color = OotdInk)
+                    if (templateChoices.isEmpty()) {
+                        Text(
+                            text = "当前衣橱目录暂无可用 3D 版型模板，请先同步目录后再使用照片贴图。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OotdRose
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            templateChoices.forEach { tpl ->
+                                val active = tpl == pickedTemplate
+                                Surface(
+                                    onClick = { pickedTemplate = tpl },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (active) OotdAccentIndigoSoft else OotdLinen,
+                                    border = BorderStroke(1.dp, if (active) OotdAccentIndigo else OotdHairline)
+                                ) {
+                                    Text(
+                                        text = tpl.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) OotdAccentIndigo else OotdInk,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -663,13 +855,13 @@ private fun UploadCustomAssetDialog(
                             Surface(
                                 onClick = { chestPrintOnly = chest },
                                 shape = RoundedCornerShape(50),
-                                color = if (active) OotdInk else OotdPaper,
-                                border = BorderStroke(1.dp, if (active) OotdInk else OotdHairlineStrong)
+                                color = if (active) OotdAccentIndigoSoft else OotdPaper,
+                                border = BorderStroke(1.dp, if (active) OotdAccentIndigo else OotdHairlineStrong)
                             ) {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Color.White else OotdInk,
+                                    color = if (active) OotdAccentIndigo else OotdInk,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
@@ -696,7 +888,7 @@ private fun UploadCustomAssetDialog(
                         )
                     } else {
                         Text(
-                            text = "支持从相册选取 MP4 环拍视频，流式上传后在云端执行 2DGS 重建并自动同步至试衣间。",
+                            text = "从相册选取 MP4 环拍视频，流式上传后在云端执行 2DGS 三维重建并自动同步至试衣间。",
                             style = MaterialTheme.typography.bodySmall,
                             color = OotdInkMuted
                         )
@@ -717,13 +909,13 @@ private fun UploadCustomAssetDialog(
                             Surface(
                                 onClick = { glbRoleType = type; glbSlot = slot },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (active) OotdInk else OotdLinen,
-                                border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                                color = if (active) OotdAccentIndigoSoft else OotdLinen,
+                                border = BorderStroke(1.dp, if (active) OotdAccentIndigo else OotdHairline)
                             ) {
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Color.White else OotdInk,
+                                    color = if (active) OotdAccentIndigo else OotdInk,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -759,9 +951,9 @@ private fun UploadCustomAssetDialog(
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("默认人台（168cm 标准）", style = MaterialTheme.typography.bodySmall, color = OotdInk)
+                            Text("默认人台", style = MaterialTheme.typography.bodySmall, color = OotdInk)
                             if (customPersons.none { it.active }) {
-                                Text("使用中", style = MaterialTheme.typography.labelSmall, color = OotdInkMuted)
+                                Text("使用中", style = MaterialTheme.typography.labelSmall, color = OotdAccentIndigo)
                             } else {
                                 Text("切换", style = MaterialTheme.typography.labelSmall, color = OotdInk)
                             }
@@ -786,7 +978,7 @@ private fun UploadCustomAssetDialog(
                                     Text(
                                         text = if (p.active) "使用中" else "启用",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (p.active) OotdJade else OotdInk,
+                                        color = if (p.active) OotdJade else OotdAccentIndigo,
                                         modifier = Modifier.clickable { onActivateCustomPerson(p.assetId) }
                                     )
                                     Text(
@@ -806,7 +998,11 @@ private fun UploadCustomAssetDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable { syncRemote = !syncRemote }
                     ) {
-                        Checkbox(checked = syncRemote, onCheckedChange = { syncRemote = it })
+                        Checkbox(
+                            checked = syncRemote,
+                            onCheckedChange = { syncRemote = it },
+                            colors = CheckboxDefaults.colors(checkedColor = OotdAccentIndigo)
+                        )
                         Text("同时发布到云端目录", style = MaterialTheme.typography.bodySmall, color = OotdInk)
                     }
                 }
@@ -818,60 +1014,66 @@ private fun UploadCustomAssetDialog(
         },
         confirmButton = {
             if (mode != UploadModalMode.RECONSTRUCT_VIDEO) {
+                val canSubmitPhoto = mode != UploadModalMode.PHOTO || pickedTemplate != null
                 Button(
-                    enabled = !working,
+                    enabled = !working && canSubmitPhoto,
                     colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
                     onClick = {
-                    errorMsg = null
-                    if (mode == UploadModalMode.PHOTO) {
-                        val u = photoUri
-                        if (u == null) {
-                            errorMsg = "请先从相册选择一张衣服照片"
-                            return@Button
-                        }
-                        working = true
-                        scope.launch {
-                            val check = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it) }
-                                        ?: throw IllegalStateException("无法读取所选图片")
-                                }
+                        errorMsg = null
+                        if (mode == UploadModalMode.PHOTO) {
+                            val tpl = pickedTemplate
+                            if (tpl == null) {
+                                errorMsg = "当前目录暂无可用 3D 版型模板"
+                                return@Button
                             }
-                            val res = if (check.isSuccess) {
-                                onCreateFromPhoto(
-                                    pickedTemplate.templateId,
-                                    pickedTemplate.slot,
-                                    photoName.ifBlank { "我的定制衣物" },
-                                    chestPrintOnly,
+                            val u = photoUri
+                            if (u == null) {
+                                errorMsg = "请先从相册选择一张衣服照片"
+                                return@Button
+                            }
+                            working = true
+                            scope.launch {
+                                val check = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it) }
+                                            ?: throw IllegalStateException("无法读取所选图片")
+                                    }
+                                }
+                                val res = if (check.isSuccess) {
+                                    onCreateFromPhoto(
+                                        tpl.templateId,
+                                        tpl.slot,
+                                        photoName.ifBlank { "我的定制衣物" },
+                                        chestPrintOnly,
+                                        u,
+                                        syncRemote
+                                    )
+                                } else {
+                                    Result.failure(check.exceptionOrNull() ?: IllegalStateException("图片读取失败"))
+                                }
+                                working = false
+                                res.onFailure { errorMsg = it.message ?: "生成失败" }
+                            }
+                        } else {
+                            val u = glbUri
+                            if (u == null) {
+                                errorMsg = "请先选择 .glb 三维文件"
+                                return@Button
+                            }
+                            working = true
+                            scope.launch {
+                                val res = onImportCustomGlb(
+                                    glbRoleType,
+                                    glbSlot,
+                                    glbName.ifBlank { if (glbRoleType == "person") "我的三维分身" else "自定义成衣" },
                                     u,
                                     syncRemote
                                 )
-                            } else {
-                                Result.failure(check.exceptionOrNull() ?: IllegalStateException("图片读取失败"))
+                                working = false
+                                res.onFailure { errorMsg = it.message ?: "导入失败" }
                             }
-                            working = false
-                            res.onFailure { errorMsg = it.message ?: "生成失败" }
-                        }
-                    } else {
-                        val u = glbUri
-                        if (u == null) {
-                            errorMsg = "请先选择 .glb 三维文件"
-                            return@Button
-                        }
-                        working = true
-                        scope.launch {
-                            val res = onImportCustomGlb(
-                                glbRoleType,
-                                glbSlot,
-                                glbName.ifBlank { if (glbRoleType == "person") "我的三维分身" else "自定义成衣" },
-                                u,
-                                syncRemote
-                            )
-                            working = false
-                            res.onFailure { errorMsg = it.message ?: "导入失败" }
                         }
                     }
-                }
                 ) {
                     if (working) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)

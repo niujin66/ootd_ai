@@ -22,11 +22,11 @@ object OutfitLookbookCodec {
     fun builtInPresets(): List<SavedOutfit> = listOf(
         SavedOutfit(
             id = "preset-commute-layered",
-            title = "通勤叠穿 · 藏青层次",
+            title = "通勤叠穿 · 藏青卫衣",
             scene = "上班",
             preference = "优先浅色",
             garmentIds = listOf("top-002", "bottom-001", "outer-001"),
-            reason = "藏青立领开襟外套叠穿浅灰印花短袖与米白工装裤，领口与前襟保留通透呼吸感。",
+            reason = "藏青卫衣配米白工装裤，深浅分明。",
             createdAtMs = 1L,
             isBuiltIn = true
         ),

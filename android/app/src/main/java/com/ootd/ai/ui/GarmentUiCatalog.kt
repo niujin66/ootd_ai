@@ -66,7 +66,7 @@ object GarmentUiCatalog {
         OccasionPreset(
             id = "scene-commute",
             title = "职场通勤",
-            subtitle = "立领夹克 · 利落深色",
+            subtitle = "灰夹克 · 牛仔裤",
             scene = "上班",
             preference = "深色稳重",
             accentArgb = 0xFF363C46,
@@ -75,16 +75,16 @@ object GarmentUiCatalog {
         OccasionPreset(
             id = "scene-bright",
             title = "清透日常",
-            subtitle = "开襟叠穿 · 浅色层次",
+            subtitle = "藏青卫衣 · 米白裤",
             scene = "上班",
             preference = "优先浅色",
-            accentArgb = 0xFF1D3762,
+            accentArgb = 0xFF1D3258,
             garmentIds = listOf("top-002", "bottom-001", "outer-001")
         ),
         OccasionPreset(
             id = "scene-weekend",
             title = "周末出街",
-            subtitle = "纯棉白 T · 靛蓝牛仔",
+            subtitle = "印花白 T · 牛仔裤",
             scene = "休闲",
             preference = "清爽简约",
             accentArgb = 0xFF334D74,
@@ -93,21 +93,23 @@ object GarmentUiCatalog {
         OccasionPreset(
             id = "scene-date",
             title = "质感约会",
-            subtitle = "藏青开襟 · 呼吸感前襟",
+            subtitle = "藏青卫衣 · 牛仔裤",
             scene = "约会",
             preference = "层次叠穿",
-            accentArgb = 0xFF1B2230,
+            accentArgb = 0xFF1D3258,
             garmentIds = listOf("top-002", "bottom-002", "outer-001")
         )
     )
 
     fun resolveVisualMeta(
         garment: GarmentOption,
-        customMetaMap: Map<String, GarmentVisualMeta> = emptyMap()
+        customMetaMap: Map<String, GarmentVisualMeta> = emptyMap(),
+        catalogVersion: String = ""
     ): GarmentVisualMeta {
         customMetaMap[garment.assetId]?.let { return it }
         val id = garment.assetId.lowercase()
         val label = garment.label
+        val isV5Catalog = catalogVersion.contains("v5", ignoreCase = true)
         return when {
             id == "top-001" -> GarmentVisualMeta(
                 shortName = "炭黑重磅短袖",
@@ -119,7 +121,7 @@ object GarmentUiCatalog {
                 hasWeavePattern = false
             )
             id == "top-002" -> GarmentVisualMeta(
-                shortName = "浅灰印花 T",
+                shortName = "印花白 T",
                 miniName = "印花白 T",
                 fabricNote = "双纱纯棉 · 立体罗纹领口",
                 styleTag = "清透日常",
@@ -145,11 +147,11 @@ object GarmentUiCatalog {
                 secondaryColorArgb = 0xFF21334F,
                 hasWeavePattern = true
             )
-            id == "outer-001" -> if (label.contains("卫衣") || label.contains("连帽") || label.contains("2DGS")) {
+            id == "outer-001" -> if (isV5Catalog || label.contains("卫衣") || label.contains("连帽") || label.contains("2DGS", ignoreCase = true)) {
                 GarmentVisualMeta(
-                    shortName = "2DGS 藏青连帽卫衣",
+                    shortName = "藏青连帽卫衣",
                     miniName = "藏青卫衣",
-                    fabricNote = "4K 实拍 2DGS 三维重建 · 重磅卫衣棉",
+                    fabricNote = "2DGS 实拍三维重建 · 连帽抽绳卫衣",
                     styleTag = "2DGS 实拍",
                     primaryColorArgb = 0xFF1D3258,
                     secondaryColorArgb = 0xFF12213B,
@@ -353,5 +355,21 @@ object GarmentUiCatalog {
             next = LayeredOutfitState.clearSlot(next, LayeredOutfitState.SLOT_OUTERWEAR)
         }
         return next
+    }
+
+    /** 按用户阅读习惯排列已选衣物：内搭 -> 外套 -> 下装（仅用于界面摘要，不改变 3D 渲染顺序）。 */
+    fun orderedForReading(
+        selection: LayeredOutfitSelection,
+        garments: List<GarmentOption>
+    ): List<GarmentOption> {
+        val visible = LayeredOutfitState.orderedVisibleGarments(selection, garments)
+        val slotPriority = mapOf(
+            LayeredOutfitState.SLOT_INNER_TOP to 0,
+            LayeredOutfitState.SLOT_OUTERWEAR to 1,
+            LayeredOutfitState.SLOT_BOTTOM to 2
+        )
+        return visible.sortedWith(
+            compareBy<GarmentOption>({ slotPriority[it.slot] ?: 9 }, { it.layer }, { it.assetId })
+        )
     }
 }
