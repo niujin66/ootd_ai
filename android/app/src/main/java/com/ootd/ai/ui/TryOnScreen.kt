@@ -1,10 +1,13 @@
 package com.ootd.ai.ui
 
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,8 +24,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
@@ -46,15 +54,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ootd.ai.BuildConfig
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.ApiException
@@ -77,7 +95,12 @@ import com.ootd.ai.data.toActiveAssets
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.OotdChevronIcon
+import com.ootd.ai.ui.components.OotdShuffleIcon
 import com.ootd.ai.ui.components.OotdSparkleIcon
+import com.ootd.ai.ui.components.OotdSunIcon
+import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
 import com.ootd.ai.ui.theme.OotdInk
@@ -91,7 +114,8 @@ import dev.romainguy.kotlin.math.Float3
 import io.github.sceneview.ModelLoadState
 import io.github.sceneview.SceneView
 import io.github.sceneview.loaders.ModelLoader
-import io.github.sceneview.node.ModelNode
+import io.github.sceneview.node.Node
+import io.github.sceneview.rememberCameraNode
 import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberFillLightNode
 import io.github.sceneview.rememberMainLightNode
@@ -104,19 +128,27 @@ import kotlinx.coroutines.withContext
 
 private enum class StudioPanelMode(val title: String) {
     LAYERS("试衣间"),
-    AI_STYLIST("AI 搭配师")
+    AI_STYLIST("AI 搭配")
 }
 
-private enum class StudioLightPreset(val label: String, val isDark: Boolean) {
-    GALLERY("柔光暖白", false),
-    MIST("雾面冷灰", false),
-    OBSIDIAN("暗调画廊", true)
+private enum class StudioLightPreset(val shortLabel: String, val label: String, val isDark: Boolean) {
+    GALLERY("柔光", "柔光暖白", false),
+    MIST("雾面", "雾面冷灰", false),
+    OBSIDIAN("暗调", "暗调画廊", true)
 }
+
+private val DEFAULT_PERSON_STAGE_BOUNDS = StageBounds(
+    minX = -0.325f,
+    maxX = 0.325f,
+    minY = 0.0f,
+    maxY = 1.683f,
+    minZ = -0.142f,
+    maxZ = 0.142f
+)
 
 /**
  * 加载模型：APK 内的资产（相对路径）走 SceneView 的资产加载；
- * 服务端下载到磁盘的包是绝对路径，必须用 File 直接读，
- * 否则 Filament 会把它当成 asset 名去查，必然失败。
+ * 服务端下载到磁盘的包是绝对路径，必须用 File 直接读。
  */
 @Composable
 private fun rememberModelState(modelLoader: ModelLoader, path: String?): ModelLoadState? {
@@ -126,7 +158,6 @@ private fun rememberModelState(modelLoader: ModelLoader, path: String?): ModelLo
     var state by remember(path) { mutableStateOf<ModelLoadState?>(null) }
     LaunchedEffect(path) {
         state = null
-        // Filament 引擎只能在它创建的那个线程（主线程）上用，放后台线程会直接 native 崩溃。
         state = runCatching { modelLoader.createModelInstance(java.io.File(path)) }
             .fold(
                 onSuccess = { ModelLoadState.Ready(it) },
@@ -150,9 +181,7 @@ private fun readableSyncError(t: Throwable): String = when (t) {
 }
 
 /**
- * 沉浸式 3D 试衣工作室页面（画廊暖白 / 雾面冷灰 / 暗调画廊三档影棚）。
- * 完整保留 E04 / R01 / R02 / R04 稳定性机制与 Filament 工作室双灯布光，
- * 同步 Web v2.5 真实 3D 成衣缩略图瓷砖、点击切换外套穿脱、随机灵感与前后台词隔离。
+ * 沉浸式 3D 试衣工作室页面（实体圆形旋转展示台 + 单行顶栏 + 紧致抽屉）。
  */
 @Composable
 fun TryOnScreen(
@@ -207,7 +236,6 @@ fun TryOnScreen(
     var usingRestored by remember { mutableStateOf(false) }
     var previousActive by remember { mutableStateOf<ActiveAssets?>(null) }
 
-    // R01：操作序号，手动换衣或切目录立即递增，作废在途推荐结果
     val operationSeq = remember { mutableIntStateOf(0) }
     var lightPreset by remember { mutableStateOf(StudioLightPreset.GALLERY) }
 
@@ -504,6 +532,7 @@ private fun TryOnContent(
 ) {
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
+    val cameraNode = rememberCameraNode(engine)
     val mainLightNode = rememberMainLightNode(engine) {
         intensity = 16_000f
         lightDirection = Float3(-0.35f, -0.55f, -0.75f)
@@ -513,6 +542,39 @@ private fun TryOnContent(
         lightDirection = Float3(0.55f, -0.25f, 0.80f)
     }
 
+    // 圆形旋转展示台模型属于场景道具，与衣橱业务、发布门禁、衣物回滚完全隔离
+    val turntableBaseState = rememberModelLoadState(modelLoader, "studio/turntable_base.glb")
+    val turntableRotorState = rememberModelLoadState(modelLoader, "studio/turntable_rotor.glb")
+    val turntableReady = turntableBaseState is ModelLoadState.Ready && turntableRotorState is ModelLoadState.Ready
+
+    val turntableManipulator = remember { TurntableCameraManipulator() }
+    var rotatingGroupNode by remember { mutableStateOf<Node?>(null) }
+    var autoRotateEnabled by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoRotateEnabled) {
+        turntableManipulator.autoRotateEnabled = autoRotateEnabled
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, turntableManipulator) {
+        turntableManipulator.onYawApplied = { yaw ->
+            rotatingGroupNode?.rotation = Float3(0f, yaw, 0f)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> turntableManipulator.pauseAutoMotion()
+                Lifecycle.Event.ON_RESUME -> turntableManipulator.resumeAutoRotateIfEnabled()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            turntableManipulator.pauseAutoMotion()
+            turntableManipulator.onYawApplied = null
+        }
+    }
+
     val garments = assets.garments
     val garmentsById = remember(garments) { garments.associateBy { it.assetId } }
     val multiSlot = remember(garments) { LayeredOutfitState.isMultiSlot(garments) }
@@ -520,6 +582,7 @@ private fun TryOnContent(
         LayeredOutfitState.SLOT_ORDER.filter { slot -> garments.any { it.slot == slot } }
     }
 
+    var sceneRetry by remember { mutableIntStateOf(0) }
     var selection by remember(assets, launchConfig) {
         mutableStateOf(
             GarmentUiCatalog.applyPresetGarmentIds(
@@ -529,7 +592,8 @@ private fun TryOnContent(
             )
         )
     }
-    var appliedSelection by remember(assets) { mutableStateOf(selection) }
+    var appliedSelection by remember(assets, sceneRetry) { mutableStateOf(LayeredOutfitSelection()) }
+    var loadedAssetIdBySlot by remember(assets, sceneRetry) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var activeSlot by remember(assets, launchConfig) {
         val presetSlot = launchConfig.initialGarmentIds.firstNotNullOfOrNull { garmentsById[it]?.slot }
         mutableStateOf(presetSlot ?: availableSlots.firstOrNull() ?: LayeredOutfitState.SLOT_INNER_TOP)
@@ -542,7 +606,7 @@ private fun TryOnContent(
 
     var garmentError by remember { mutableStateOf<String?>(null) }
     var rollbackGuard by remember { mutableStateOf(false) }
-    var sceneRetry by remember { mutableIntStateOf(0) }
+    var showWornDetailsDialog by remember { mutableStateOf(false) }
 
     var sceneText by remember(launchConfig) { mutableStateOf(launchConfig.initialScene.ifBlank { "上班" }) }
     var preferenceText by remember(launchConfig) { mutableStateOf(launchConfig.initialPreference.ifBlank { "优先浅色" }) }
@@ -551,20 +615,44 @@ private fun TryOnContent(
     var recommendationError by remember { mutableStateOf<String?>(null) }
 
     var toastMessage by remember { mutableStateOf<String?>(null) }
-    var justBookmarked by remember(selection) { mutableStateOf(false) }
+    var justBookmarked by remember(appliedSelection) { mutableStateOf(false) }
+
+    var personBounds by remember(assets, sceneRetry) { mutableStateOf<StageBounds?>(null) }
+    var stageSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var framingPivot by remember(assets, sceneRetry) { mutableStateOf(Float3(0f, 0f, 0f)) }
 
     val isDarkStage = lightPreset.isDark
-    val chromeBg = if (isDarkStage) OotdStudioColors.GlassCard.copy(alpha = 0.88f) else OotdPaper.copy(alpha = 0.90f)
-    val chromeCardBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdLinen
     val chromeInk = if (isDarkStage) Color(0xFFF4F2EE) else OotdInk
     val chromeMuted = if (isDarkStage) Color(0xFFB2AEA6) else OotdInkMuted
     val chromeBorder = if (isDarkStage) OotdStudioColors.HairlineStrong else OotdHairline
-    val drawerBg = if (isDarkStage) OotdStudioColors.GlassCard.copy(alpha = 0.94f) else OotdPaper.copy(alpha = 0.97f)
+    val drawerBg = if (isDarkStage) OotdStudioColors.GlassCard.copy(alpha = 0.96f) else OotdPaper
+    val accentColor = if (isDarkStage) OotdStudioColors.Cyan else OotdAccentIndigo
+    val accentSoftBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdAccentIndigoSoft
 
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
             delay(2200)
             toastMessage = null
+        }
+    }
+
+    LaunchedEffect(personBounds, stageSizePx, turntableReady) {
+        if (stageSizePx.width <= 0 || stageSizePx.height <= 0) return@LaunchedEffect
+        val bounds = personBounds ?: DEFAULT_PERSON_STAGE_BOUNDS
+        val res = turntableManipulator.updateFraming(
+            personBounds = bounds,
+            viewportWidthPx = stageSizePx.width,
+            viewportHeightPx = stageSizePx.height,
+            includeTurntable = turntableReady
+        )
+        framingPivot = res.pivot
+        cameraNode.transform = turntableManipulator.getTransform()
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "TryOnStage",
+                "stage=${stageSizePx.width}x${stageSizePx.height} person=${assets.personId} " +
+                    "pivot=${res.pivot} dist=${res.baseDistance} turntable=$turntableReady"
+            )
         }
     }
 
@@ -643,35 +731,9 @@ private fun TryOnContent(
             garmentIds = picked.map { it.assetId },
             garments = garments
         )
-        val summary = picked.joinToString(" + ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
-        toastMessage = "随机灵感：$summary"
-    }
-
-    fun saveCurrentLookToLookbook() {
-        val visible = LayeredOutfitState.orderedVisibleGarments(selection, garments)
-        if (visible.isEmpty()) {
-            toastMessage = "请先挑选要收藏的衣物"
-            return
-        }
-        val titleParts = visible.map { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
-        val outfitTitle = buildString {
-            append(sceneText.ifBlank { "日常" })
-            append(" · ")
-            append(titleParts.lastOrNull() ?: "穿搭")
-        }
-        val look = SavedOutfit(
-            id = "saved-" + System.currentTimeMillis(),
-            title = outfitTitle,
-            scene = sceneText.trim(),
-            preference = preferenceText.trim(),
-            garmentIds = visible.map { it.assetId },
-            reason = recommendation?.reason.orEmpty(),
-            createdAtMs = System.currentTimeMillis(),
-            isBuiltIn = false
-        )
-        onSaveToLookbook(look)
-        justBookmarked = true
-        toastMessage = "已收藏「$outfitTitle」到灵感集"
+        val summary = GarmentUiCatalog.orderedForReading(selection, garments)
+            .joinToString(" · ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap, assets.catalogVersion).miniName }
+        toastMessage = "已换上：$summary"
     }
 
     key(assets, sceneRetry) {
@@ -709,6 +771,7 @@ private fun TryOnContent(
                 if (rollbackGuard) return@LaunchedEffect
                 if (reqGarment == null) {
                     appliedStates = appliedStates - slotKey
+                    loadedAssetIdBySlot = loadedAssetIdBySlot - slotKey
                     appliedSelection = LayeredOutfitState.clearSlot(appliedSelection, slotKey)
                     return@LaunchedEffect
                 }
@@ -716,6 +779,7 @@ private fun TryOnContent(
                     is ModelLoadState.Ready -> {
                         garmentError = null
                         appliedStates = appliedStates + (slotKey to state)
+                        loadedAssetIdBySlot = loadedAssetIdBySlot + (slotKey to reqGarment.assetId)
                         appliedSelection = LayeredOutfitState.selectGarment(appliedSelection, reqGarment)
                         garmentVerified = true
                     }
@@ -723,8 +787,7 @@ private fun TryOnContent(
                     is ModelLoadState.Failed -> {
                         val prevId = appliedSelection.idFor(slotKey)
                         if (prevId != null && prevId != reqGarment.assetId) {
-                            garmentError = "${reqGarment.label} 加载失败（已保留上一件）：" +
-                                (state.error.message ?: "无法识别的三维格式")
+                            garmentError = "${reqGarment.label} 加载失败，已保留上一件"
                             rollbackGuard = true
                             val prevGarment = garmentsById[prevId]
                             if (prevGarment != null) {
@@ -733,8 +796,7 @@ private fun TryOnContent(
                         } else if (appliedStates.isEmpty()) {
                             onSceneBroken("衣物模型解不开")
                         } else {
-                            garmentError = "${reqGarment.label} 加载失败：" +
-                                (state.error.message ?: "无法识别的三维格式")
+                            garmentError = "${reqGarment.label} 加载失败，已跳过"
                             selection = LayeredOutfitState.clearSlot(selection, slotKey)
                         }
                     }
@@ -757,211 +819,198 @@ private fun TryOnContent(
             if (rollbackGuard) rollbackGuard = false
         }
 
-        val visibleNow = remember(selection, garments) {
-            LayeredOutfitState.orderedVisibleGarments(selection, garments)
+        val isOutfitSynced = remember(
+            personState,
+            multiSlot,
+            availableSlots,
+            selection,
+            loadedAssetIdBySlot,
+            fallbackSingleReq
+        ) {
+            if (personState !is ModelLoadState.Ready) return@remember false
+            if (multiSlot) {
+                availableSlots.all { slot -> selection.idFor(slot) == loadedAssetIdBySlot[slot] }
+            } else {
+                fallbackSingleReq == null || loadedAssetIdBySlot[fallbackSingleReq.slot] == fallbackSingleReq.assetId
+            }
         }
-        val lookSummaryText = remember(visibleNow, customMetaMap) {
-            if (visibleNow.isEmpty()) "尚未选定衣物"
-            else visibleNow.joinToString(" · ") { GarmentUiCatalog.resolveVisualMeta(it, customMetaMap).miniName }
+
+        val readingOrderedVisible = remember(appliedSelection, selection, garments, isOutfitSynced) {
+            val baseSel = if (appliedSelection.slotAssignments.isNotEmpty() && !isOutfitSynced) {
+                appliedSelection
+            } else {
+                selection
+            }
+            GarmentUiCatalog.orderedForReading(baseSel, garments)
+        }
+        val lookSummaryText = remember(readingOrderedVisible, customMetaMap, assets.catalogVersion) {
+            if (readingOrderedVisible.isEmpty()) "尚未选定衣物"
+            else readingOrderedVisible.joinToString(" · ") {
+                GarmentUiCatalog.resolveVisualMeta(it, customMetaMap, assets.catalogVersion).miniName
+            }
+        }
+        val isOuterCoveringInner = remember(readingOrderedVisible) {
+            val hasInner = readingOrderedVisible.any { it.slot == LayeredOutfitState.SLOT_INNER_TOP }
+            val outer = readingOrderedVisible.firstOrNull { it.slot == LayeredOutfitState.SLOT_OUTERWEAR }
+            hasInner && outer != null && outer.coversSlots.contains(LayeredOutfitState.SLOT_INNER_TOP)
+        }
+
+        fun saveCurrentLookToLookbook() {
+            if (!isOutfitSynced) {
+                toastMessage = "正在同步所选单品，请稍候收藏"
+                return
+            }
+            val visibleConfirmed = GarmentUiCatalog.orderedForReading(appliedSelection, garments)
+            if (visibleConfirmed.isEmpty()) {
+                toastMessage = "请先挑选要收藏的衣物"
+                return
+            }
+            val titleParts = visibleConfirmed.map {
+                GarmentUiCatalog.resolveVisualMeta(it, customMetaMap, assets.catalogVersion).miniName
+            }
+            val outfitTitle = buildString {
+                append(sceneText.ifBlank { "日常" })
+                append(" · ")
+                append(titleParts.lastOrNull() ?: "穿搭")
+            }
+            val look = SavedOutfit(
+                id = "saved-" + System.currentTimeMillis(),
+                title = outfitTitle,
+                scene = sceneText.trim(),
+                preference = preferenceText.trim(),
+                garmentIds = visibleConfirmed.map { it.assetId },
+                reason = recommendation?.reason.orEmpty(),
+                createdAtMs = System.currentTimeMillis(),
+                isBuiltIn = false
+            )
+            onSaveToLookbook(look)
+            justBookmarked = true
+            toastMessage = "已收藏「$outfitTitle」"
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. 顶部杂志风工具栏（独立固定顶栏区，避免 3D SurfaceView 与 UI 叠压遮挡）
-            var menuExpanded by remember { mutableStateOf(false) }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioPillButton(
-                        bg = chromeBg,
-                        border = chromeBorder,
-                        onClick = onBack
-                    ) {
-                        Text("‹ 返回", color = chromeInk, style = MaterialTheme.typography.labelLarge)
-                    }
-
-                    // 右侧：光影预设切换 + 收藏 + 折叠 + 更多设置
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                    StudioPillButton(
-                        bg = chromeBg,
-                        border = chromeBorder,
-                        onClick = onCycleLightPreset
-                    ) {
-                        Text(
-                            text = lightPreset.label.take(2),
-                            color = chromeInk,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    StudioIconButton(
-                        bg = chromeBg,
-                        border = chromeBorder,
-                        onClick = { saveCurrentLookToLookbook() }
-                    ) {
-                        OotdBookmarkIcon(
-                            tint = chromeInk,
-                            filled = justBookmarked,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    StudioIconButton(
-                        bg = chromeBg,
-                        border = chromeBorder,
-                        onClick = { panelCollapsed = !panelCollapsed }
-                    ) {
-                        OotdChevronIcon(
-                            tint = chromeInk,
-                            pointDown = !panelCollapsed,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Box {
-                        StudioIconButton(
-                            bg = chromeBg,
-                            border = chromeBorder,
-                            onClick = { menuExpanded = true }
-                        ) {
-                            Text("⋯", color = chromeInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("随机灵感换装") },
-                                onClick = {
-                                    menuExpanded = false
-                                    pickRandomLook()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("切换影棚光影（当前：${lightPreset.label}）") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCycleLightPreset()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("切换云端模特（当前：${assets.personDisplayName}）") },
-                                enabled = !syncing,
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenPersonPicker()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (syncing) "更新中…" else "更新云端衣橱") },
-                                enabled = !syncing,
-                                onClick = {
-                                    menuExpanded = false
-                                    onSyncRemote()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("工作室设置与技术口径") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenServerSettings()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("恢复默认造型") },
-                                onClick = {
-                                    menuExpanded = false
-                                    operationSeq.intValue++
-                                    garmentError = null
-                                    rollbackGuard = false
-                                    recommendation = null
-                                    recommendationError = null
-                                    selection = LayeredOutfitState.initialSelection(garments)
-                                }
-                            )
-                        }
-                    }
+            // 1. 单行顶栏（去除了独立 LOOK 胶囊与顶部折叠图标，把垂直空间还给人物）
+            TryOnTopBar(
+                chromeInk = chromeInk,
+                isDarkStage = isDarkStage,
+                lightPreset = lightPreset,
+                justBookmarked = justBookmarked,
+                canBookmark = isOutfitSynced,
+                autoRotateEnabled = autoRotateEnabled,
+                syncing = syncing,
+                personDisplayName = assets.personDisplayName,
+                onBack = onBack,
+                onCycleLightPreset = onCycleLightPreset,
+                onBookmark = { saveCurrentLookToLookbook() },
+                onResetView = {
+                    turntableManipulator.resetViewSmooth()
+                    toastMessage = "已回正视角"
+                },
+                onToggleAutoRotate = {
+                    autoRotateEnabled = !autoRotateEnabled
+                    toastMessage = if (autoRotateEnabled) "已开启缓慢旋转" else "已暂停自动旋转"
+                },
+                onOpenPersonPicker = onOpenPersonPicker,
+                onSyncRemote = onSyncRemote,
+                onOpenServerSettings = onOpenServerSettings,
+                onResetOutfit = {
+                    operationSeq.intValue++
+                    garmentError = null
+                    rollbackGuard = false
+                    recommendation = null
+                    recommendationError = null
+                    selection = LayeredOutfitState.initialSelection(garments)
                 }
-                }
+            )
 
-                // 第二行：独立居中的杂志风 LOOK 摘要胶囊
-                Surface(
-                    color = chromeBg,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, chromeBorder),
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = "LOOK",
-                            color = chromeMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(10.dp)
-                                .background(chromeBorder)
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = lookSummaryText,
-                            color = chromeInk,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            // 2. 中部独立 3D Filament 试衣舞台（严格限制在顶栏与底栏之间，折叠面板时自动放大画幅）
+            // 2. 独立 3D 展示台（固定底座 + 同步旋转人/衣/转盘）
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onSizeChanged { stageSizePx = it }
             ) {
                 SceneView(
                     modifier = Modifier.fillMaxSize(),
                     engine = engine,
                     modelLoader = modelLoader,
+                    cameraNode = cameraNode,
+                    cameraManipulator = turntableManipulator,
                     isOpaque = false,
-                    framingPadding = 0.08f,
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+                    autoCenterContent = false,
+                    autoFitContent = false,
+                    framingPadding = 0f,
+                    contentPadding = PaddingValues(0.dp),
                     mainLightNode = mainLightNode,
-                    fillLightNode = fillLightNode
-                ) {
-                    (personState as? ModelLoadState.Ready)?.let { ModelNode(modelInstance = it.instance) }
-                    val renderOrder = if (multiSlot) {
-                        listOf(
-                            Triple(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState),
-                            Triple(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState),
-                            Triple(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
-                        )
-                    } else {
-                        val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
-                        listOf(Triple(singleSlot, fallbackSingleReq, innerState))
+                    fillLightNode = fillLightNode,
+                    onFrame = {
+                        cameraNode.transform = turntableManipulator.getTransform()
+                        rotatingGroupNode?.rotation = Float3(0f, turntableManipulator.yawDeg, 0f)
                     }
-                    renderOrder.forEach { (slotKey, reqG, slotState) ->
-                        val nodeState = if (reqG != null) {
-                            (slotState as? ModelLoadState.Ready) ?: appliedStates[slotKey]
-                        } else null
-                        nodeState?.let { ModelNode(modelInstance = it.instance) }
+                ) {
+                    // 固定底座：不随转盘旋转
+                    if (turntableBaseState is ModelLoadState.Ready && turntableRotorState is ModelLoadState.Ready) {
+                        ModelNode(
+                            modelInstance = turntableBaseState.instance,
+                            position = framingPivot
+                        )
+                    }
+
+                    // 旋转父节点：T(P) * Ry(yaw)
+                    Node(
+                        position = framingPivot,
+                        rotation = Float3(0f, turntableManipulator.yawDeg, 0f),
+                        apply = {
+                            rotatingGroupNode = this
+                            rotation = Float3(0f, turntableManipulator.yawDeg, 0f)
+                        }
+                    ) {
+                        // 转盘与刻线（与人体共享原点 P 同步旋转）
+                        if (turntableBaseState is ModelLoadState.Ready && turntableRotorState is ModelLoadState.Ready) {
+                            ModelNode(modelInstance = turntableRotorState.instance)
+                        }
+
+                        // T(-P) * M_initial：人、L1、L2 共享初始坐标系并绕 P 同步转动
+                        Node(position = Float3(-framingPivot.x, -framingPivot.y, -framingPivot.z)) {
+                            (personState as? ModelLoadState.Ready)?.let { pReady ->
+                                ModelNode(
+                                    modelInstance = pReady.instance,
+                                    apply = {
+                                        val box = boundingBox
+                                        val c = box.center
+                                        val h = box.halfExtent
+                                        val measured = StageBounds(
+                                            minX = c[0] - h[0],
+                                            maxX = c[0] + h[0],
+                                            minY = c[1] - h[1],
+                                            maxY = c[1] + h[1],
+                                            minZ = c[2] - h[2],
+                                            maxZ = c[2] + h[2]
+                                        )
+                                        if (measured.height > 0.3f && measured != personBounds) {
+                                            personBounds = measured
+                                        }
+                                    }
+                                )
+                            }
+
+                            val renderOrder = if (multiSlot) {
+                                listOf(
+                                    Triple(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState),
+                                    Triple(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState),
+                                    Triple(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
+                                )
+                            } else {
+                                val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
+                                listOf(Triple(singleSlot, fallbackSingleReq, innerState))
+                            }
+                            renderOrder.forEach { (slotKey, reqG, slotState) ->
+                                val nodeState = if (reqG != null) {
+                                    (slotState as? ModelLoadState.Ready) ?: appliedStates[slotKey]
+                                } else null
+                                nodeState?.let { ModelNode(modelInstance = it.instance) }
+                            }
+                        }
                     }
                 }
 
@@ -980,29 +1029,7 @@ private fun TryOnContent(
                 }
             }
 
-            // 3. 轻提示胶囊（位于底栏上方，不被 3D 视口或顶栏遮挡）
-            toastMessage?.let { msg ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        color = OotdInk,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = msg,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-
-            // 4. 底部可折叠画廊风试衣间抽屉
+            // 3. 底部可折叠抽屉（仅上圆角，绝不再在独立行插入 toast 挤压 3D 舞台）
             Surface(
                 color = drawerBg,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
@@ -1013,368 +1040,859 @@ private fun TryOnContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     if (panelCollapsed) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = lookSummaryText,
-                                    color = chromeInk,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "单指滑动旋转，双指缩放检视剪裁细节",
-                                    color = chromeMuted,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Button(
-                                onClick = { panelCollapsed = false },
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = chromeInk,
-                                    contentColor = if (isDarkStage) OotdInk else Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
-                            ) {
-                                Text("展开衣橱", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
+                        TryOnCollapsedBar(
+                            summaryText = toastMessage ?: lookSummaryText,
+                            chromeInk = chromeInk,
+                            chromeMuted = chromeMuted,
+                            accentColor = accentColor,
+                            onExpand = { panelCollapsed = false }
+                        )
                     } else {
-                        val statusBanner: Pair<String, Color>? = when {
-                            syncError != null -> "云端更新失败：$syncError（保留当前造型）" to OotdRose
-                            garmentError != null -> garmentError!! to OotdRose
-                            syncing && syncStatus != null -> syncStatus to chromeMuted
-                            offlineNotice != null -> offlineNotice to chromeMuted
-                            else -> null
-                        }
-                        statusBanner?.let { (text, tint) ->
-                            Text(
-                                text = text,
-                                color = tint,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-
-                        // 模式分段切换 + 随机灵感按钮
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(chromeCardBg)
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                StudioPanelMode.entries.forEach { mode ->
-                                    val selected = mode == panelMode
-                                    Surface(
-                                        onClick = { panelMode = mode },
-                                        shape = RoundedCornerShape(50),
-                                        color = if (selected) chromeInk else Color.Transparent
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            if (mode == StudioPanelMode.AI_STYLIST) {
-                                                OotdSparkleIcon(
-                                                    tint = if (selected) {
-                                                        if (isDarkStage) OotdInk else Color.White
-                                                    } else chromeInk,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                            }
-                                            Text(
-                                                text = mode.title,
-                                                color = if (selected) {
-                                                    if (isDarkStage) OotdInk else Color.White
-                                                } else chromeMuted,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                onClick = { pickRandomLook() },
-                                shape = RoundedCornerShape(50),
-                                color = chromeCardBg,
-                                border = BorderStroke(1.dp, chromeBorder)
-                            ) {
-                                Text(
-                                    text = "随机灵感",
-                                    color = chromeInk,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(10.dp))
+                        TryOnStatusInlineBanner(
+                            syncError = syncError,
+                            garmentError = garmentError,
+                            syncing = syncing,
+                            syncStatus = syncStatus,
+                            offlineNotice = offlineNotice,
+                            chromeMuted = chromeMuted,
+                            onRetrySync = onSyncRemote
+                        )
 
                         when (panelMode) {
                             StudioPanelMode.LAYERS -> {
-                                if (multiSlot) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        availableSlots.forEach { slot ->
-                                            val isActiveTab = slot == activeSlot
-                                            val assignedId = selection.idFor(slot)
-                                            val assignedMeta = assignedId?.let { garmentsById[it] }?.let {
-                                                GarmentUiCatalog.resolveVisualMeta(it, customMetaMap)
-                                            }
-                                            val slotLabel = GarmentUiCatalog.slotSimpleTitle(slot)
-                                            val tabText = assignedMeta?.let { "$slotLabel · ${it.miniName}" } ?: slotLabel
-                                            Surface(
-                                                onClick = { activeSlot = slot },
-                                                shape = RoundedCornerShape(50),
-                                                color = if (isActiveTab) chromeInk else chromeCardBg,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isActiveTab) chromeInk else chromeBorder
-                                                ),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
-                                                ) {
-                                                    Text(
-                                                        text = tabText,
-                                                        color = if (isActiveTab) {
-                                                            if (isDarkStage) OotdInk else Color.White
-                                                        } else chromeInk,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontSize = 11.5.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(10.dp))
+                                val loadingSlotId: String? = when (activeSlot) {
+                                    LayeredOutfitState.SLOT_INNER_TOP ->
+                                        if (innerReq != null && innerState !is ModelLoadState.Ready && innerState !is ModelLoadState.Failed) innerReq.assetId else null
+                                    LayeredOutfitState.SLOT_OUTERWEAR ->
+                                        if (outerReq != null && outerState !is ModelLoadState.Ready && outerState !is ModelLoadState.Failed) outerReq.assetId else null
+                                    LayeredOutfitState.SLOT_BOTTOM ->
+                                        if (bottomReq != null && bottomState !is ModelLoadState.Ready && bottomState !is ModelLoadState.Failed) bottomReq.assetId else null
+                                    else -> null
                                 }
-
-                                val shownOptions = if (multiSlot) {
-                                    garments.filter { it.slot == activeSlot }
-                                } else {
-                                    garments
-                                }
-
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (multiSlot && activeSlot == LayeredOutfitState.SLOT_OUTERWEAR) {
-                                        item(key = "clear-outerwear") {
-                                            val noOuter = selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) == null
-                                            Surface(
-                                                onClick = {
-                                                    if (!noOuter) {
-                                                        operationSeq.intValue++
-                                                        garmentError = null
-                                                        rollbackGuard = false
-                                                        selection = LayeredOutfitState.clearSlot(
-                                                            selection,
-                                                            LayeredOutfitState.SLOT_OUTERWEAR
-                                                        )
-                                                    }
-                                                },
-                                                color = if (noOuter) chromeInk.copy(alpha = 0.08f) else chromeCardBg,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(
-                                                    width = if (noOuter) 1.5.dp else 1.dp,
-                                                    color = if (noOuter) chromeInk else chromeBorder
-                                                ),
-                                                modifier = Modifier.width(88.dp).height(114.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.fillMaxSize().padding(10.dp),
-                                                    verticalArrangement = Arrangement.Center,
-                                                    horizontalAlignment = Alignment.CenterHorizontally
-                                                ) {
-                                                    Text(
-                                                        text = if (noOuter) "已脱外套" else "脱掉外套",
-                                                        color = chromeInk,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontSize = 12.sp
-                                                    )
-                                                    Spacer(Modifier.height(4.dp))
-                                                    Text(
-                                                        text = "仅看内搭",
-                                                        color = chromeMuted,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontSize = 10.sp
-                                                    )
-                                                }
-                                            }
+                                TryOnLayersDrawer(
+                                    assets = assets,
+                                    multiSlot = multiSlot,
+                                    availableSlots = availableSlots,
+                                    activeSlot = activeSlot,
+                                    selection = selection,
+                                    customThumbMap = customThumbMap,
+                                    customMetaMap = customMetaMap,
+                                    loadingAssetId = loadingSlotId,
+                                    isDarkStage = isDarkStage,
+                                    chromeInk = chromeInk,
+                                    chromeMuted = chromeMuted,
+                                    chromeBorder = chromeBorder,
+                                    accentColor = accentColor,
+                                    accentSoftBg = accentSoftBg,
+                                    summaryText = toastMessage ?: if (isOuterCoveringInner) {
+                                        "$lookSummaryText · 外套遮住部分内搭"
+                                    } else {
+                                        lookSummaryText
+                                    },
+                                    onSelectSlot = { activeSlot = it },
+                                    onOpenAiMode = { panelMode = StudioPanelMode.AI_STYLIST },
+                                    onCollapse = { panelCollapsed = true },
+                                    onClearOuterwear = {
+                                        if (selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) != null) {
+                                            operationSeq.intValue++
+                                            garmentError = null
+                                            rollbackGuard = false
+                                            selection = LayeredOutfitState.clearSlot(
+                                                selection,
+                                                LayeredOutfitState.SLOT_OUTERWEAR
+                                            )
+                                            toastMessage = "已脱掉外套"
                                         }
-                                    }
-
-                                    items(shownOptions, key = { it.assetId }) { g ->
+                                    },
+                                    onSelectGarment = { g ->
                                         val isCurrent = selection.idFor(g.slot) == g.assetId
-                                        val meta = remember(g.assetId, g.label, g.slot, customMetaMap) {
-                                            GarmentUiCatalog.resolveVisualMeta(g, customMetaMap)
+                                        operationSeq.intValue++
+                                        garmentError = null
+                                        rollbackGuard = false
+                                        if (isCurrent && g.slot == LayeredOutfitState.SLOT_OUTERWEAR) {
+                                            selection = LayeredOutfitState.clearSlot(selection, g.slot)
+                                            toastMessage = "已脱掉外套"
+                                        } else if (!isCurrent) {
+                                            selection = LayeredOutfitState.selectGarment(selection, g)
                                         }
-                                        StudioGarmentTile(
-                                            garment = g,
-                                            meta = meta,
-                                            customThumbPath = customThumbMap[g.assetId],
-                                            selected = isCurrent,
-                                            isDarkStage = isDarkStage,
-                                            onClick = {
-                                                operationSeq.intValue++
-                                                garmentError = null
-                                                rollbackGuard = false
-                                                if (isCurrent && g.slot == LayeredOutfitState.SLOT_OUTERWEAR) {
-                                                    selection = LayeredOutfitState.clearSlot(selection, g.slot)
-                                                    toastMessage = "已脱掉外套"
-                                                } else if (!isCurrent) {
-                                                    selection = LayeredOutfitState.selectGarment(selection, g)
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
+                                    },
+                                    onClickSummary = { showWornDetailsDialog = true },
+                                    onPickRandomLook = { pickRandomLook() }
+                                )
                             }
 
                             StudioPanelMode.AI_STYLIST -> {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    items(GarmentUiCatalog.QUICK_SCENES) { s ->
-                                        StudioChoiceChip(
-                                            label = s,
-                                            selected = sceneText == s,
-                                            isDarkStage = isDarkStage,
-                                            onClick = { sceneText = s }
-                                        )
-                                    }
-                                    items(GarmentUiCatalog.QUICK_PREFERENCES) { p ->
-                                        StudioChoiceChip(
-                                            label = p,
-                                            selected = preferenceText == p,
-                                            isDarkStage = isDarkStage,
-                                            onClick = { preferenceText = p }
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-
-                                val fieldColors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = chromeInk,
-                                    unfocusedTextColor = chromeInk,
-                                    cursorColor = chromeInk,
-                                    focusedBorderColor = chromeInk,
-                                    unfocusedBorderColor = chromeBorder,
-                                    focusedLabelColor = chromeInk,
-                                    unfocusedLabelColor = chromeMuted
+                                TryOnAiStylistDrawer(
+                                    sceneText = sceneText,
+                                    preferenceText = preferenceText,
+                                    recommending = recommending,
+                                    recommendation = recommendation,
+                                    recommendationError = recommendationError,
+                                    isDarkStage = isDarkStage,
+                                    chromeInk = chromeInk,
+                                    chromeMuted = chromeMuted,
+                                    chromeBorder = chromeBorder,
+                                    accentColor = accentColor,
+                                    canBookmark = isOutfitSynced,
+                                    onSceneChange = { sceneText = it },
+                                    onPreferenceChange = { preferenceText = it },
+                                    onBackToLayers = { panelMode = StudioPanelMode.LAYERS },
+                                    onCollapse = { panelCollapsed = true },
+                                    onTriggerRecommend = { triggerAiRecommend() },
+                                    onSaveLook = { saveCurrentLookToLookbook() }
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showWornDetailsDialog) {
+            AlertDialog(
+                onDismissRequest = { showWornDetailsDialog = false },
+                containerColor = OotdPaper,
+                title = { Text("当前已穿清单", color = OotdInk) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (readingOrderedVisible.isEmpty()) {
+                            Text("暂未穿戴任何成衣", style = MaterialTheme.typography.bodyMedium, color = OotdInkMuted)
+                        } else {
+                            readingOrderedVisible.forEach { g ->
+                                val meta = GarmentUiCatalog.resolveVisualMeta(g, customMetaMap, assets.catalogVersion)
+                                val slotTitle = GarmentUiCatalog.slotSimpleTitle(g.slot)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    OutlinedTextField(
-                                        value = sceneText,
-                                        onValueChange = { sceneText = it },
-                                        label = { Text("场合") },
-                                        singleLine = true,
-                                        colors = fieldColors,
-                                        modifier = Modifier.weight(1f)
+                                    Text(
+                                        text = "$slotTitle · ${meta.shortName}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = OotdInk
                                     )
-                                    OutlinedTextField(
-                                        value = preferenceText,
-                                        onValueChange = { preferenceText = it },
-                                        label = { Text("偏好") },
-                                        singleLine = true,
-                                        colors = fieldColors,
-                                        modifier = Modifier.weight(1f)
+                                    Text(
+                                        text = meta.styleTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OotdInkMuted
                                     )
-                                    Button(
-                                        onClick = { triggerAiRecommend() },
-                                        enabled = !recommending,
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = chromeInk,
-                                            contentColor = if (isDarkStage) OotdInk else Color.White
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp),
-                                        modifier = Modifier.height(54.dp)
-                                    ) {
-                                        if (recommending) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = if (isDarkStage) OotdInk else Color.White
-                                            )
-                                        } else {
-                                            Text("搭配", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        }
-                                    }
                                 }
+                            }
+                        }
+                        if (isOuterCoveringInner) {
+                            Text(
+                                text = "外套已遮住部分内搭，可点「不穿外套」单独查看内搭。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OotdInkMuted
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showWornDetailsDialog = false }) { Text("关闭") }
+                }
+            )
+        }
+    }
+}
 
-                                recommendationError?.let { err ->
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(err, color = OotdRose, style = MaterialTheme.typography.bodySmall)
-                                }
+@Composable
+private fun TryOnTopBar(
+    chromeInk: Color,
+    isDarkStage: Boolean,
+    lightPreset: StudioLightPreset,
+    justBookmarked: Boolean,
+    canBookmark: Boolean,
+    autoRotateEnabled: Boolean,
+    syncing: Boolean,
+    personDisplayName: String,
+    onBack: () -> Unit,
+    onCycleLightPreset: () -> Unit,
+    onBookmark: () -> Unit,
+    onResetView: () -> Unit,
+    onToggleAutoRotate: () -> Unit,
+    onOpenPersonPicker: () -> Unit,
+    onSyncRemote: () -> Unit,
+    onOpenServerSettings: () -> Unit,
+    onResetOutfit: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val compactTopLabels = LocalDensity.current.fontScale >= 1.35f
+    val menuBg = if (isDarkStage) OotdStudioColors.GlassCard else OotdPaper
 
-                                recommendation?.let { r ->
-                                    if (!r.isNoMatch && r.reason.isNotBlank()) {
-                                        Spacer(Modifier.height(8.dp))
-                                        Surface(
-                                            color = chromeCardBg,
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, chromeBorder)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = r.reason,
-                                                    color = chromeInk,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                TextButton(
-                                                    onClick = { saveCurrentLookToLookbook() },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) {
-                                                    Text("收藏", color = chromeInk, style = MaterialTheme.typography.labelMedium)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .height(50.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onBack)
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "‹",
+                color = chromeInk,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Normal
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "试衣间",
+                color = chromeInk,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onCycleLightPreset)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OotdSunIcon(tint = chromeInk, modifier = Modifier.size(18.dp))
+                if (!compactTopLabels) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = lightPreset.shortLabel,
+                        color = chromeInk,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .alpha(if (canBookmark) 1f else 0.45f)
+                    .clickable(enabled = canBookmark, onClick = onBookmark)
+                    .semantics { contentDescription = if (canBookmark) "收藏当前造型" else "造型加载中" },
+                contentAlignment = Alignment.Center
+            ) {
+                OotdBookmarkIcon(
+                    tint = chromeInk,
+                    filled = justBookmarked,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { menuExpanded = true }
+                        .semantics { contentDescription = "更多试衣间操作" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("⋯", color = chromeInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    containerColor = menuBg,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("回正视角", color = chromeInk) },
+                        onClick = {
+                            menuExpanded = false
+                            onResetView()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (autoRotateEnabled) "暂停自动旋转" else "开启自动旋转", color = chromeInk) },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleAutoRotate()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("切换模特（当前：$personDisplayName）", color = chromeInk) },
+                        enabled = !syncing,
+                        onClick = {
+                            menuExpanded = false
+                            onOpenPersonPicker()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (syncing) "更新中…" else "更新云端衣橱", color = chromeInk) },
+                        enabled = !syncing,
+                        onClick = {
+                            menuExpanded = false
+                            onSyncRemote()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("设置", color = chromeInk) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenServerSettings()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("恢复默认造型", color = chromeInk) },
+                        onClick = {
+                            menuExpanded = false
+                            onResetOutfit()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TryOnCollapsedBar(
+    summaryText: String,
+    chromeInk: Color,
+    chromeMuted: Color,
+    accentColor: Color,
+    onExpand: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = summaryText,
+                color = chromeInk,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "拖动旋转，双指缩放",
+                color = chromeMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onExpand)
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "展开衣橱",
+                color = accentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(4.dp))
+            OotdChevronIcon(tint = accentColor, pointDown = false, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun TryOnStatusInlineBanner(
+    syncError: String?,
+    garmentError: String?,
+    syncing: Boolean,
+    syncStatus: String?,
+    offlineNotice: String?,
+    chromeMuted: Color,
+    onRetrySync: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val banner: Pair<String, Color>? = when {
+        syncError != null -> "同步失败：$syncError" to OotdRose
+        garmentError != null -> garmentError to OotdRose
+        syncing && syncStatus != null -> syncStatus to chromeMuted
+        offlineNotice != null -> offlineNotice to chromeMuted
+        else -> null
+    }
+    banner?.let { (text, tint) ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp)
+                .clickable { expanded = !expanded },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = text,
+                color = tint,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = if (expanded) 4 else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (syncError != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "重试",
+                    color = OotdAccentIndigo,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onRetrySync)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TryOnLayersDrawer(
+    assets: ActiveAssets,
+    multiSlot: Boolean,
+    availableSlots: List<String>,
+    activeSlot: String,
+    selection: LayeredOutfitSelection,
+    customThumbMap: Map<String, String>,
+    customMetaMap: Map<String, GarmentVisualMeta>,
+    loadingAssetId: String?,
+    isDarkStage: Boolean,
+    chromeInk: Color,
+    chromeMuted: Color,
+    chromeBorder: Color,
+    accentColor: Color,
+    accentSoftBg: Color,
+    summaryText: String,
+    onSelectSlot: (String) -> Unit,
+    onOpenAiMode: () -> Unit,
+    onCollapse: () -> Unit,
+    onClearOuterwear: () -> Unit,
+    onSelectGarment: (GarmentOption) -> Unit,
+    onClickSummary: () -> Unit,
+    onPickRandomLook: () -> Unit
+) {
+    val shownOptions = if (multiSlot) {
+        assets.garments.filter { it.slot == activeSlot }
+    } else {
+        assets.garments
+    }
+    val includeNoOuterCard = multiSlot && activeSlot == LayeredOutfitState.SLOT_OUTERWEAR
+    val totalItemCount = shownOptions.size + if (includeNoOuterCard) 1 else 0
+
+    // 第一行：类别文字 + 靛蓝下划线 | AI 搭配入口 + 收起按钮
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (multiSlot) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                availableSlots.forEach { slot ->
+                    val isActiveTab = slot == activeSlot
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onSelectSlot(slot) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = GarmentUiCatalog.slotSimpleTitle(slot),
+                            color = if (isActiveTab) accentColor else chromeMuted,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isActiveTab) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(2.dp)
+                                .background(if (isActiveTab) accentColor else Color.Transparent)
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = "可选成衣",
+                color = chromeInk,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenAiMode)
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OotdSparkleIcon(tint = accentColor, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "AI 搭配",
+                    color = accentColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onCollapse)
+                    .semantics { contentDescription = "收起衣橱面板" },
+                contentAlignment = Alignment.Center
+            ) {
+                OotdChevronIcon(tint = chromeMuted, pointDown = true, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    // 第二行：两件居中、三件排满、更多横滑露出下一件
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val gap = 10.dp
+        val tileWidth: Dp = when {
+            totalItemCount <= 2 -> 132.dp.coerceAtMost((maxWidth - gap) / 2f)
+            totalItemCount == 3 -> ((maxWidth - gap * 2) / 3f).coerceAtLeast(94.dp)
+            else -> 110.dp
+        }
+        val useCenteredRow = totalItemCount <= 2
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (useCenteredRow) Arrangement.spacedBy(gap, Alignment.CenterHorizontally) else Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (includeNoOuterCard) {
+                item(key = "clear-outerwear") {
+                    val noOuter = selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) == null
+                    Surface(
+                        onClick = onClearOuterwear,
+                        color = if (noOuter) accentSoftBg else if (isDarkStage) OotdStudioColors.GlassSurface else OotdLinen,
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(
+                            width = if (noOuter) 1.8.dp else 1.dp,
+                            color = if (noOuter) accentColor else chromeBorder
+                        ),
+                        modifier = Modifier
+                            .width(tileWidth)
+                            .height(96.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(8.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "不穿外套",
+                                color = if (noOuter) accentColor else chromeInk,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "仅展示内搭",
+                                color = chromeMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(shownOptions, key = { it.assetId }) { g ->
+                val isCurrent = selection.idFor(g.slot) == g.assetId
+                val meta = remember(g.assetId, g.label, g.slot, customMetaMap, assets.catalogVersion) {
+                    GarmentUiCatalog.resolveVisualMeta(g, customMetaMap, assets.catalogVersion)
+                }
+                StudioGarmentTile(
+                    garment = g,
+                    meta = meta,
+                    catalogVersion = assets.catalogVersion,
+                    customThumbPath = customThumbMap[g.assetId],
+                    selected = isCurrent,
+                    loading = loadingAssetId == g.assetId,
+                    isDarkStage = isDarkStage,
+                    accentColor = accentColor,
+                    accentSoftBg = accentSoftBg,
+                    tileWidth = tileWidth,
+                    onClick = { onSelectGarment(g) }
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+
+    // 第三行：阅读顺序搭配摘要 | 「换一套」
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = summaryText,
+            color = chromeMuted,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onClickSummary)
+                .padding(vertical = 6.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onPickRandomLook)
+                .heightIn(min = 38.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OotdShuffleIcon(tint = accentColor, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "换一套",
+                color = accentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun TryOnAiStylistDrawer(
+    sceneText: String,
+    preferenceText: String,
+    recommending: Boolean,
+    recommendation: RecommendationResult?,
+    recommendationError: String?,
+    isDarkStage: Boolean,
+    chromeInk: Color,
+    chromeMuted: Color,
+    chromeBorder: Color,
+    accentColor: Color,
+    canBookmark: Boolean,
+    onSceneChange: (String) -> Unit,
+    onPreferenceChange: (String) -> Unit,
+    onBackToLayers: () -> Unit,
+    onCollapse: () -> Unit,
+    onTriggerRecommend: () -> Unit,
+    onSaveLook: () -> Unit
+) {
+    var showCustomInputs by remember { mutableStateOf(false) }
+    var expandReason by remember { mutableStateOf(false) }
+    val chromeCardBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdLinen
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBackToLayers)
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("‹ 返回换衣", color = chromeInk, style = MaterialTheme.typography.titleSmall)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onCollapse)
+                    .semantics { contentDescription = "收起 AI 搭配面板" },
+                contentAlignment = Alignment.Center
+            ) {
+                OotdChevronIcon(tint = chromeMuted, pointDown = true, modifier = Modifier.size(15.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 280.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("场合", color = chromeMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(36.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                    items(GarmentUiCatalog.QUICK_SCENES) { s ->
+                        StudioChoiceChip(
+                            label = s,
+                            selected = sceneText == s,
+                            isDarkStage = isDarkStage,
+                            onClick = { onSceneChange(s) }
+                        )
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("偏好", color = chromeMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(36.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                    items(GarmentUiCatalog.QUICK_PREFERENCES) { p ->
+                        StudioChoiceChip(
+                            label = p,
+                            selected = preferenceText == p,
+                            isDarkStage = isDarkStage,
+                            onClick = { onPreferenceChange(p) }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showCustomInputs) "收起自定义输入" else "自定义场合或偏好 ›",
+                    color = accentColor,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showCustomInputs = !showCustomInputs }
+                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                )
+                Button(
+                    onClick = onTriggerRecommend,
+                    enabled = !recommending,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = chromeInk,
+                        contentColor = if (isDarkStage) OotdInk else Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    if (recommending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = if (isDarkStage) OotdInk else Color.White
+                        )
+                    } else {
+                        Text("生成搭配", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            if (showCustomInputs) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = chromeInk,
+                    unfocusedTextColor = chromeInk,
+                    cursorColor = chromeInk,
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = chromeBorder,
+                    focusedLabelColor = accentColor,
+                    unfocusedLabelColor = chromeMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = sceneText,
+                        onValueChange = onSceneChange,
+                        label = { Text("场合") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = preferenceText,
+                        onValueChange = onPreferenceChange,
+                        label = { Text("偏好") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            recommendationError?.let { err ->
+                Text(err, color = OotdRose, style = MaterialTheme.typography.bodySmall)
+            }
+
+            recommendation?.let { r ->
+                if (!r.isNoMatch && r.reason.isNotBlank()) {
+                    Surface(
+                        color = chromeCardBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, chromeBorder),
+                        modifier = Modifier.clickable { expandReason = !expandReason }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = r.reason,
+                                color = chromeInk,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = if (expandReason) 6 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(
+                                enabled = canBookmark,
+                                onClick = onSaveLook,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("收藏", color = accentColor, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -1388,90 +1906,95 @@ private fun TryOnContent(
 private fun StudioGarmentTile(
     garment: GarmentOption,
     meta: GarmentVisualMeta,
+    catalogVersion: String,
     customThumbPath: String?,
     selected: Boolean,
+    loading: Boolean,
     isDarkStage: Boolean,
+    accentColor: Color,
+    accentSoftBg: Color,
+    tileWidth: Dp,
     onClick: () -> Unit
 ) {
-    val cardBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdPaper
-    val wellBg = if (isDarkStage) Color(0xFF2B2E36) else OotdLinen
+    val cardBg = if (selected) accentSoftBg else if (isDarkStage) OotdStudioColors.GlassSurface else OotdPaper
+    val wellBg = garmentWellColorFor(meta = meta, isDarkStage = isDarkStage)
     val borderIdle = if (isDarkStage) OotdStudioColors.Hairline else OotdHairline
-    val borderSel = if (isDarkStage) Color.White else OotdInk
     val inkColor = if (isDarkStage) Color(0xFFF4F2EE) else OotdInk
-    val subColor = if (isDarkStage) Color(0xFFB2AEA6) else OotdInkMuted
 
     Surface(
         onClick = onClick,
         color = cardBg,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) borderSel else borderIdle
+            width = if (selected) 1.8.dp else 1.dp,
+            color = if (selected) accentColor else borderIdle
         ),
-        modifier = Modifier.width(126.dp).height(114.dp)
+        modifier = Modifier
+            .width(tileWidth)
+            .height(96.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(66.dp)
+                    .height(70.dp)
             ) {
                 GarmentThumbnailWell(
                     assetId = garment.assetId,
                     meta = meta,
                     customThumbPath = customThumbPath,
+                    catalogVersion = catalogVersion,
+                    garmentLabel = garment.label,
                     wellColor = wellBg,
-                    imagePadding = 4.dp,
+                    imagePadding = 5.dp,
                     modifier = Modifier.matchParentSize()
                 )
-                if (selected) {
+                if (loading) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(5.dp)
-                            .size(16.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
-                            .background(borderSel),
+                            .background(OotdPaper.copy(alpha = 0.9f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = accentColor
+                        )
+                    }
+                } else if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(accentColor),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "✓",
-                            color = if (isDarkStage) OotdInk else Color.White,
+                            color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                verticalArrangement = Arrangement.Center
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(meta.primaryColorArgb))
-                            .border(0.6.dp, OotdHairlineStrong, CircleShape)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = meta.shortName,
-                        color = inkColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 Text(
-                    text = meta.styleTag,
-                    color = subColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
+                    text = meta.miniName,
+                    color = if (selected) accentColor else inkColor,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1487,7 +2010,7 @@ private fun StudioChoiceChip(
     isDarkStage: Boolean,
     onClick: () -> Unit
 ) {
-    val activeBg = if (isDarkStage) Color.White else OotdInk
+    val activeBg = if (isDarkStage) Color.White else OotdAccentIndigo
     val activeInk = if (isDarkStage) OotdInk else Color.White
     val idleBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdLinen
     val idleInk = if (isDarkStage) Color(0xFFD8D5CE) else OotdInkMuted
@@ -1505,48 +2028,6 @@ private fun StudioChoiceChip(
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
         )
-    }
-}
-
-@Composable
-private fun StudioPillButton(
-    bg: Color,
-    border: Color,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = bg,
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, border)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        ) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun StudioIconButton(
-    bg: Color,
-    border: Color,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = bg,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, border),
-        modifier = Modifier.size(34.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
-        }
     }
 }
 
@@ -1686,13 +2167,14 @@ private fun ServerEndpointDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("工作室设置与技术口径") },
+        containerColor = OotdPaper,
+        title = { Text("工作室设置与技术口径", color = OotdInk) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "当前服务端：${current.baseUrl}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = OotdInkMuted
                 )
                 OutlinedTextField(
                     value = urlText,
@@ -1716,7 +2198,7 @@ private fun ServerEndpointDialog(
                 validationError?.let { err ->
                     Text(
                         text = err,
-                        color = MaterialTheme.colorScheme.error,
+                        color = OotdRose,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -1790,7 +2272,8 @@ private fun RemotePersonPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择云端试衣模特") },
+        containerColor = OotdPaper,
+        title = { Text("选择云端试衣模特", color = OotdInk) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loading) {
@@ -1799,11 +2282,11 @@ private fun RemotePersonPickerDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("正在获取云端模特列表…", style = MaterialTheme.typography.bodySmall)
+                        Text("正在获取云端模特列表…", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
                     }
                 }
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(it, color = OotdRose, style = MaterialTheme.typography.bodySmall)
                 }
                 persons.forEach { p ->
                     val isCurrent = p.personId == currentPersonId
@@ -1811,9 +2294,9 @@ private fun RemotePersonPickerDialog(
                     val wNote = p.bodyWeightKg?.let { "${it.toInt()}kg" } ?: "未测体重"
                     Surface(
                         onClick = { onSelectPerson(p) },
-                        color = if (isCurrent) OotdLinen else OotdPaper,
+                        color = if (isCurrent) OotdAccentIndigoSoft else OotdPaper,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (isCurrent) OotdInk else OotdHairline),
+                        border = BorderStroke(1.dp, if (isCurrent) OotdAccentIndigo else OotdHairline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1839,7 +2322,8 @@ private fun RemotePersonPickerDialog(
                                 Text(
                                     text = "当前",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = OotdRose
+                                    color = OotdAccentIndigo,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }

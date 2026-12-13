@@ -8,10 +8,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,7 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.CatalogApi
 import com.ootd.ai.data.CustomAssetStore
@@ -339,38 +346,66 @@ private fun OotdAppRoot() {
                     ) {
                         MainTab.entries.forEach { tab ->
                             val selected = tab == currentTab
-                            val iconColor = if (selected) OotdNavy else OotdInkMuted
+                            val iconColor = if (selected) OotdAccentIndigo else OotdInkMuted
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = OotdNavy,
-                                    selectedTextColor = OotdNavy,
-                                    indicatorColor = OotdChampagneSoft,
+                                    selectedIconColor = OotdAccentIndigo,
+                                    selectedTextColor = OotdAccentIndigo,
+                                    indicatorColor = Color.Transparent,
                                     unselectedIconColor = OotdInkMuted,
                                     unselectedTextColor = OotdInkMuted
                                 ),
                                 icon = {
-                                    when (tab) {
-                                        MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(22.dp))
-                                        MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(22.dp))
-                                        MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(22.dp))
+                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(20.dp)
+                                                .height(2.dp)
+                                                .background(if (selected) OotdAccentIndigo else Color.Transparent)
+                                        )
+                                        Spacer(Modifier.height(5.dp))
+                                        when (tab) {
+                                            MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                                            MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
+                                            MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                        }
                                     }
                                 },
-                                label = { Text(tab.title) }
+                                label = {
+                                    Text(
+                                        text = tab.title,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
                             )
                         }
                     }
                 }
             }
         ) { innerPadding ->
+            fun launchTryOnSafely(config: TryOnLaunchConfig) {
+                if (route is AppRoute.MainShell) {
+                    route = AppRoute.TryOn(config)
+                }
+            }
+
             when (currentTab) {
                 MainTab.HOME -> HomeScreen(
-                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    onEnterCaptureGuide = { route = AppRoute.CaptureGuide },
-                    onLaunchTryOnWithConfig = { cfg -> route = AppRoute.TryOn(cfg) },
+                    onEnterTryOn = { launchTryOnSafely(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
+                    onEnterCaptureGuide = {
+                        if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
+                    },
+                    onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
+                    onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
+                    onRetryLoad = { refreshShellSnapshot(selectedPersonId) },
                     activeAssets = activeAssets,
+                    customThumbMap = customThumbMap,
+                    customMetaMap = customMetaMap,
+                    assetsLoading = activeAssets == null && syncErr == null,
+                    syncError = syncErr,
                     savedLookCount = lookbookOutfits.size,
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -403,9 +438,11 @@ private fun OotdAppRoot() {
                             runCatching {
                                 val base = activeAssets
                                     ?: throw IllegalStateException("请先等待衣橱基础资产加载完成")
-                                val templatePath = base.garments.firstOrNull { it.assetId == templateId }?.path
-                                    ?: base.garments.firstOrNull()?.path
-                                    ?: throw IllegalStateException("找不到基础 3D 成衣模板")
+                                val matchedTemplate = base.garments.firstOrNull {
+                                    it.assetId == templateId && it.slot == slot
+                                } ?: base.garments.firstOrNull { it.assetId == templateId }
+                                    ?: throw IllegalStateException("当前衣橱缺少对应 3D 版型模板（$templateId），请切换模板或先同步目录")
+                                val templatePath = matchedTemplate.path
                                 val bmp = context.contentResolver.openInputStream(photoUri)?.use {
                                     BitmapFactory.decodeStream(it)
                                 } ?: throw IllegalStateException("无法解码选择的衣服照片")
@@ -487,8 +524,9 @@ private fun OotdAppRoot() {
                     customThumbMap = customThumbMap,
                     customMetaMap = customMetaMap,
                     onApplyOutfit = { outfit ->
-                        route = AppRoute.TryOn(
+                        launchTryOnSafely(
                             TryOnLaunchConfig(
+                                initialPersonId = selectedPersonId,
                                 initialScene = outfit.scene.ifBlank { "上班" },
                                 initialPreference = outfit.preference.ifBlank { "优先浅色" },
                                 initialGarmentIds = outfit.garmentIds,
