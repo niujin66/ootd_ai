@@ -241,3 +241,20 @@ sequenceDiagram
 ### 9.3 质量门禁双口径与自动化 CI
 - `asset_validation.py` 输出明确分离 `automated_gate_passed`（格式、路径、GLB 禁用扩展、非流形边、UV 异常、共线法线体表有符号穿模比例 `fit_clearance`）与 `manual_visual_acceptance_required: true`（真人外观相似度与 360° 贴合须人工目视判定）。
 - 仓库新增 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（`server-tests`、`reconstruction-cpu-tests`、`web-build`、`android-build-and-test`、`asset-gates` 五个独立 Job），所有 GPU 重建训练与真机实拍验收均另行保留本地/隔离验收日志。
+
+---
+
+## 10 2026-12-13 终端体验架构与全绿 CI 增量
+
+### 10.1 Android「衣序 OOTD ATELIER」三屏重构与四 Tab 导航
+- 根目录 [`MainActivity.kt`](../android/app/src/main/java/com/ootd/ai/MainActivity.kt) 与 UI 层采用**「把试穿效果放在第一眼」**的一体化信息架构：
+  - **灵感首页（`HomeScreen.kt` + `HomeFeaturedLook.kt`）**：由 `HomeFeaturedLookResolver` 以当前 `ActiveAssets` 作为单一事实数据源，严格校对 `personId`、`catalogVersion` 与真实衣物 ID（仅当 `person-001 + fullbody-2dgs-v5-final + top-001/bottom-001` 均在场时展示「黑与米白」V5 实穿全身主视觉，其余人物/版本自动降级为真实单品静物组合）；下方接入场合快速入口、外观收藏回顾与 3 步引导卡片，右上角直达 `CaptureGuideScreen` 3D 采集。
+  - **3D 试衣间（`TryOnScreen.kt`）**：全屏渲染主舞台配合顶部轻量功能栏（柔光灯效、收藏造型、`⋯` 扩展菜单含远端人物切换/服务端地址配置）与底部三槽位（内搭/外套/下装）快速切换面板；内置端上异步重建任务卡片触发与状态联动。
+  - **数字衣橱（`WardrobeScreen.kt`）**：支持「全部 / 内搭 / 外套 / 下装」分组浏览、云端刷新、`+ 上传`（`ReconstructUploadCard` 相册选片直传 `/v1/reconstruct/jobs` 与本地平铺照成衣贴图生成），以及底部导航栏直达「搭配 / 造型册（`LookbookScreen.kt`）」。
+
+### 10.2 圆形旋转展示台渲染与无资产降级（`TurntableStageController.kt`）
+- 打包轻量化静态影棚圆台资产 [`assets/studio/turntable_base.glb`](../android/app/src/main/assets/studio/turntable_base.glb)（`35.7 KB`）与 [`assets/studio/turntable_rotor.glb`](../android/app/src/main/assets/studio/turntable_rotor.glb)（`48.1 KB`）（盘面直径 `0.96 m`、底座总高 `0.075 m`、顶面 `y = 0`）。
+- `TurntableFramingMath` 与 `TurntableCameraManipulator` 作为无 Android Context 依赖的纯 Kotlin 数学单一控制源，实现脚底中心固定 Pivot 旋转（人、衣、转盘同步 `yawDeg` 旋转，禁止相机额外水平绕轨导致割裂）、俯角限位 `2°–19°`（防钻入台底）、`resetViewSmooth()` 最短有向角差平滑回正（`0.34 s`），以及 `autoRotateEnabled`（`14 s/圈`，触控暂停、松手恢复）。若设备缺少圆台资产，自动退化为人模脚底平面展示，不阻塞试穿主流程。
+
+### 10.3 GitHub Actions 5/5 全绿 CI 流水线
+- 合并 `feat/ci-open3d-runtime`（安装 Ubuntu 系统运行库 `libegl1` / `libgl1` 与 `xatlas`）后，[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 的全部 5 个独立 Job（`server-tests`、`reconstruction-cpu-tests`、`web-build`、`android-build-and-test`、`asset-gates`）已在 Run #18（`48809092175`）达成 **5/5 `success`**。

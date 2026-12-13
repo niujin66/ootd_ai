@@ -1,202 +1,133 @@
-# 衣序 Android 端
+# 衣序 Android 端（OOTD ATELIER）
 
-「衣序」的 Android 客户端。首页显示应用名，进入试衣页后加载同一人物的三维模型和独立上衣，
-手指拖动可绕人物旋转，可在两件测试衣物之间切换。
+「衣序」的 Android 客户端。基于 Jetpack Compose + SceneView（Filament）实现 **3 Tab 工作室壳层 + 全屏 3D 旋转展示台试衣 + 360° 采集引导与端云异步 2DGS 重建闭环**，支持 6 件多槽位分层试穿、远端多模特动态切换、AI 推荐与离线故障自动恢复。
 
-对应任务：B02（Issue #9）　负责人：B（@Journey668）
+> **架构与展示台专项说明**：详见 [`docs/android-ui-redesign-and-turntable.md`](../docs/android-ui-redesign-and-turntable.md)。
 
-## 目录
+## 目录结构
 
-```
+```text
 android/
-├── app/src/main/java/com/ootd/ai/
-│   ├── MainActivity.kt                 首页「衣序」+ 进入试衣入口
-│   ├── data/
-│   │   ├── AssetManifest.kt            解析 manifest.json（字段缺失报可读错误）
-│   │   └── LocalAssetRepository.kt     从 assets/local-demo 读取资产包
-│   └── ui/
-│       ├── TryOnScreen.kt              三维试衣页：加载、旋转、换衣、三态
-│       └── theme/                      主题（模板生成）
-├── app/src/main/assets/local-demo/     内部资产包，**不入库**（见下）
-├── app/build.gradle.kts
-├── gradle/libs.versions.toml           依赖版本目录
+├── app/src/main/
+│   ├── java/com/ootd/ai/
+│   │   ├── MainActivity.kt                     三 Tab 主壳层（灵感 / 衣橱 / 搭配）+ 路由跳转
+│   │   ├── capture/                            CameraX + ML Kit 人脸与视差防抖实时采集引导
+│   │   ├── data/
+│   │   │   ├── ActiveAssets.kt                 当前人物与分层衣物运行态快照
+│   │   │   ├── AssetManifest.kt                v4 / v5 manifest.json 解析（含体测/槽位/层序）
+│   │   │   ├── AtomicFileWrite.kt              原子写盘与损坏隔离
+│   │   │   ├── CancellationSafe.kt             协程取消安全工具
+│   │   │   ├── CatalogApi.kt                   目录/多模特/推荐/64 KiB 流式重建任务接口
+│   │   │   ├── CatalogModels.kt                RemotePerson、bodyMeasurements、slot/layer 模型
+│   │   │   ├── CustomAssetStore.kt             本地自定义成衣与贴图持久化
+│   │   │   ├── CustomGlbGarmentBuilder.kt      端侧平铺照片转轻量成衣 GLB 构造器
+│   │   │   ├── GarmentPhotoAtlasBaker.kt       移动端成衣照片纹理解算烘焙
+│   │   │   ├── GlbProbe.kt                     Filament/SceneView 真解码探测门禁
+│   │   │   ├── GlbSanitizer.kt                 禁用 glTF 扩展剥离与安全校验
+│   │   │   ├── LocalAssetRepository.kt         assets/local-demo 离线内置资产读取
+│   │   │   ├── OutfitLookbookStore.kt          预设搭配与个人收藏持久存储
+│   │   │   ├── PackageDirSwap.kt               缓存包原子目录切换与回滚
+│   │   │   ├── PersistentCatalogStore.kt       按激活 personId 离线恢复目录与体测
+│   │   │   ├── RemotePackageRepository.kt      SHA-256 校验、净化、探测与整包切换
+│   │   │   └── ServerEndpointPrefs.kt          运行时自定义服务端地址持久化
+│   │   └── ui/
+│   │       ├── HomeScreen.kt                   灵感首页（首屏 V5 搭配、场合入口、三步引导）
+│   │       ├── HomeFeaturedLook.kt             首页封面单一事实源解析与降级策略
+│   │       ├── TryOnScreen.kt                  全屏 3D 试衣间（圆台展示、多槽位换衣、多模特切换）
+│   │       ├── TurntableStageController.kt     圆形旋转展示台数学构图与手势/回正控制源
+│   │       ├── WardrobeScreen.kt               数字衣橱（分槽位筛选、云端同步、视频/照片上传）
+│   │       ├── LookbookScreen.kt               搭配灵感集（收藏区分与缺件校验恢复）
+│   │       ├── CaptureGuideScreen.kt           两段式 3D 采集引导与端云重建联动
+│   │       ├── GarmentUiCatalog.kt             V5 精选单品视觉映射与色标目录
+│   │       ├── LayeredOutfitState.kt           inner_top / outerwear / bottom 互盖状态机
+│   │       ├── components/                     缩略图容器、品牌矢量图标、ReconstructUploadCard 等
+│   │       └── theme/                          衣序 Studio 暖白/墨黑/靛蓝主题色板
+│   ├── assets/
+│   │   ├── studio/
+│   │   │   ├── turntable_base.glb              圆形旋转展示台底座（35.7 KB，已入库）
+│   │   │   └── turntable_rotor.glb             圆形旋转展示台转盘面（48.1 KB，已入库）
+│   │   └── local-demo/                         私有离线演示包（已 gitignore，不入库）
+│   ├── res/
+│   │   ├── mipmap-*/                           「衣序」蓝色衣柜兔兔图标及自适应图标（PR #71）
+│   │   └── drawable-nodpi/                     V5 实穿首页封面与缩略图静态资源
+│   └── test/java/com/ootd/ai/                  22 个 JVM 单元测试类（115 项用例）
+├── app/build.gradle.kts                        ABI 分包（arm64-v8a / x86_64）与签名配置
+├── gradle/libs.versions.toml                   依赖版本目录
 └── README.md
 ```
 
-## 环境
+## 核心能力（2026-12-13 主干基线）
 
-| 项 | 版本 |
+1. **「衣序 OOTD ATELIER」三主屏视觉重构 + 3D 圆形旋转展示台**（`19ee95d`）：
+   - 底部 3 Tab（灵感 / 衣橱 / 搭配）配合全屏 3D 试衣间与采集引导页，将 3D 试穿体验放在第一眼；
+   - 圆形旋转展示台（`0.96 m` 盘面、`0.075 m` 底座）将人物与衣物绑定至固定脚底旋转中心同步转动，支持惯性滑行、仰俯角安全限位（`2°–19°`）、`0.34 s` 平滑回正与 `14 s/圈` 自动巡航；缺少 `studio/` 资产时优雅退化为人模脚底平面模式。
+2. **多模特切换与 6 件分层试穿**（PR #67）：
+   - `CatalogApi.persons()` 读取 `/v1/persons`，`RemotePersonPickerDialog` 切换云端模特并清空旧衣物选中态，支持按激活 `personId` 离线恢复；
+   - `LayeredOutfitState` 管理 `inner_top`（L1）、`outerwear`（L2 覆盖内搭）、`bottom`（L1）互不串扰切换与发布双状态门禁。
+3. **端上 360° 采集与 2DGS 云端重建闭环**（PR #69）：
+   - CameraX + ML Kit 人脸与稀疏光流防扭手腕门控 + `CaptureGuideScreen` 引导录制；
+   - `ReconstructUploadCard` + `CatalogApi.submitReconstructJob`（64 KiB 分块流式上传、拦截 `bottom` 与 `> 512 MiB`、轮询进度/取消 `POST /cancel`、成功自动同步并跳入试穿界面）。
+4. **工程可靠性与包体优化**：
+   - `SHA-256` 校验 + `GlbSanitizer`（剥离禁用扩展）+ `GlbProbe`（真解码门禁）+ `PackageDirSwap`（原子切目录，失败保留旧版）；
+   - 通过 `splits.abi` 按 `arm64-v8a` / `x86_64` 分包产出轻量化 Release APK（不再打包双套原生 Filament/ML Kit JNI 库）。
+
+## 构建环境
+
+| 项 | 版本 / 说明 |
 | --- | --- |
-| Android Studio | AI-262.10968.63.2622.16840690 |
-| AGP | 9.5.1 |
-| Kotlin | 2.4.21（SceneView 4.67 要求） |
-| JVM target | 21 |
-| compileSdk / targetSdk | 37 |
-| minSdk | 24 |
-| SceneView | `io.github.sceneview:sceneview:4.67.0` |
-| 渲染后端 | Filament（随 SceneView） |
+| AGP | `9.5.1` |
+| Kotlin | `2.4.21`（SceneView `4.67.0` 要求） |
+| JVM target | `21`（推荐使用 Android Studio 内置 JBR） |
+| compileSdk / targetSdk | `37` |
+| minSdk | `24` |
+| 渲染引擎 | `io.github.sceneview:sceneview:4.67.0`（Filament） |
 
-## 本地资产（不入库）
+## 本地离线资产配置（不入库）
 
-`fixture-face-01` 是团队内部联调包，含本人三维模型，**走团队内部渠道传递，不进仓库**。
-放在：
+将 `shared-models/fullbody-2dgs-v5-final/*` 复制到 `android/app/src/main/assets/local-demo/`（该目录已在根目录 `.gitignore` 忽略）。缺少该目录时应用仍可启动并展示友好缺资产提示与指引，不会崩溃。
 
-```
-android/app/src/main/assets/local-demo/
-├── manifest.json
-├── person-001.glb
-├── top-001.glb
-└── top-002.glb
-```
-
-该目录已在根目录 `.gitignore` 中忽略。缺文件时 App 会提示「缺少本地资产包」并给出上面的路径，
-不会白屏。
-
-清单关键字段：`catalog_version=fixture-face-01`、`pose_id=pose-001`；两件测试衣物
-`source=synthetic-test`，与真实衣物区分。
-
-## 怎么打开和运行
-
-1. 打开 Android Studio，选 **Open**，选中 `android/` 目录（是 `android/`，不是仓库根目录）
-2. 等 Gradle 同步完成。Kotlin 2.4 首次会下载编译器，耗时较长属正常
-3. 手机端准备：设置 → 关于手机 → 连点「版本号」7 次开启开发者模式 → 开发者选项 →
-   打开 **USB 调试** 和 **USB 安装**
-4. 数据线连接电脑，手机弹出「是否允许 USB 调试」时点允许
-5. 顶部设备下拉框选到该手机，点绿色三角 **Run**
-
-命令行构建（等价；若工程位于含中文字符路径下，需附带 `android.overridePathCheck=true`）：
-
-```bash
-cd android
-./gradlew :app:assembleDebug -Pandroid.overridePathCheck=true
-```
-
-## 实时采集引导分支进度（`feat/android-capture-guide`）
-
-- 新增 `com.ootd.ai.capture/` 与 `ui/CaptureGuideScreen.kt`，接入 CameraX `1.4.1`、ML Kit `face-detection:16.1.7` 与 `TYPE_GAME_ROTATION_VECTOR` / `TYPE_ROTATION_VECTOR` 传感器，提供「阶段 1 远景 12 扇区对齐 → 阶段 2 一镜慢推近补细节 → 质检与补拍指南」闭环。
-- 准备页内置可折叠「开发者调试」入口，支持不经过本地电脑直连 DeepSeek API（API Key 仅存于手机本机 `SharedPreferences`，不进入代码库），或填入自定义后端局域网/公网地址；服务端不可达时自动切换至端侧 `OfflineCaptureDiagnoser` 离线预检，且保留相册录像 `Movies/OOTD-Capture`。
-- 已完成 `compileSdk = 37` 下的 `:app:assembleDebug` 打包（`82.06 MB`）与 12 个测试类 66 项端侧单元测试验证。
-
-## 当前实际结果
-
-### 三维加载与旋转（B02 前半，2026-11-10）
-
-- 设备：Xiaomi 25098PN5AC，Android 17（API 37），USB 真机
-- 构建：`BUILD SUCCESSFUL`，APK 44 MB（含 Filament 原生库）
-- 资产：APK 内确认含 `assets/local-demo/` 四个文件
-- 结果：**通过**。点「进入试衣」后人物正常显示，躯干着 `top-001`，
-  手指拖动可绕人物旋转，无崩溃
-- 颜色：`person-001.glb` 与两件衣物为顶点色（`COLOR_0`）导出，无贴图材质，
-  真机显示正常，深浅两件可区分
-
-### 缺资产提示（2026-11-10 实测）
-
-把 `assets/local-demo/` 移除后重新构建安装，进入试衣页显示：
-
-```
-没有找到三维资产
-缺少本地资产包：assets/local-demo/manifest.json
-放置步骤见 android/README.md「本地资产」一节
-[重试] [返回]
-```
-
-不白屏、不崩溃，按提示放回资产即可恢复。
-
-### 换衣切换（B02 后半）
-
-- 真机连续切换 `top-001 → top-002`，衣物正常替换，人物与镜头保持：**通过**
-- 未测：切到第三件时点不动的情况（只有两件）；切换失败时的回滚提示未构造场景验证
-
-### 已知问题
-
-- 首次安装曾报 `INSTALL_FAILED_USER_RESTRICTED`：开发者选项里的「USB 安装」未开启。
-  复现时先查这个开关
-- `adb shell input swipe` 无法在小米设备上注入触摸事件（`INJECT_EVENTS` 权限限制），
-  手势验证必须真人操作
-- 未测项：模拟器未验证；深色模式、横屏未验证；换衣失败回滚未构造场景
-
-## B03：目录下发与推荐接入
-
-### 用到的接口
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| GET | `/v1/health` | 联调前探活 |
-| GET | `/v1/catalog?person_id=person-001` | 取人物与衣物清单（含 `size_bytes`、`sha256`） |
-| GET | `/v1/assets/{person_id}/{catalog_version}/{asset_id}` | 下载单个资产 |
-| POST | `/v1/recommendations` | 按场合与偏好取推荐结果 |
-
-请求头 `Authorization: Bearer <token>`；`401 / 404 / 409 / 422` 均有对应提示。
-
-### 配置（不进仓库）
-
-在 `android/local.properties` 里加两项，构建时读入 `BuildConfig`：
+如需自定义默认构建服务器地址，可在 `android/local.properties`（同样已忽略，严禁提交）配置：
 
 ```properties
 ootd.apiBaseUrl=http://127.0.0.1:8000
-ootd.apiToken=你的令牌
+ootd.apiToken=你的访问令牌
 ```
 
-`local.properties` 已被忽略，令牌不要写进代码或提交。
+此外，在试衣间右上角 `⋯` 菜单支持**运行时直接修改服务端地址**并持久化保存（无需重新打包）。
 
-### 真机联调：用 adb reverse，不依赖局域网
+## 构建与单元测试命令
 
-```bash
-adb reverse tcp:8000 tcp:8000      # 手机的 127.0.0.1:8000 转到电脑
-adb reverse --list                 # 确认映射还在（拔插后可能需要重设）
+> **Windows 中文路径重要提示**：若仓库位于含中文字符的路径（如 `d:\软创文件\ootd_ai`），Gradle 打包需附带 `-Pandroid.overridePathCheck=true`；**JVM 单元测试（`:app:testDebugUnitTest`）的 Gradle `TestWorker` 在非 ASCII 路径下可能报 `ClassNotFoundException`，请在纯 ASCII 目录或 CI Linux Runner 下运行**。
+
+```powershell
+# 1) 编译 Debug APK（在仓库 android/ 目录）
+Set-Location 'd:\软创文件\ootd_ai\android'
+.\gradlew.bat :app:assembleDebug -Pandroid.overridePathCheck=true --no-daemon
+
+# 2) 编译 arm64-v8a / x86_64 ABI 分包 Release APK
+.\gradlew.bat :app:assembleRelease -Pandroid.overridePathCheck=true --no-daemon
+
+# 3) 在纯 ASCII 目录执行全部 JVM 单元测试
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon
 ```
 
-这样手机不用连同一个 WiFi，也不用开防火墙。**注意**：debug 构建允许明文 HTTP（`app/src/debug/AndroidManifest.xml`），release 仍强制 HTTPS。
+- **2026-12-13 最新验证结果**：
+  - 在纯 ASCII 临时目录运行 `:app:assembleDebug :app:testDebugUnitTest`：**`BUILD SUCCESSFUL in 54s`**，全部 **`22` 个测试类共 `115` 项单测 `0` 失败、`0` 错误**（其中 `GlbProbeTest` 5 项与 `GlbSanitizerTest` 5 项因测试临时副本未包含私有 `local-demo` 模型自动跳过，新增 `FrontendRedesignAndTurntableTest` 6 项 `6/6` 通过）。
+  - GitHub Actions `Android Debug Build & JVM Unit Tests` Job：Run #18 绿色通过。
 
-### 校验与切换策略
+## 历史真机排雷备忘与待复测项
 
-1. 下载到临时目录，逐个核对 `size_bytes` 与 `sha256`
-2. **整版校验通过才切换**；任何一件失败都保留上一套资源和当前画面
-3. 下载到的包放在 `cacheDir/ootd/<person_id>/<catalog_version>/`，下次启动可直接用
+### 真机联调必读（adb reverse 与线程约束）
 
-### 实测记录（Xiaomi 25098PN5AC / Android 17）
+1. **USB 直连 `adb reverse`**：
+   ```bash
+   adb reverse tcp:8000 tcp:8000
+   adb reverse --list
+   ```
+   Debug 构建允许明文 HTTP，Release 构建强制 HTTPS 或使用有效隧道域名。
+2. **Filament 引擎主线程亲和性**：`SceneView` 的 `createModelInstance(File)` 必须留在主线程调用，严禁切入后台线程触发 native 崩溃；所有网络调用必须离开主线程，避免 `NetworkOnMainThreadException`。
+3. **小米设备手势测试约束**：`adb shell input swipe` 受 `INJECT_EVENTS` 权限限制，3D 转盘手势交互须真机人工滑动实测；安装失败若遇 `INSTALL_FAILED_USER_RESTRICTED`，请开启开发者选项中的「USB 安装」。
 
-| 场景 | 结果 |
-|---|---|
-| 无令牌点「拉取目录」 | 提示「未授权：缺少或错误的访问令牌（已保留当前资源）」，画面不崩、资源不换 —— **通过** |
-| 带令牌拉取目录 | 顶部变为 `服务端 · fixture-face-01 · pose-001`，人物与两件衣物正常渲染 —— **通过** |
-| 点「推荐」（上班 / 优先浅色） | 显示【模拟推荐】与理由，衣物切到 `top-001` —— **通过** |
-| 先切 `top-002` 再点「推荐」 | 自动切回 `top-001`，说明 `garment_id` 真的驱动了换衣 —— **通过** |
+### 诚实待验证项（2026-12-13）
 
-### 已知问题
-
-- SceneView 的 `rememberModelLoadState` 只收字符串，内部按 APK 资产去查；磁盘绝对路径必须用
-  `createModelInstance(File)` 直接读，且**必须留在主线程**（Filament 引擎有线程亲和性，
-  放后台线程会 native 崩溃）
-- 网络调用必须离开主线程，否则 `NetworkOnMainThreadException`（该异常没有 message，
-  界面上只会剩一句笼统的失败提示）
-- 未测项：`409` 版本冲突、`422` 参数校验、断网中途下载、并发重复拉取
-
-### 说明：这次联调用的是本地等价桩服务
-
-队伍的真实服务（C 的 T03）用 venv + FastAPI 启动，本机装依赖时 PyPI 下载反复卡住，
-因此按 `server/app.py` 的契约写了一个**只用标准库的等价桩服务**做端到端联调，
-字段与状态码与真实服务一致。**这不代表真实服务已验证**，等 C 的服务可跑通后需要复测一遍。
-
-## 后续
-
-- 等 C 的真实 mock 服务可跑通后复测：`401 / 404 / 409 / 422` 全部分支
-- B04：接入真实衣物资产；推荐结果缓存与「换一件」能力
-
-## 说明
-
-- 仓库是公开的：个人信息、影像素材、密钥不要提交
-- `local.properties` 与 `assets/local-demo/` 均已被忽略
-
-## 2026-12-09 多模特切换与 `arm64-v8a` Release 构建更新
-
-- **远端多模特切换与离线恢复**：
-  - `CatalogApi.kt` 新增 `persons()` 解析 `/v1/persons`；`CatalogModels.kt` 新增 `RemotePerson` 与 `bodyMeasurements`、`displayName`、`source` 字段；
-  - `PersistentCatalogStore.kt` 支持在应用重启时按激活 `personId`（不再硬编码 `person-001`）离线恢复人物体测、目录与造型；
-  - `TryOnScreen.kt` 新增 `RemotePersonPickerDialog` 允许实时切换云端模特并重置跨人物穿搭状态。
-- **`arm64-v8a` Release APK 与单元测试实测**：
-  - 构建命令：`.\gradlew.bat :app:assembleRelease "-Pandroid.overridePathCheck=true" --no-daemon` -> **BUILD SUCCESSFUL**；
-  - 产出 `android/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`（`50,734,718 B` / **`48.38 MB`**，`SHA-256 = 23a8883dd6d589bc87109d9f330deb422a77cd700f2d1f5521817145f48e4205`，包内 `lib/` 确认仅含 **`arm64-v8a`**）；
-  - 全量端侧单元测试（通过 JBR `org.junit.runner.JUnitCore` 运行 Gradle 编译产物）：**19 个测试类 100 项全部通过**（`OK (100 tests)`）；
-  - `fullbody-2dgs-v5-final` 全套 7 个 GLB 端侧显存压力估算：磁盘合计 `25.20 MB`（含 `person-001.glb` 4K+2K 贴图），解压 RGBA 约 `136.0 MB`（含 Mipmap 约 `181.3 MB`）；
-  - **待真机验证项**：本机当前未连接目标 Xiaomi 真机，Release 包真机长稳连续换衣与录屏验收待连接真机后补充执行。
+- 已合并的「衣序」三屏改版 + 3D 圆形旋转展示台代码目前已通过 **Gradle 构建 + `22` 类 `115` 项 JVM 单元测试**；新版合并后重新签名的 `arm64-v8a` Release APK 在 **Xiaomi 真机上的冷启动、20 次连续换衣峰值 PSS/显存观察、远端 GPU 重建完整闭环及 `2m30s` 1080p Demo 录屏**待连接设备与共享后端后补充实测登记至 [`docs/acceptance-record.md`](../docs/acceptance-record.md)。

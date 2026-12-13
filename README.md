@@ -1,12 +1,39 @@
 # OOTD AI · 衣序
 
-衣序面向日常穿搭，在 Android 与 Web 端展示人物 3D 模型、分层试穿多槽位衣物，并提供基于场景与偏好的智能推荐及 360° 采集引导与异步 2DGS 重建。
+衣序（OOTD ATELIER）面向日常穿搭，在 Android 与 Web 端提供高写实人物 3D 模型、多槽位分层试衣、基于场景与偏好的智能推荐，以及 360° 采集引导与端云异步 2DGS 重建闭环。
 
-## 2026-12-11 校赛冲刺进度快照（距 12/15 提交剩余 4 天）
+## 2026-12-13 校赛冲刺终版快照（距 12/15 提交剩余 2 天）
 
-- **主干最新进展（`main`）**：已合并 **PR #67**（全端多模特与 Web 16 模型 LRU 显存回收）、**PR #68**（[T4 360° 人工终签表](docs/acceptance-record.md)）、**PR #69**（Android 端录制/选片直传 `/v1/reconstruct/jobs` 与自动回显闭环 `T3-1`）及 **PR #71**（「衣序」蓝色衣柜兔兔新图标）；**PR #66** 已关闭，**PR #70**（PPT 美化版）因数据停在 `v4` 暂保留待与新版口径融合。详见 **[2026-12-11 项目进度总结](docs/project-status-20261211.md)** 与 **[校赛阶段收尾任务书](docs/closing-tasks-20261209.md)**。
-- **最新验证与 CI 状态**：本机全端回归全绿（服务端 `144` + mock `54/20` + 重建 `50` + SMPL-X 实权重 `12/12` + Web `tsc/build` 0 错 + Android JBR `JUnitCore` **21 类 109 tests OK**），已打出整合版已签名 `arm64-v8a` Release APK（`51.56 MiB` / `54,068,627 B`，`SHA-256 = 1056d5d2d3bf...`）；GitHub Actions `main` Run #15 **4/5 Job 通过**（服务端、安卓、Web、资产门禁全绿，仅 `Reconstruction CPU Unit & Geometry Tests` 待查日志修绿）。
-- **最后 4 天必做收尾**：修绿最后 1 个 CI Job → C 岗部署 `v5-final` 与线上真 Key `54+20` 复测（T2） → 真机对接远端 GPU 联调及 `2m30s` 1080p Demo 录屏（T3-2） → 360° 人工终签（T4） → PPT 整合/去 `待填-` 与 `12/14` 冻结源码包复验（T5–T6）。
+- **主干最新进展（`main`）**：
+  - 已合并 **`feat/ci-open3d-runtime`（`3e97ec0`）**：修复 Ubuntu Runner 上 Open3D 缺失系统运行库（`libegl1`、`libgl1`）与 `xatlas` 依赖的问题，GitHub Actions Run #18（[48809092175](https://github.com/niujin66/ootd_ai/actions/runs/48809092175)）实现 **5/5 Job 全绿**；
+  - 已合并 **`feat/android-atelier-redesign-turntable`（`19ee95d`）**：Android 端升级为「衣序 OOTD ATELIER」三主屏工作室设计（灵感首页 + 全屏 3D 试衣间 + 数字衣橱 + 搭配灵感集）与 3D 圆形旋转展示台（[turntable_base.glb](android/app/src/main/assets/studio/turntable_base.glb) / [turntable_rotor.glb](android/app/src/main/assets/studio/turntable_rotor.glb) 及 `TurntableStageController`）；
+  - 已整理独立校赛初审交付目录（8 份规范命名文件，洁净源码 ZIP `304` 文件 / `8.28 MB` 已完成空白纯 ASCII 目录四端编译与单测复验，详见 [初审材料整理与复验指南](docs/preliminary-submission-guide.md)）；
+  - 已合并 **PR #67**（全端多模特与 Web 16 模型 LRU 显存回收）、**PR #68**（T4 360° 人工终签表）、**PR #69**（Android 端录制/选片直传 `/v1/reconstruct/jobs` 与自动回显闭环 `T3-1`）及 **PR #71**（蓝色衣柜兔兔图标）；**PR #66** 已关闭，**PR #70**（美化版 PPT）因含 `v4` 与旧 134 项单测数据暂保留待融合，不直接覆盖主干。详见 **[2026-12-13 项目进度总结](docs/project-status-20261213.md)** 与 **[校赛阶段收尾任务书](docs/closing-tasks-20261209.md)**。
+- **合并后最新回归实测（`main`）**：
+  - 语法检查：`python -m compileall -q server reconstruction` -> 退出码 `0`
+  - 后端服务 `server/tests`：**`144 tests OK`**（`skipped=1 [Windows symlink]`）
+  - AI 推荐与引导冒烟（`OOTD_AI_MODE=mock`，`fullbody-2dgs-v5-final`）：推荐 **`54/54 (100.0%)`**（P50 `5.24 ms`），采集引导 **`20/20 (100.0%)`**（P50 `4.48 ms`），条件违反 `0.0%`
+  - 重建与几何 CPU 测试：GitHub Actions Run #18 Ubuntu Runner **全绿通过**（此前空白纯 ASCII 目录 `person002/tests` 8 passed / 4 skipped，核心 CPU 模块 `31` 项除缺 Blender 跳过 1 项外全部通过；含本地真实 `SMPLX_NEUTRAL_2020.npz` 时 `person002/tests` `12/12 OK`）
+  - Web 前端：`npx tsc --noEmit && npm run build` **0 报错**（`16 modules`, `1.04s`）
+  - Android 端（纯 ASCII 路径 Gradle `:app:assembleDebug :app:testDebugUnitTest`）：`BUILD SUCCESSFUL`，**`22` 个测试类共 `115` 项单测 `0` 失败、`0` 错误**（`skipped=10` 为测试副本未含本地私有 `local-demo` 资产时的 `GlbProbeTest` 5 + `GlbSanitizerTest` 5；新增 `FrontendRedesignAndTurntableTest` 6 项全过）
+- **最后 2 天必做外部实测与收尾（`T2`–`T6`）**：
+  1. C 岗部署 `v5-final` 至共享测试后端并完成线上真实 Key `OOTD_AI_MODE=ai` `54+20` 评测（`T2`）；
+  2. 新打并安装最新前端改版 + 展示台签名 Release APK，在 Xiaomi 真机配合共享 GPU 后端完成远端闭环实测与 `2m30s` 1080p Demo 录屏（`T3-2`）；
+  3. 队长 + A 岗填写 `T4` 360° 真人外观人工终签表（`person-002` 保持 `Stand-in + tech_verify_only` 口径）；
+  4. 合并定稿 PPT、去 `待填-` 前缀、在 `12/14` 冻结终版源码 ZIP 并异目录复验后于 `12/15` 提交（`T5`–`T6`）。
+
+## 快速文档导航
+
+| 模块 / 主题 | 文档入口 | 说明 |
+|---|---|---|
+| **项目全局文档索引** | [docs/README.md](docs/README.md) | 全部 35+ 份技术、验收、状态与归档文档分类总览 |
+| **最新进度与收尾计划** | [2026-12-13 进度总结](docs/project-status-20261213.md) · [校赛收尾任务书](docs/closing-tasks-20261209.md) | 当前红绿灯总览、实测数据、T2–T6 倒排推进表 |
+| **整体架构与数据契约** | [docs/architecture.md](docs/architecture.md) · [docs/v5-final-release-notes.md](docs/v5-final-release-notes.md) | 端云系统边界、`/v1/*` 接口、V5-final 资产规范与 12/13 终端增量 |
+| **Android 与展示台** | [android/README.md](android/README.md) · [三屏改版与展示台设计](docs/android-ui-redesign-and-turntable.md) | 三 Tab+全屏试衣/采集、圆台旋转控制、`arm64-v8a` 分包与真机联调 |
+| **Web 工作台** | [web/README.md](web/README.md) | Three.js 影棚渲染、16 模型 LRU 显存回收、多模特与重建状态管理 |
+| **服务端与评测** | [server/README.md](server/README.md) · [ai-eval-v5-final-20261209.md](docs/ai-eval-v5-final-20261209.md) | FastAPI 目录/鉴权/重建队列、双模 AI 推荐与 54+20 批量评测脚本 |
+| **三维重建与资产仓库** | [reconstruction/README.md](reconstruction/README.md) · [shared-models/README.md](shared-models/README.md) | 2DGS V9 头/衣重建、通用头身协调、`person-002` 与 Git LFS 拉取校验 |
+| **演示、答辩与初审打包** | [demo-and-defense-kit.md](docs/demo-and-defense-kit.md) · [初审材料整理与复验指南](docs/preliminary-submission-guide.md) | 1080p 录屏分镜、12 页 PPT 大纲、8 份初审文件与洁净源码复验步骤 |
 
 ## 2026-12-09 全仓工程审查与最终版收口（`fullbody-2dgs-v5-final`）
 
@@ -14,55 +41,52 @@
 - **全端真实多模特切换**：打通 `GET /v1/persons` + `display_name` + `body_measurements` + `source` 全链路，Web（`#remotePersonBar`）与 Android（`CatalogApi.persons()` / `RemotePersonPickerDialog`）均可独立切换人物与目录，清除旧人物选中衣物、不再硬编码 `168/60`。
 - **衣物管线、异步重建与推荐可靠性**：加固 PR #66 有符号 SDF 穿模/多轴拟合与 PLY/UV 焊接；重构 `/v1/reconstruct/jobs`（`bottom` 明确拒绝返回 422、取消/发布原子锁 409 冲突、进程树清理、视频 TTL、`413` 上传限流与环境变量化）；强化 `recommender.py` 5 条硬规则与确定性护栏，在 `v5-final` 上跑通 **54 条推荐 + 20 条采集引导评测**（`mock` 模式 `100%` 命中与零违规，离线模拟 LLM 异常纠偏回归全过）。
 - **资产质量门禁与自动化 CI**：`server/asset_validation.py`、`reconstruction/mesh_weld.py`、`check_package_seams.py` 新增非流形边、焊接边界环、GLB 禁用扩展与共线法线切平面穿模检查（`v5-final` 全部衣物实测穿模率 `1.6%–11.7%`）；新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（5 个 CI Job）。
-- **最新全仓验证快照（`feat/v5-engineering-hardening`）**：
-  - 后端 `server/tests`：**144 tests OK (skipped=1 [symlink])**
-  - 重建核心 `reconstruction/tests`：**50 tests OK (skipped=1 [blender])**（含通用头身协调 7 项三级测试）
-  - 第二模特 `person002/tests`：含真实 `SMPLX_NEUTRAL_2020.npz` 权重 **12/12 OK (0 skipped)**；无权重 CI 模式 **8 passed, 4 skipped**
-  - Web 前端：`npx tsc --noEmit && npm run build` 0 报错；隔离测试后端浏览器 E2E 360° 与双人物切换 **0 console errors / 0 失败请求**
-  - Android：`arm64-v8a` 调试签名版 Release APK 已同步内置 V5 协调版 `v5-final`（`51.13 MiB` / `53,617,965 B`，`SHA-256 = e1c475b6e3af5eb8bb69b92bb846cc58eafc67638038718f9cc49aded0d932cc`，`apksigner verify` v2+v3 通过），JBR `JUnitCore` 全量 **19 类 100 tests OK**
 - **诚实能力边界声明**：
-  1. `person-002` 因缺少真人 360° 采集与实测数据，**仅完成真实 SMPL-X 权重的 `tech_verify_only` 工程闭环与客户端 `stand-in` 切换验证**，未完成真人第二模特交付；
-  2. 当前运行环境未配置线上大模型 API Key，54+20 批量评测实测口径为 `OOTD_AI_MODE=mock` + 离线模拟 LLM 异常纠偏回归；
-  3. 当前未连接 Xiaomi 真机，Release APK 真机实装性能与录屏待连接目标设备后补齐；
+  1. `person-002` 因缺少真人 360° 采集与实测数据，**仅完成真实 SMPL-X 权重的 `tech_verify_only` 工程闭环与客户端 `stand-in` 切换验证**，不宣称真人第二模特已完成；
+  2. 当前仓库实测报告中 `54+20` 批量评测口径为 `OOTD_AI_MODE=mock` 与离线模拟 LLM 纠偏回归；线上真实大模型实测待 C 岗在共享测试后端补全；
+  3. 新合入的 Android 三屏改版与 3D 展示台 APK 的 Xiaomi 真机长稳性能与远端 GPU 录屏待连接目标设备补齐；
   4. 本仓库仅公开源码与脱敏文档，个人原图/视频/API Key/未授权第三方权重（`SMPLX_NEUTRAL_2020.npz` 等）均已严格隔离排除。
 
-## 2026-11-26 晚收口进度
+<details>
+<summary>历史进度归档（2026-11-13 至 2026-11-26）</summary>
+
+### 2026-11-26 晚收口进度
 
 - **`top-003` V9.1 实拍出模与「写实全身 Demo」合龙排期落地**：在隔离工作区完成 `top-003` 全流程 V9.1 重建（`90/90` 一次性纯衣注册 `1.359 px`、`analyze_capture.py --sparse` 12/12 扇区 100% 覆盖、开启 `DA2` + `Taubin 12` 消除前腹凹凸大坑，导出 `7.91 MB` 清洁 GLB，前景 PSNR `32.439 dB`）；已同步裁剪对齐 V9 真人头部供 A 拼接 `person-001_v2`（真人头 + 固定下装鞋履 + 3 件独立上衣 `fixture-face-04`），详见[11/26 晚合龙分工](docs/first-week.md)。
 
-## 2026-11-25 开发进度
+### 2026-11-25 开发进度
 
 - **纯本地开源 AI 辅助头部重建 V9 跑通并通用化**：在隔离工作区完成量化定位与 V9 消融——采用 `SegFormer` + `SuperPoint+LightGlue` 纯前景 SfM（`85/85` 注册、`1.4267 px`）+ `Meta Sapiens2-Normal-0.4B` 法线先验（面部余弦 `0.8697`）+ 头部解耦 6-DoF 可微位姿对齐，将正脸双瞳重投影漂移从 `12–18 px` 降至 **`2.62 px`**，前景 PSNR **`25.95 dB`**，`num_boundary_loops = 2`，消除歪脸/左眼窝畸变与后脑勺 `270°` 断崖死线。已将通用无硬编码管线封装入 [`reconstruction/reconstruct_head_v9.py`](reconstruction/reconstruct_head_v9.py)。
 - **AI 采集引导话术与衣物 V9 管线迁移落地**：基于 V8/V9 实测同步升级服务端（`server/capture_guide.py`）与 Android 端（`DirectDeepSeekCaptureGuide.kt`、`CaptureGuideScreen.kt`）提示词，修复阶段 2 衣物模式误播报人脸提示问题；并将 V9 的 `SegFormer` 严格衣物掩码（兼容长款与闭合阴影兜孔）、两级 `SuperPoint+LightGlue` 前景 SfM 去畸变及 `facing^5` 逆光拉回烘焙/`export_glb_guard.py` 守护迁入 [`reconstruction/reconstruct_garment_v9.py`](reconstruction/reconstruct_garment_v9.py)，在实拍卫衣 76 清晰帧隔离冒烟中实现 `76/76` 注册（`1.3132 px`）与零背景/裤腿渗漏，详见[服装高斯转网格记录](docs/garment-gaussian-mesh.md)。
 
-## 2026-11-23 冲刺任务卡（距离 12/7 功能冻结 14 天）
+### 2026-11-23 冲刺任务卡（距离 12/7 功能冻结 14 天）
 
 已同步发布 **11 月 23–30 日四人并行冲刺排期**：A 岗试用团队新跑通的「手机引导采集 → 质检 → 2DGS 转网格 → Blender 精修」流程制作 `top-003` 并沉淀耗时/精度对照；B 岗解决 `#44`、完成 Xiaomi 17 Pro 采集引导真机回归、APK 瘦身/性能采样与 R09 生命周期收口；C 岗搭建共享测试后端并完成 Q04-ai 30 条 + 采集接口 20 条量化评测；队长聚焦卫衣接缝/下摆、头部近景突破与重建质量消融研究。详见[当前任务卡](docs/first-week.md)与[A 岗扫描辅助建模实操指南](docs/a-scan-modeling-trial-guide.md)。
 
-## 2026-11-22 开发进度
+### 2026-11-22 开发进度
 
 - **主线里程碑（`main`）**：已合入 PR #45（03b 四视角 B 侧预检证据 10 张截图与四判据），完成 `deepseek-flash` 真实 AI 推荐（Q04-ai）与新增后端采集质检接口 `POST /v1/capture/guide`；后端自动化共 **102 项**（101 通过、1 因 Windows 符号链接权限跳过）。
 - **Android 端两段式实时采集引导（`feat/android-capture-guide`）**：完成「先远景 12 扇区定骨架 → 一镜慢推近补面部/领口特写」CameraX + ML Kit + 传感器流水线、3 步透明虚线框引导界面及「手机直连 DeepSeek」调试入口（密钥仅存本机 `SharedPreferences`，不入库）。已完成 Android SDK 37 环境配置与 `assembleDebug`（`82.06 MB`），66 项端侧单元测试全部在 JVM 通过，华为鸿蒙真机实装打开无闪退；真机带 Key 实拍直连 AI 与逐格补拍全流程验收仍待开展。
 
-## 2026-11-21 交接进度
+### 2026-11-21 交接进度
 
 卫衣扫描推进到第 45 轮。袖口过渡带已重铺，帽片已接回衣身；帽缘更平顺，接缝仍有 92 条单侧边。移动端验收沿用 03b 的短袖和 POLO。[实验记录](docs/garment-gaussian-mesh.md)
 
 B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验证坏模型回退和离线恢复。11 月 22–23 日的重点是用同一安装包独立验收 03b 两衣、异常中断和尺寸口径。[当前任务卡](docs/first-week.md) · [验收记录](docs/acceptance-record.md)
 
-## 2026-11-19 服装重建进度
+### 2026-11-19 服装重建进度
 
 单条环绕视频的 199 帧已在同一相机模型中对齐，离线流程已跑通 2DGS、三角网格提取与 GLB 回读。第 33 轮去除了衣摆下方的长条杂面，作为当前实验底版。第 36 轮恢复了一处袖口的外轮廓，并试做被手腕遮挡的内衬。接缝仍缺少共用边，斜侧视图有尖片，暂未通过外观验收。手机端实衣包的状态仍以 03b 联调记录为准。见[服装高斯转网格记录](docs/garment-gaussian-mesh.md)和[验收记录](docs/acceptance-record.md)。
 
 03b 已登记两件实衣的领口静态预检和首件胸宽成对测量。导出后材质检查工具已入主分支。尺寸定版、合并版 APK 的两衣外观和独立真机验收待确认。
 
-## 2026-11-18 状态校正
+### 2026-11-18 状态校正
 
 候选包 SHA 校验、Android 坏模型拦截及材质兼容修复已随 #37–#39 合入。基于 `main@80de331`，两衣兼容包 `fixture-face-03b` 已通过正式后端入口的隔离导入，三项资产的 SHA-256 一致，后端回归 81 项中 80 通过、1 跳过。合并版 APK 回归、两衣真机外观、独立验收和真实 AI 调用仍待实测。详见[验收记录](docs/acceptance-record.md)。
 
 11/18–21 的安排为：A 与 C 对齐 03b 清单并回执、按 A04 口径配合四视角逐件核对，B 用合并版 APK 做切换与异常边界回归，C 走正式导入并独立验收，队长先按 A04 定尺寸口径、再做首页三步引导并定演示版本。以下旧表和排期为历史状态，冲突处以本段、当前任务卡和后续实际验收记录为准。
 
-## 2026-11-13 历史进度
+### 2026-11-13 历史进度
 
 | 部分 | 当前结果 |
 | --- | --- |
@@ -80,21 +104,12 @@ B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验�
 
 [参赛材料](competition/)的开发、技术、测试和 AI 交互记录已补充 11 月 21 日进展。文件名暂保留“待填”，报名表的队名待确认。源码 ZIP 为此前草稿，冻结时按实际实现重新生成并复验。
 
+</details>
+
 ## 队员从这里开始
 
-- [校赛阶段收尾任务书（12/09–12/15）](docs/closing-tasks-20261209.md)写明距离 `12/15` 竞赛提交最后 6 天的 T1–T6 收尾排期、责任人、命令与终稿核对表。
-- [当前任务卡（11 月历史归档）](docs/first-week.md)保留此前 11/18–30 冲刺记录。
-- [A 岗扫描辅助建模实操指南](docs/a-scan-modeling-trial-guide.md)说明如何用新版两段式采集引导 + `analyze_capture.py` + 2DGS + Blender 流程制作第 3 件真实上衣与记录对比数据。
-- [技术状态和运行入口](docs/technical-notes.md)说明实际完成范围。
-- [头部贴图流水线](docs/head-texture-pipeline.md)记录扫描网格的 UV、烘焙、验收与复用。
-- [服装高斯转网格记录](docs/garment-gaussian-mesh.md)记录卫衣相机对齐、网格提取及局部补全。
-- [整体架构](docs/architecture.md)统一资产和接口。
-- [方法调研](docs/method-research.md)比较头部重建、实衣制作与 Gemini 建议，并规定实验继续条件。
-- [实施与验证清单](docs/implementation-plan.md)列出代码缺口、A/B/C 任务与待执行用例。
-- [AI 辅助开发底稿](docs/ai-development-log.md)记录本轮设计来源与验证范围。
-- [统一规范](docs/team-standards.md)规定版本、交接、分支及 AI 编程记录。
-- [Android](android/README.md)、[后端](server/README.md)、[人物与本地预览工具](reconstruction/README.md)分别提供运行步骤。
+- [docs/README.md](docs/README.md) 汇总仓库全部技术架构、验收记录与历史归档文档入口。
+- [校赛阶段收尾任务书（12/09–12/15）](docs/closing-tasks-20261209.md)写明距离 `12/15` 竞赛提交的收尾排期、责任人、命令与终稿核对表。
+- [Android](android/README.md)、[Web](web/README.md)、[后端](server/README.md)、[三维重建与预览](reconstruction/README.md)、[Git LFS 共享模型库](shared-models/README.md)分别提供各端运行与构建步骤。
 
-首版目标是一名本人、固定姿势和下装、白色短袖与蓝色翻领 POLO、Android 换衣及真实 AI 推荐。固定身体基准，离线改善头部和衣物，手机继续加载普通 GLB。11 月 14 日联合验收，12 月 7 日冻结主要功能，12 月 14 日准备提交包，12 月 15 日提交。
-
-个人影像在 `local-data/`，权重在 `weights/` 或授权模型目录，资产与日志在 `outputs/`。这些内容通过本地或团队内部流程使用。仓库保存源码与可公开文档。
+个人影像位于 `local-data/`（已忽略），权重位于 `weights/` 或授权模型目录，资产与日志位于 `outputs/`（已忽略）。仓库公开保存源码与脱敏文档，严禁提交个人原始素材、密钥、`.env`、`.jks` 与第三方未授权权重。

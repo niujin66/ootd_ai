@@ -8,6 +8,9 @@
 | --- | --- | --- |
 | reconstruct_head_v9.py | 360° 人像视频或抽帧目录 | 零硬编码前景 SfM + 头部 6-DoF 2DGS + 2048 UV/法线贴图 GLB 与 8 视角预览 |
 | reconstruct_garment_v9.py | 360° 衣物视频或抽帧目录 | SegFormer 严格衣物掩码 + 两级 SuperPoint/LightGlue SfM + 2DGS + 逆光拉回/2048 UV GLB（自动走 `export_glb_guard.py`）与 8 视角预览 |
+| head_body_harmonization.py | 独立/融合头身资产与纹理 | 通用语义掩码、CIELAB 频分肤色对齐、局部接缝焊接与头发细节增强（`harmonization/`） |
+| pack_v5_final.py | V5 协调定版人模 + 精选 6 衣 | 统一坐标系、SHA-256 与 `content_digest` 并导出 `shared-models/fullbody-2dgs-v5-final/` |
+| garment_pipeline_core.py | 点云/程序化衣物与人体网格 | 共享 PLY EOF 校验、UV 拆点焊接、分槽位区域拟合、有符号 SDF 与最近同向射线贴合 |
 | run_pixie_mesh.py | 单张全身照片 | 原姿势和 T 姿势 GLB/OBJ、运行记录 |
 | tune_shape_pixie.py | 全身照片、身高、扫描参数 | 同尺度截面测量及体型候选 |
 | export_person_asset.py | 人物 GLB、可选身高 | 脚底归零的 GLB 和变换记录 |
@@ -109,3 +112,8 @@ $package = '.\outputs\handoff\person-001\fixture-face-01'
    - 移除个人路径硬编码，强制从 `OOTD_SMPLX_NPZ` / `--smplx-npz` 读取；
    - 新增 `verify_kintree_table`（将真实 `SMPLX_NEUTRAL_2020.npz` 的无符号根哨兵 `uint32(4294967295)` 规范化为 `-1` 并校验父子拓扑序）、`resolve_anatomical_planes`（统一拟合与回读平面）、正面+侧面 `side_wh_ratio` 联合优化、身体比例软约束、`WEIGHT_ESTIMATION_SCOPE` 及 `--scanned-head-dir` 头身嫁接串联；
    - 携带真实 `SMPLX_NEUTRAL_2020.npz` 运行 `person002/tests` **12/12 通过（0 skipped）**；未配置权重时纯单测 **8 passed, 4 skipped**；当前仅完成 `tech_verify_only` 工程闭环，因缺真人采集与体测尚未交付真实第二模特（详见 [`docs/person-002-audit.md`](../docs/person-002-audit.md)）。
+
+## 2026-12-13 Ubuntu CI 全绿与环境口径说明
+
+- **GitHub Actions `Reconstruction CPU Unit & Geometry Tests` 已修复全绿**：随 `feat/ci-open3d-runtime`（`f371ca2`、`afe574a`）合并入 `main`，在 Ubuntu Runner 补充安装系统运行库 `libegl1 libgl1` 与 Python 依赖 `xatlas`，彻底解决 `ImportError: libEGL.so.1` 与缺失 UV 重展开库问题，GitHub Actions Run #18（`48809092175`）达成 **5/5 Job 全部 `success`**。
+- **跨环境运行口径**：Ubuntu CI Runner 与纯 ASCII 临时目录复验（`person002/tests` 在无权重模式下 `8 passed, 4 skipped`，`reconstruction/tests` 4 个 CPU 模块 31 项除缺 Blender 跳过 1 项外其余全部通过）均无错误；Windows 下部分第三方 venv 若 `TEMP` 目录权限受限导致 `tempfile` 异常，应切换至纯 ASCII 权限正常环境或以 GitHub Actions Linux CI 结果为准。

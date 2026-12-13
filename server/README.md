@@ -126,3 +126,12 @@ mock 选择按偏好中的浅/白/亮、深/黑/暗、红/粉匹配已有标签�
 4. **增强资产质量门禁（`asset_validation.py`）**：
    - 新增焊后 `nonmanifold_edges`、`welded_boundary_loops`、`is_watertight`、UV 有效性、GLB 禁用扩展与材质检查、共线法线体表有符号穿模率（`fit_clearance`）及 `inspect_head_and_fused_pair`；输出明确区分 `automated_gate_passed` 与 `manual_visual_acceptance_required`。
 5. **最新测试基线**：`.\server\.venv\Scripts\python.exe -m unittest discover -s server/tests -v` -> **Ran 144 tests — OK (skipped=1 [Windows symlink])**。
+
+## 2026-12-13 主干合并后回归与 CI 更新
+
+- **主干实测复跑**：合入 Android 前端改版与 CI Open3D 修复后，在 `main` 上执行：
+  - `.\server\.venv\Scripts\python.exe -m compileall -q server reconstruction` -> 退出码 `0`；
+  - `.\server\.venv\Scripts\python.exe -m unittest discover -s server/tests -p "test_*.py"` -> **`Ran 144 tests in 21.429s — OK (skipped=1)`**（Windows 符号链接权限跳过 1 项）；
+  - `.\server\.venv\Scripts\python.exe server/tools/eval_ai_benchmark.py --package-dir shared-models/fullbody-2dgs-v5-final`（`OOTD_AI_MODE=mock`）-> 推荐 **`54/54 (100.0%)`**（P50 `5.24 ms` / P95 `6.61 ms` / Max `18.66 ms`）、采集引导 **`20/20 (100.0%)`**（P50 `4.48 ms` / P95 `6.03 ms` / Max `6.26 ms`），条件违反率 `0.0%`。
+- **GitHub Actions CI 状态**：`Server Unit Tests & AI Eval Smoke` 持续绿色通过；完整 5/5 Job 已随 `feat/ci-open3d-runtime` 合并实现全绿（Run #18 `48809092175`）。
+- **线上真实模型评测入口**：待共享测试后端启用真实模型凭据与 `OOTD_AI_MODE=ai` 后，按上述命令传入 `--server-url` 与 `--token` 输出 `docs/ai-eval-v5-final-live.md` 即可，严禁将 `mock` 冒烟结果写成线上实测。

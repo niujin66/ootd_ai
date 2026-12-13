@@ -1,6 +1,6 @@
 # OOTD AI 共享 2DGS 模型、扫描源件与训练权重仓库（Git LFS）
 
-本目录通过 **Git LFS** 向团队全员共享 `fullbody-2dgs-v4` 定稿资产包、真实 2DGS 头部/上半身扫描源模型、以及连帽卫衣 2DGS 训练权重（点云高斯权重 `.ply` 与精调相机位姿 `refined_poses.json`），供 **A / B / C 岗与队长**协同优化 **UV 接缝焊接、4K 高清头部、新增真实衣物与 `person-002` 新模特建模**。
+本目录通过 **Git LFS** 向团队全员共享 **`fullbody-2dgs-v5-final` 终版资产包**（保留 `fullbody-2dgs-v4` 历史回退包不覆盖）、真实 2DGS 头部/上半身扫描源模型、以及连帽卫衣 2DGS 训练权重（点云高斯权重 `.ply` 与精调相机位姿 `refined_poses.json`），供 **A / B / C 岗与队长**协同维护与跨端同步。
 
 ---
 
@@ -36,7 +36,7 @@ git lfs pull
 >     $actual = (Get-FileHash $rel -Algorithm SHA256).Hash.ToLowerInvariant()
 >     if ($actual -ne $expected) { throw "SHA256 mismatch: $rel" }
 > }
-> Write-Host 'ALL 30 FILES SHA256 OK'
+> Write-Host 'ALL 38 FILES SHA256 OK'
 > ```
 
 ### 2. 同步到服务端发布目录与 Android 本地演示资产
@@ -57,11 +57,11 @@ Copy-Item 'shared-models\fullbody-2dgs-v5-final\*' 'android\app\src\main\assets\
 ```
 
 ```bash
-# macOS / Linux 等效命令
-mkdir -p outputs/fullbody-2dgs-v4 android/app/src/main/assets/local-demo
-cp shared-models/fullbody-2dgs-v4/* outputs/fullbody-2dgs-v4/
-cp shared-models/fullbody-2dgs-v4/* android/app/src/main/assets/local-demo/
-(cd server && python -u import_package.py ../outputs/fullbody-2dgs-v4 --expected-garments 6)
+# macOS / Linux 等效命令（默认同步当前主推 v5-final，不覆盖 v4 回退包）
+mkdir -p outputs/fullbody-2dgs-v5-final android/app/src/main/assets/local-demo
+cp shared-models/fullbody-2dgs-v5-final/* outputs/fullbody-2dgs-v5-final/
+cp shared-models/fullbody-2dgs-v5-final/* android/app/src/main/assets/local-demo/
+(cd server && python -u import_package.py ../outputs/fullbody-2dgs-v5-final --expected-garments 6)
 ```
 
 ---
