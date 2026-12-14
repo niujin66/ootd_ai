@@ -35,7 +35,7 @@ HF_MODELS = [
 MANUAL_WEIGHTS = [
     {
         "name": "PIXIE / SMPL-X 预训练权重包",
-        "default_rel_or_env": ("OOTD_PIXIE_TAR", r"D:\软创文件\3d模型测试\pixie_model.tar"),
+        "default_rel_or_env": ("OOTD_PIXIE_TAR", str(Path(__file__).resolve().parent.parent / "weights" / "pixie" / "pixie_model.tar")),
         "purpose": "person-002 参数化体型重建（需作者授权站点手动下载并放置本地）",
         "docs": "https://pixie.is.tue.mpg.de/ （下载后放至 weights/pixie/ 并设置 OOTD_PIXIE_TAR）",
     },
@@ -83,14 +83,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--hf-cache",
         type=Path,
-        default=Path(os.environ.get("HF_HOME", r"D:\gsscan\.hf-cache")),
-        help="HuggingFace 缓存目录（默认读取 HF_HOME 或 D:\\gsscan\\.hf-cache）",
+        default=Path(os.environ.get("HF_HOME") or (Path(__file__).resolve().parent.parent / "weights" / ".hf-cache")),
+        help="HuggingFace 缓存目录（默认读取 HF_HOME 或 weights/.hf-cache）",
     )
     parser.add_argument(
         "--torch-cache",
         type=Path,
-        default=Path(os.environ.get("TORCH_HOME", r"D:\gsscan\.torch-cache")),
-        help="PyTorch Hub 缓存目录（默认读取 TORCH_HOME 或 D:\\gsscan\\.torch-cache）",
+        default=Path(os.environ.get("TORCH_HOME") or (Path(__file__).resolve().parent.parent / "weights" / ".torch-cache")),
+        help="PyTorch Hub 缓存目录（默认读取 TORCH_HOME 或 weights/.torch-cache）",
     )
     parser.add_argument(
         "--dry-run",

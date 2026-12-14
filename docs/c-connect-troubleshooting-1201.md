@@ -64,8 +64,8 @@ SHA-256 `4AF539FF7507733CE3EA10524DFF2953DCDF4F979BFCBB5FFD4C4EDB3FFEFDB6`，大
 ### B. 打包时在 `local.properties` 填地址（临时，出包方负责）
 出包机器在 `android/local.properties` 写：
 ```properties
-ootd.apiBaseUrl=https://evasion-cardiac-eligible.ngrok-free.dev
-ootd.apiToken=ootd-team-2026-C
+ootd.apiBaseUrl=https://<your-shared-backend-host>
+ootd.apiToken=replace-with-your-team-token
 ```
 再 `gradlew assembleDebug`。缺点：每次换地址都要重打包，且每台出包机都得配对。
 
@@ -74,8 +74,8 @@ ootd.apiToken=ootd-team-2026-C
 - 同局域网：后端用 `--host 0.0.0.0` 起，App 填内网 IP（如 `http://192.168.x.x:8000`）。
 
 ## 5. 队友怎么连（连接卡）
-- Base URL：`https://evasion-cardiac-eligible.ngrok-free.dev`（ngrok 免费版绑定账号后的固定域名；重启隧道进程才可能变）
-- 鉴权：`Authorization: Bearer ootd-team-2026-C`
+- Base URL：`https://<your-shared-backend-host>`（隧道绑定账号后的临时域名；重启隧道进程才可能变）
+- 鉴权：`Authorization: Bearer replace-with-your-team-token`
 - 目录版本：`fixture-face-04`（person-001 + top-001/top-002/top-003 共 4 个资产）
 - 公开探活：`GET /v1/health`；带 token：`GET /v1/catalog?person_id=person-001`
 - 自测：

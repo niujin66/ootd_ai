@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import struct
 import sys
 from collections import Counter, defaultdict
@@ -40,7 +41,7 @@ SERVER_TOOLS_DIR = REPO_ROOT / "server" / "tools"
 if str(SERVER_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_TOOLS_DIR))
 from export_glb_guard import strip_file  # noqa: E402
-DEFAULT_SMPLX_NPZ = Path(r"D:\软创文件\3d模型测试\SMPLX_NEUTRAL_2020.npz")
+DEFAULT_SMPLX_NPZ = Path(os.environ.get("OOTD_SMPLX_NPZ") or (REPO_ROOT / "weights" / "SMPLX_NEUTRAL_2020.npz"))
 DEFAULT_OUT_DIR = REPO_ROOT / "outputs" / "fullbody-layered-v1"
 
 # SMPL-X joint indices

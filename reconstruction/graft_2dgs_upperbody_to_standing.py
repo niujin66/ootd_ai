@@ -961,7 +961,7 @@ def main() -> int:
     parser.add_argument(
         "--upperbody-glb",
         type=Path,
-        default=Path(r"D:\软创文件\ootd_gsscan\outputs\capture-me-upperbody-v9\final\upperbody-textured.glb"),
+        default=REPO_ROOT / "outputs" / "capture-me-upperbody-v9" / "final" / "upperbody-textured.glb",
     )
     parser.add_argument(
         "--standing-glb",
