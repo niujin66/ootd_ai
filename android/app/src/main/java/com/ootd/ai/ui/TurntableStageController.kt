@@ -106,8 +106,10 @@ object TurntableFramingMath {
         val qWAvatar = 0.88
         val dxAvatar = (avatarW * 0.5) / (qWAvatar * tanHalfH) + (avatarD * 0.5) * 0.55
 
-        // 圆台宽度在舞台内保持可见（宽屏或较宽舞台占 55%–68%，窄屏收紧到 82% 防裁边）
-        val qWDisc = if (aspect >= 0.72) 0.64 else 0.80
+        // 在宽高比 [0.64, 0.80] 区间用 Smoothstep 平滑过渡盘面占比（0.80 -> 0.64），消除 0.72 处约 0.18m 镜距阶跃突变
+        val discRatioT = ((aspect - 0.64) / (0.80 - 0.64)).coerceIn(0.0, 1.0)
+        val discSmooth = discRatioT * discRatioT * (3.0 - 2.0 * discRatioT)
+        val qWDisc = 0.80 - 0.16 * discSmooth
         val dxDisc = if (includeTurntable) (discHalfW / (qWDisc * tanHalfH) + discHalfW * 0.20) else 0.0
 
         val distance = max(dy, max(dxAvatar, dxDisc)).toFloat().coerceIn(1.35f, 6.0f)
