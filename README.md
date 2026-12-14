@@ -2,25 +2,20 @@
 
 衣序（OOTD ATELIER）面向日常穿搭，在 Android 与 Web 端提供高写实人物 3D 模型、多槽位分层试衣、基于场景与偏好的智能推荐，以及 360° 采集引导与端云异步 2DGS 重建闭环。
 
-## 2026-12-13 校赛冲刺终版快照（距 12/15 提交剩余 2 天）
+## 2026-12-14 初审前工程验收快照（`main @ a189187` 基准 + 文档同步）
 
-- **主干最新进展（`main`）**：
-  - 已合并 **`feat/ci-open3d-runtime`（`3e97ec0`）**：修复 Ubuntu Runner 上 Open3D 缺失系统运行库（`libegl1`、`libgl1`）与 `xatlas` 依赖的问题，GitHub Actions Run #18（[48809092175](https://github.com/niujin66/ootd_ai/actions/runs/48809092175)）实现 **5/5 Job 全绿**；
-  - 已合并 **`feat/android-atelier-redesign-turntable`（`19ee95d`）**：Android 端升级为「衣序 OOTD ATELIER」三主屏工作室设计（灵感首页 + 全屏 3D 试衣间 + 数字衣橱 + 搭配灵感集）与 3D 圆形旋转展示台（[turntable_base.glb](android/app/src/main/assets/studio/turntable_base.glb) / [turntable_rotor.glb](android/app/src/main/assets/studio/turntable_rotor.glb) 及 `TurntableStageController`）；
-  - 已整理独立校赛初审交付目录（8 份规范命名文件，洁净源码 ZIP `304` 文件 / `8.28 MB` 已完成空白纯 ASCII 目录四端编译与单测复验，详见 [初审材料整理与复验指南](docs/preliminary-submission-guide.md)）；
-  - 已合并 **PR #67**（全端多模特与 Web 16 模型 LRU 显存回收）、**PR #68**（T4 360° 人工终签表）、**PR #69**（Android 端录制/选片直传 `/v1/reconstruct/jobs` 与自动回显闭环 `T3-1`）及 **PR #71**（蓝色衣柜兔兔图标）；**PR #66** 已关闭，**PR #70**（美化版 PPT）因含 `v4` 与旧 134 项单测数据暂保留待融合，不直接覆盖主干。详见 **[2026-12-13 项目进度总结](docs/project-status-20261213.md)** 与 **[校赛阶段收尾任务书](docs/closing-tasks-20261209.md)**。
-- **合并后最新回归实测（`main`）**：
-  - 语法检查：`python -m compileall -q server reconstruction` -> 退出码 `0`
-  - 后端服务 `server/tests`：**`144 tests OK`**（`skipped=1 [Windows symlink]`）
-  - AI 推荐与引导冒烟（`OOTD_AI_MODE=mock`，`fullbody-2dgs-v5-final`）：推荐 **`54/54 (100.0%)`**（P50 `5.24 ms`），采集引导 **`20/20 (100.0%)`**（P50 `4.48 ms`），条件违反 `0.0%`
-  - 重建与几何 CPU 测试：GitHub Actions Run #18 Ubuntu Runner **全绿通过**（此前空白纯 ASCII 目录 `person002/tests` 8 passed / 4 skipped，核心 CPU 模块 `31` 项除缺 Blender 跳过 1 项外全部通过；含本地真实 `SMPLX_NEUTRAL_2020.npz` 时 `person002/tests` `12/12 OK`）
-  - Web 前端：`npx tsc --noEmit && npm run build` **0 报错**（`16 modules`, `1.04s`）
-  - Android 端（纯 ASCII 路径 Gradle `:app:assembleDebug :app:testDebugUnitTest`）：`BUILD SUCCESSFUL`，**`22` 个测试类共 `115` 项单测 `0` 失败、`0` 错误**（`skipped=10` 为测试副本未含本地私有 `local-demo` 资产时的 `GlbProbeTest` 5 + `GlbSanitizerTest` 5；新增 `FrontendRedesignAndTurntableTest` 6 项全过）
-- **最后 2 天必做外部实测与收尾（`T2`–`T6`）**：
-  1. C 岗部署 `v5-final` 至共享测试后端并完成线上真实 Key `OOTD_AI_MODE=ai` `54+20` 评测（`T2`）；
-  2. 新打并安装最新前端改版 + 展示台签名 Release APK，在 Xiaomi 真机配合共享 GPU 后端完成远端闭环实测与 `2m30s` 1080p Demo 录屏（`T3-2`）；
-  3. 队长 + A 岗填写 `T4` 360° 真人外观人工终签表（`person-002` 保持 `Stand-in + tech_verify_only` 口径）；
-  4. 合并定稿 PPT、去 `待填-` 前缀、在 `12/14` 冻结终版源码 ZIP 并异目录复验后于 `12/15` 提交（`T5`–`T6`）。
+- **最新主干修复与脱敏进展（`main`）**：
+  - 已在 **[`TurntableStageController.kt`](android/app/src/main/java/com/ootd/ai/ui/TurntableStageController.kt#L109-L115)** 修复视口宽高比 `0.72` 附近镜距阶跃突变（`aspect ∈ [0.64, 0.80]` 改为 Smoothstep 平滑插值，并在 [`FrontendRedesignAndTurntableTest.kt`](android/app/src/test/java/com/ootd/ai/ui/FrontendRedesignAndTurntableTest.kt#L159-L189) 新增第 7 项连续扫描单测），同步对齐 [`server/README.md`](server/README.md) 视频 TTL（`3600 s`），彻底清理 [`docs/c-connect-troubleshooting-1201.md`](docs/c-connect-troubleshooting-1201.md) 测试隧道/开发口令示例与 3 份 `reconstruction/*.py` 个人路径默认值；
+  - 已完成 **P0-1 ～ P2 初审前最终工程验收**，全部公开脱敏报告已发布至 **[`docs/final-acceptance-20261214/`](docs/final-acceptance-20261214/FINAL_ACCEPTANCE_REPORT.md)**（含测试总表、跨文档一致性审计、初审 8 件核对表及队长/真人待办清单）；
+  - 已合并 **`feat/ci-open3d-runtime`（`3e97ec0`）**（GitHub Actions Run #19 [49106475521](https://github.com/niujin66/ootd_ai/actions/runs/49106475521) **5/5 Job 全绿**）、**`feat/android-atelier-redesign-turntable`（`19ee95d`）**（三屏工作室 + 圆形展示台）与 **PR #67 / #68 / #69 / #71**；**PR #66** 已关闭，**PR #70**（美化版 PPT）待口径融合。
+- **2026-12-14 最新回归实测与真机核验**：
+  - 后端服务 `server/tests`：**`144 tests OK`**（`skipped=1 [Windows symlink]`）；AI 推荐与引导模拟对照（`OOTD_AI_MODE=mock`，`v5-final`）：推荐 **`54/54`**（P50 **`4.75 ms`**）、引导 **`20/20`**（P50 **`3.97 ms`**），**仅作 mock 规则对照**；
+  - 资产与展示台核查（`P0-4`）：`v5-final` 7 GLB + 展示台 2 GLB 共 **`9/9 clean`**，`SHA256SUMS.txt` `8/8` 匹配，精细定位 `top-001`（`max ΔE 15.16`）、`bottom-001`（`max ΔE 25.93`）、`outer-001`（`max ΔE 12.12`，仅 1 处）热点；
+  - Android 端与洁净源码 ZIP 复验：新版 **`309` 文件**洁净源码 ZIP 敏感扫描 `0` 命中，在空白纯 ASCII 目录通过四端构建：`compileall` 退出码 `0`、`server/tests` `144 tests OK (skipped=2)`、`web` `tsc --noEmit && vite build` `0` 错（`744ms`）、`android` **`22` 类 `116` 项单测 `0` 失败、`0` 错误**（`skipped=10` 为无二进制 GLB 时的 `GlbProbeTest` 5 + `GlbSanitizerTest` 5；`FrontendRedesignAndTurntableTest` **`7/7` 全过**）；
+  - B 岗 `12/13` 真机证据核验：已核实 `12/13` 签名 Release APK（`fc594e87...`）在真机上录制的 `147.22 s`（`1080×2400`，`74.121 fps`）演示视频及 6 张 `1220×2656` 截图，实证三屏切换、V5 六衣、圆台共轴旋转与柔光/暗调切换；**`12/14` 修复版候选 APK（`ea005449...`）仍待真机补测与遥测留存**。
+- **初审提交前必做待办（详见 [`HUMAN_ACTION_REQUIRED.md`](docs/final-acceptance-20261214/HUMAN_ACTION_REQUIRED.md)）**：
+  1. **【最高优先】** 人工补齐初审报名表 `ootd队.xlsx`（当前仅填 `A3` 队名与「队员 1」，指导老师 1/2、队长、队员 2/3 仍空）并确认采用本地 V2 一致性修正版 8 份材料；
+  2. **【真人外部验证】** 连接 Xiaomi 真机补测 `12/14` 候选 APK（`0.72` 平滑 + `logcat` + 10 分钟峰值 PSS + 断网冷启动）、在共享在线后端补跑 `OOTD_AI_MODE=ai` `54+20` 评测、在无 Windows 写限环境/GPU 端完成完整出模试穿闭环，并签署 `T4` 人工终签表。
 
 ## 快速文档导航
 

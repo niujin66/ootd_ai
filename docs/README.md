@@ -8,8 +8,9 @@
 
 | 文档 | 更新日期 | 核心内容与用途 |
 |---|---|---|
-| **[project-status-20261213.md](project-status-20261213.md)** | `2026-12-13` | **最新全局进度红绿灯**：汇总 CI 5/5 全绿、Android 三屏改版+展示台、初审 8 件准备、本轮全端实测数据与最后 2 天冲刺清单 |
-| **[closing-tasks-20261209.md](closing-tasks-20261209.md)** | `2026-12-13` | **校赛阶段收尾任务书（T1–T6）**：明确已封口基线、剩余外部实测/录屏/终签排期与禁止范围蔓延事项 |
+| **[final-acceptance-20261214/FINAL_ACCEPTANCE_REPORT.md](final-acceptance-20261214/FINAL_ACCEPTANCE_REPORT.md)** | `2026-12-14` | **初审前最终工程验收报告总览**：汇总 `0.72` 修复、B 岗 `12/13` 实机交付核验、P0-4 接缝热点、P1 跨文档校对与 P2 源码复验（目录含 [`FINAL_TEST_RESULTS.md`](final-acceptance-20261214/FINAL_TEST_RESULTS.md) / [`DOCUMENT_CONSISTENCY_AUDIT.md`](final-acceptance-20261214/DOCUMENT_CONSISTENCY_AUDIT.md) / [`SUBMISSION_CHECKLIST.md`](final-acceptance-20261214/SUBMISSION_CHECKLIST.md) / [`HUMAN_ACTION_REQUIRED.md`](final-acceptance-20261214/HUMAN_ACTION_REQUIRED.md)） |
+| **[project-status-20261213.md](project-status-20261213.md)** | `2026-12-13` | **阶段全局进度红绿灯**：汇总 CI 5/5 全绿、Android 三屏改版+展示台、初审 8 件准备与全端实测基线 |
+| **[closing-tasks-20261209.md](closing-tasks-20261209.md)** | `2026-12-14` | **校赛阶段收尾任务书（T1–T6）**：明确已封口基线、剩余外部实测/录屏/终签排期与禁止范围蔓延事项 |
 | **[architecture.md](architecture.md)** | `2026-12-13` | **全系统总体架构与接口契约**：端云边界、`/v1/*` 协议、v5 多模特与异步重建增量、12/13 Android 三屏与展示台增量 |
 | **[v5-final-release-notes.md](v5-final-release-notes.md)** | `2026-12-09` | **`fullbody-2dgs-v5-final` 定稿发布说明**：唯一参考人模、6 衣来源、`content_digest` 与回退策略 |
 | **[android-ui-redesign-and-turntable.md](android-ui-redesign-and-turntable.md)** | `2026-12-13` | **Android 三屏改版与 3D 旋转展示台说明**：信息架构、圆台固定脚底旋转数学模型、静态预览治理与单测矩阵 |
