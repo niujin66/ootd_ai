@@ -154,4 +154,37 @@ class FrontendRedesignAndTurntableTest {
         assertEquals(-2f, TurntableFramingMath.normalizeShortestDeltaDeg(1f, 359f), 1e-4f)
         assertEquals(0f, TurntableFramingMath.normalizeAngle360(360f), 1e-4f)
     }
+
+    @Test
+    fun `turntable framing transitions smoothly across aspect 0_72 without sudden distance jump`() {
+        val bounds = StageBounds(
+            minX = -0.325f,
+            maxX = 0.325f,
+            minY = 0.0f,
+            maxY = 1.683f,
+            minZ = -0.142f,
+            maxZ = 0.142f
+        )
+        val below072 = TurntableFramingMath.computeFraming(bounds, viewportWidthPx = 1080, viewportHeightPx = 1502)
+        val above072 = TurntableFramingMath.computeFraming(bounds, viewportWidthPx = 1080, viewportHeightPx = 1498)
+        assertTrue(
+            "Expected continuous distance across 0.72 boundary, diff=${kotlin.math.abs(above072.baseDistance - below072.baseDistance)}",
+            kotlin.math.abs(above072.baseDistance - below072.baseDistance) < 0.02f
+        )
+
+        var prevDist: Float? = null
+        var aspect = 0.60
+        while (aspect <= 0.8501) {
+            val w = kotlin.math.round(aspect * 1000.0).toInt()
+            val frame = TurntableFramingMath.computeFraming(bounds, viewportWidthPx = w, viewportHeightPx = 1000)
+            prevDist?.let { prev ->
+                assertTrue(
+                    "Step jump too large at aspect=$aspect: prev=$prev curr=${frame.baseDistance}",
+                    kotlin.math.abs(frame.baseDistance - prev) < 0.02f
+                )
+            }
+            prevDist = frame.baseDistance
+            aspect += 0.005
+        }
+    }
 }

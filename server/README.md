@@ -115,7 +115,7 @@ mock 选择按偏好中的浅/白/亮、深/黑/暗、红/粉匹配已有标签�
    - `bottom` 槽位明确拒绝返回 HTTP `422`，防止将下装错误拟合为上衣；
    - `head` 嫁接严格校验目标 `person_id` 已发布身体资产，禁止回退 `person-001`；
    - 新增状态 `queued` / `running` / `succeeded` / `failed` / `cancelled` 与 `publishing` 原子互斥锁（发布期取消返回 `409 Conflict`）；
-   - 取消时通过 Windows JobObject + `taskkill /T /F`（或 POSIX 进程组）终止完整子进程树，任务终态清理工作目录并对原始上传视频强制过期清理（默认 TTL `86400 s`）；
+   - 取消时通过 Windows JobObject + `taskkill /T /F`（或 POSIX 进程组）终止完整子进程树，任务终态清理工作目录并对原始上传视频强制过期清理（默认 TTL `3600 s`，可通过 `OOTD_RAW_VIDEO_TTL_SECONDS` 配置）；
    - 流式读取上传体限制大小（超限返回 `413`），所有 Python/2DGS/缓存路径均由 `OOTD_*` 环境变量配置，缺失 GPU 环境提前报 `503`。
 3. **AI 推荐护栏与 54+20 批量评测（`recommender.py`、`tools/eval_ai_benchmark.py`）**：
    - 优化 `build_prompt` 5 条硬规则与 `enforce_deterministic_constraints` 确定性护栏（拦截 `no_match` 非空套装、同槽重复与层序倒置，纠偏深色/藏青同义词误判）。
