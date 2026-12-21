@@ -1,0 +1,14 @@
+﻿{
+  "candidate": "outer-002-pipeline",
+  "status": "not_for_release",
+  "why": "独立拓扑已实现，但非流形边 579（手写管线）/ 155（加固管线 + Solidify）未能清零，且体积超 4 MB；不进交付包，待 A-4 前用 SDF 重建彻底解决",
+  "topology": {"outer-001": {"verts": 9907, "tris": 16204, "vHash": "688082f6af"},
+               "candidate": {"verts": 38396, "tris": 77586}},
+  "route_notes": [
+    "手写 裁剪+法线外推+Solidify+Decimate：非流形 1759（Decimate 后 137），穿模 2.3%，2.3 MB",
+    "加固管线 solidify+conform：非流形 155，穿模 1.3%",
+    "open3d 清理后：非流形 2，但产生 1197 条边界边（破洞）",
+    "open3d + Blender UV/材质：非流形 11，穿模 6.4%，4.86 MB"
+  ],
+  "next": "A-4 前用 garment_pipeline_core 的 SDF 分支重做，目标 nonman=0、clip<=2%、<=4 MB"
+}

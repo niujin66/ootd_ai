@@ -60,15 +60,15 @@
     {
       "asset_id": "outer-002",
       "relative_file": "outer-002.glb",
-      "size_bytes": 2437744,
-      "sha256": "cf9c2361ed49a5e1f3a404a016a51e364c4e28a76b05bafa91d8fd16a8f22d8b",
-      "vertex_count": 43831,
-      "triangle_count": 25696,
+      "size_bytes": 1700648,
+      "sha256": "cf5121ae2513b640484c03ee01701d0e3142643815f909ab898e20d95eb0690d",
+      "vertex_count": 9907,
+      "triangle_count": 16204,
       "extensions_used": []
     }
   ],
-  "content_digest": "50aa05beb09510438156d23d738168b21494f80c2f026308851b8b757c04b132",
-  "total_bytes": 17902376,
+  "content_digest": "3d14366f84ccd9f6f03661ab9d9db46276b41392e8566c0ac0b232ecf4bf74d8",
+  "total_bytes": 17165280,
   "vram": {
     "rgba_mib": 52.0,
     "with_mipmap_mib": 69.33,
