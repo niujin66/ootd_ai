@@ -43,6 +43,7 @@ import {
   buildCustomGarmentGlb,
 } from "./garmentMaker";
 import { PosterTheme, renderEditorialPoster } from "./poster";
+import { escapeHtml, safeImageUrl, setFileSummary } from "./dom";
 import { CameraPreset, LayerMeshSpec, OotdStageViewer, StudioBackdrop } from "./viewer";
 
 const SLOT_SHORT_LABELS: Record<SlotName, string> = {
@@ -416,13 +417,13 @@ function renderActiveOutfitStrip(): void {
       <div class="slot-mini-thumb">
         ${
           garment
-            ? `<img class="garment-thumb-img${thumb ? " is-ready" : ""}" data-thumb-id="${garment.assetId}" ${thumb ? `src="${thumb}"` : ""} alt="${meta!.shortName}" />`
+            ? `<img class="garment-thumb-img${thumb ? " is-ready" : ""}" data-thumb-id="${escapeHtml(garment.assetId)}" ${thumb ? `src="${safeImageUrl(thumb)}"` : ""} alt="${escapeHtml(meta!.shortName)}" />`
             : `<span class="slot-mini-placeholder">—</span>`
         }
       </div>
       <div class="slot-mini-info">
-        <span class="slot-mini-label">${SLOT_SHORT_LABELS[slot]}</span>
-        <span class="slot-mini-name">${meta ? meta.miniName : "未穿外套"}</span>
+        <span class="slot-mini-label">${escapeHtml(SLOT_SHORT_LABELS[slot])}</span>
+        <span class="slot-mini-name">${escapeHtml(meta ? meta.miniName : "未穿外套")}</span>
       </div>
       ${
         slot === "outerwear" && garment
@@ -538,23 +539,23 @@ function renderGarmentGrid(): void {
         <div class="thumb-skeleton" ${thumb ? "hidden" : ""}></div>
         <img
           class="garment-thumb-img${thumb ? " is-ready" : ""}"
-          data-thumb-id="${g.assetId}"
-          ${thumb ? `src="${thumb}"` : ""}
-          alt="${meta.shortName}"
+          data-thumb-id="${escapeHtml(g.assetId)}"
+          ${thumb ? `src="${safeImageUrl(thumb)}"` : ""}
+          alt="${escapeHtml(meta.shortName)}"
         />
-        <span class="garment-slot-chip">${SLOT_SHORT_LABELS[slotKey]}</span>
+        <span class="garment-slot-chip">${escapeHtml(SLOT_SHORT_LABELS[slotKey])}</span>
         ${isSel ? '<span class="selected-check" aria-label="已上身">✓</span>' : ""}
         ${canDelete ? '<button type="button" class="delete-custom-btn" aria-label="删除此自定义单品" title="删除">✕</button>' : ""}
       </div>
       <div class="card-body">
         <div class="card-title-row">
           <span class="card-title-main">
-            <span class="fabric-dot" style="background:${meta.primaryColor}" aria-hidden="true"></span>
-            <span class="card-title">${meta.shortName}</span>
+            <span class="fabric-dot" style="background:${escapeHtml(meta.primaryColor)}" aria-hidden="true"></span>
+            <span class="card-title">${escapeHtml(meta.shortName)}</span>
           </span>
-          <span class="card-tag">${meta.styleTag}</span>
+          <span class="card-tag">${escapeHtml(meta.styleTag)}</span>
         </div>
-        <span class="card-sub">${meta.fabricNote}</span>
+        <span class="card-sub">${escapeHtml(meta.fabricNote)}</span>
       </div>
     `;
 
@@ -599,7 +600,7 @@ function renderCustomPersonList(): void {
     ? `${baseCatalog.personDisplayName}（${baseCatalog.source === "remote" ? "云端当前模特" : "本地标准模特"}）`
     : "基础默认人台";
   defaultRow.innerHTML = `
-    <span>${baseLabel}</span>
+    <span>${escapeHtml(baseLabel)}</span>
     <div class="custom-person-actions">
       ${
         !hasCustomActive
@@ -624,7 +625,7 @@ function renderCustomPersonList(): void {
     const row = document.createElement("div");
     row.className = `custom-person-row${p.active ? " is-active" : ""}`;
     row.innerHTML = `
-      <span>${p.displayName}</span>
+      <span>${escapeHtml(p.displayName)}</span>
       <div class="custom-person-actions">
         ${
           p.active
@@ -745,7 +746,7 @@ function renderOccasionsAndChips(): void {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "occasion-card";
-    btn.innerHTML = `<strong>${card.title}</strong><span>${card.subtitle}</span>`;
+    btn.innerHTML = `<strong>${escapeHtml(card.title)}</strong><span>${escapeHtml(card.subtitle)}</span>`;
     btn.addEventListener("click", () => {
       sceneInput.value = card.scene;
       prefInput.value = card.preference;
@@ -802,8 +803,8 @@ function renderLookbook(): void {
         const thumb = thumbUrls.get(gid);
         return `
           <div class="look-collage-item">
-            <img class="garment-thumb-img${thumb ? " is-ready" : ""}" data-thumb-id="${gid}" ${thumb ? `src="${thumb}"` : ""} alt="${meta.shortName}" />
-            <span>${meta.miniName}</span>
+            <img class="garment-thumb-img${thumb ? " is-ready" : ""}" data-thumb-id="${escapeHtml(gid)}" ${thumb ? `src="${safeImageUrl(thumb)}"` : ""} alt="${escapeHtml(meta.shortName)}" />
+            <span>${escapeHtml(meta.miniName)}</span>
           </div>
         `;
       })
@@ -811,11 +812,11 @@ function renderLookbook(): void {
 
     card.innerHTML = `
       <div class="look-head">
-        <strong>${look.title}</strong>
+        <strong>${escapeHtml(look.title)}</strong>
         <span class="look-badge">${look.isBuiltIn ? "编辑精选" : "个人收藏"}</span>
       </div>
       <div class="look-collage">${collageHtml}</div>
-      ${look.reason ? `<p class="look-reason">${look.reason}</p>` : ""}
+      ${look.reason ? `<p class="look-reason">${escapeHtml(look.reason)}</p>` : ""}
       <div class="look-actions">
         ${
           look.isBuiltIn
@@ -939,9 +940,9 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   const sourceNote = merged.person.assetSource ? ` · 来源 ${merged.person.assetSource}` : "";
 
   techSpecsBody.innerHTML = `
-    <div>当前模特：<strong>${merged.personDisplayName}</strong>（<code>${merged.personId}</code>${sourceNote}）</div>
-    <div>目录版本：<strong>${merged.catalogVersion}</strong>（姿态 ${merged.poseId}）</div>
-    <div>人台体测：${heightStr} / ${weightStr} · 共 ${merged.garments.length} 件成衣</div>
+    <div>当前模特：<strong>${escapeHtml(merged.personDisplayName)}</strong>（<code>${escapeHtml(merged.personId)}</code>${escapeHtml(sourceNote)}）</div>
+    <div>目录版本：<strong>${escapeHtml(merged.catalogVersion)}</strong>（姿态 ${escapeHtml(merged.poseId)}）</div>
+    <div>人台体测：${escapeHtml(heightStr)} / ${escapeHtml(weightStr)} · 共 ${merged.garments.length} 件成衣</div>
     <div>三维规范：glTF 2.0 二进制 GLB（远端模特与本地自定义人台隔离 · ACES 影棚色域）</div>
   `;
 
@@ -1211,7 +1212,7 @@ glbFileInput.addEventListener("change", () => {
   }
   selectedGlbFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(2);
-  glbFileSummary.innerHTML = `<strong>${file.name}</strong><span>文件大小：${mb} MiB · 已就绪</span>`;
+  setFileSummary(glbFileSummary, file.name, `文件大小：${mb} MiB · 已就绪`);
   if (!glbNameInput.value.trim()) {
     glbNameInput.value = file.name.replace(/\.glb$/i, "").slice(0, 14) || "我的三维模型";
   }
@@ -1346,7 +1347,7 @@ scanVideoInput.addEventListener("change", () => {
   }
   selectedScanFile = file;
   const mb = (file.size / (1024 * 1024)).toFixed(1);
-  scanFileSummary.innerHTML = `<strong>${file.name}</strong><span>视频大小：${mb} MiB · 已就绪</span>`;
+  setFileSummary(scanFileSummary, file.name, `视频大小：${mb} MiB · 已就绪`);
   if (!scanNameInput.value.trim()) {
     scanNameInput.value = file.name.replace(/\.[^.]+$/, "").slice(0, 14) || "2DGS 实拍单品";
   }

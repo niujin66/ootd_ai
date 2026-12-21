@@ -146,6 +146,11 @@ export class OotdStageViewer {
   private rafId = 0;
   private resizeObserver: ResizeObserver;
   private disposed = false;
+  private needsRender = true;
+
+  private markDirty(): void {
+    this.needsRender = true;
+  }
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -190,12 +195,14 @@ export class OotdStageViewer {
     this.controls.autoRotateSpeed = 0.65;
     this.controls.target.set(0, 0.88, 0);
     this.controls.addEventListener("start", () => {
+      this.markDirty();
       if (this.cameraTween) this.cameraTween.active = false;
       if (!this.firstInteractFired) {
         this.firstInteractFired = true;
         this.firstInteractCb?.();
       }
     });
+    this.controls.addEventListener("change", () => this.markDirty());
 
     // 三点影棚布光：柔和主暖光 + 明亮漫射补光 + 轮廓逆光
     this.ambientLight = new THREE.HemisphereLight(0xfcfbf9, 0xd8d3ca, 0.72);
@@ -275,10 +282,12 @@ export class OotdStageViewer {
     } else {
       this.ambientLight.groundColor.setHex(0xd8d3ca);
     }
+    this.markDirty();
   }
 
   public setAutoRotate(enabled: boolean): void {
     this.controls.autoRotate = enabled;
+    this.markDirty();
   }
 
   public focusCamera(preset: CameraPreset, instant = false): void {
@@ -317,9 +326,11 @@ export class OotdStageViewer {
       this.controls.target.copy(targetLook);
       this.controls.update();
       this.cameraTween = null;
+      this.markDirty();
       return;
     }
     this.cameraTween = { targetPos, targetLook, active: true };
+    this.markDirty();
   }
 
   public prefetchModels(specs: LayerMeshSpec[]): void {
@@ -429,6 +440,7 @@ export class OotdStageViewer {
     }
 
     this.renderer.render(this.scene, this.camera);
+    this.needsRender = this.swapPulse < 0.9995;
   }
 
   public captureTransparentStageCanvas(): HTMLCanvasElement {
@@ -720,12 +732,15 @@ export class OotdStageViewer {
     if (this.personCentered && this.currentPreset === "full") {
       this.focusCamera("full", true);
     }
+    this.markDirty();
   }
 
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
+    let active = this.needsRender || this.controls.autoRotate;
     if (this.cameraTween?.active) {
+      active = true;
       this.camera.position.lerp(this.cameraTween.targetPos, 0.14);
       this.controls.target.lerp(this.cameraTween.targetLook, 0.14);
       if (
@@ -738,12 +753,15 @@ export class OotdStageViewer {
       }
     }
     if (this.swapPulse < 0.9995) {
+      active = true;
       this.swapPulse += (1 - this.swapPulse) * 0.24;
       if (1 - this.swapPulse < 0.0005) this.swapPulse = 1;
       this.outfitRoot.scale.setScalar(this.swapPulse);
     }
-    this.controls.update();
+    if (!active) return;
+    const moved = this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.needsRender = Boolean(moved);
   };
 
   public dispose(): void {
