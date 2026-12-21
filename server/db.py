@@ -62,11 +62,15 @@ _ASSET_MIGRATION_COLUMNS = (
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
-    """Open a connection with manual transaction control (isolation_level=None)."""
+    """Open a connection with WAL mode, busy timeout, FK enforcement and manual txn control."""
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), isolation_level=None)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
 

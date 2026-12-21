@@ -321,13 +321,21 @@ class ReconstructJob:
         return asdict(self)
 
 
-def validate_video_bytes(video_bytes: bytes) -> str:
-    """Validate uploaded video header (MP4/MOV/WebM/MKV/AVI) and return canonical extension."""
-    if not video_bytes:
+def validate_video_file(video_path: Path) -> str:
+    """Validate uploaded video file size and header without loading the whole file into memory."""
+    if not video_path.is_file():
+        raise PackageInvalidError("视频文件不存在，请重新上传")
+    size = video_path.stat().st_size
+    if size <= 0:
         raise PackageInvalidError("视频内容为空，请上传有效 MP4/MOV/WebM 环拍视频")
-    if len(video_bytes) > MAX_VIDEO_UPLOAD_BYTES:
+    if size > MAX_VIDEO_UPLOAD_BYTES:
         raise PackageInvalidError(f"视频过大，最大支持 {MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024)} MB")
-    head = video_bytes[:32]
+    with video_path.open("rb") as f:
+        head = f.read(32)
+    return _detect_video_ext(head)
+
+
+def _detect_video_ext(head: bytes) -> str:
     if len(head) >= 12 and head[4:8] == b"ftyp":
         return ".mp4"
     if head.startswith(b"\x1a\x45\xdf\xa3"):
@@ -335,6 +343,15 @@ def validate_video_bytes(video_bytes: bytes) -> str:
     if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"AVI ":
         return ".avi"
     raise PackageInvalidError("不支持的视频格式，请上传 MP4 / MOV / WebM / AVI 视频文件")
+
+
+def validate_video_bytes(video_bytes: bytes) -> str:
+    """Validate uploaded video header (MP4/MOV/WebM/MKV/AVI) and return canonical extension."""
+    if not video_bytes:
+        raise PackageInvalidError("视频内容为空，请上传有效 MP4/MOV/WebM 环拍视频")
+    if len(video_bytes) > MAX_VIDEO_UPLOAD_BYTES:
+        raise PackageInvalidError(f"视频过大，最大支持 {MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024)} MB")
+    return _detect_video_ext(video_bytes[:32])
 
 
 def _pick_ascii_workdir(job_id: str, cfg: ReconstructConfig, fallback_dir: Path) -> Path:
@@ -500,7 +517,8 @@ class ReconstructJobManager:
     def submit_job(
         self,
         *,
-        video_bytes: bytes,
+        video_bytes: bytes | None = None,
+        video_file: Path | None = None,
         mode: str,
         person_id: str,
         display_name: str,
@@ -533,7 +551,12 @@ class ReconstructJobManager:
             effective_slot = "body"
             effective_id = pid
 
-        ext = validate_video_bytes(video_bytes)
+        if video_file is not None:
+            ext = validate_video_file(Path(video_file))
+        elif video_bytes is not None:
+            ext = validate_video_bytes(video_bytes)
+        else:
+            raise PackageInvalidError("缺少环拍视频内容")
 
         # 严格校验目标人物已存在身体资产（禁止 person-002 等新人物静默回退 person-001）
         person_body, _ = self._resolve_person_body_asset(pid, body_glb_path)
@@ -556,7 +579,11 @@ class ReconstructJobManager:
         job_dir = self._jobs_root / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
         video_path = job_dir / f"input{ext}"
-        video_path.write_bytes(video_bytes)
+        if video_file is not None:
+            shutil.move(str(video_file), str(video_path))
+        else:
+            assert video_bytes is not None
+            video_path.write_bytes(video_bytes)
 
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
         if "2dgs" not in clean_tags:

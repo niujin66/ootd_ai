@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 from typing import Literal
@@ -128,6 +129,38 @@ async def _read_bounded_body(request: Request, max_bytes: int, label: str) -> by
             raise HTTPException(413, f"{label}体积超过上限（最大 {limit_mb} MiB）")
         buf.extend(chunk)
     return bytes(buf)
+
+
+async def _stream_bounded_to_tempfile(request: Request, max_bytes: int, label: str, target_dir: Path) -> Path:
+    """Stream upload body directly to disk with Content-Length preflight to avoid RAM spikes."""
+    cl_raw = request.headers.get("content-length")
+    if cl_raw is not None:
+        try:
+            cl_val = int(cl_raw)
+        except ValueError:
+            raise HTTPException(400, f"无效的 Content-Length 请求头：{cl_raw!r}")
+        if cl_val > max_bytes:
+            limit_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(413, f"{label}体积超过上限（最大 {limit_mb} MiB）")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    total = 0
+    fd, tmp_name = tempfile.mkstemp(prefix="upload-", suffix=".tmp", dir=str(target_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    limit_mb = max(1, max_bytes // (1024 * 1024))
+                    raise HTTPException(413, f"{label}体积超过上限（最大 {limit_mb} MiB）")
+                f.write(chunk)
+        return tmp_path
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _error_response(status: int, message: str, request_id: str | None = None) -> JSONResponse:
@@ -598,11 +631,13 @@ def create_app(
         asset_id: str | None = Query(default=None),
         fast: bool = Query(False),
     ):
-        video_bytes = await _read_bounded_body(request, MAX_VIDEO_UPLOAD_BYTES, "环拍视频")
+        tmp_video = await _stream_bounded_to_tempfile(
+            request, MAX_VIDEO_UPLOAD_BYTES, "环拍视频", jobs_location / ".uploads"
+        )
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
         try:
             job = recon_manager.submit_job(
-                video_bytes=video_bytes,
+                video_file=tmp_video,
                 mode=mode,
                 person_id=person_id,
                 display_name=display_name,
@@ -616,6 +651,8 @@ def create_app(
             raise HTTPException(422, str(exc))
         except GpuUnavailableError as exc:
             raise HTTPException(503, str(exc))
+        finally:
+            tmp_video.unlink(missing_ok=True)
 
     @app.get("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
     def list_reconstruct_jobs(limit: int = Query(20, ge=1, le=100)):
