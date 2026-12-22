@@ -105,6 +105,19 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     liked_outfits     TEXT NOT NULL DEFAULT '[]',
     updated_at        TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS outfit_shares (
+    share_id         TEXT PRIMARY KEY,
+    person_id        TEXT NOT NULL,
+    catalog_version  TEXT NOT NULL,
+    garment_ids_json TEXT NOT NULL,
+    title            TEXT NOT NULL DEFAULT '',
+    reason           TEXT NOT NULL DEFAULT '',
+    weather_json     TEXT NOT NULL DEFAULT '{}',
+    created_at       TEXT NOT NULL,
+    expires_at       TEXT NOT NULL,
+    FOREIGN KEY (person_id, catalog_version)
+        REFERENCES catalog_versions(person_id, catalog_version) ON DELETE CASCADE
+);
 """
 
 # Indexes created AFTER column migrations so legacy V5 DBs lacking
@@ -489,6 +502,222 @@ def list_merchant_products(
     return [_hydrate_merchant_product(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def search_store_products(
+    conn: sqlite3.Connection,
+    *,
+    slot: str | None = None,
+    style: str | None = None,
+    keyword: str | None = None,
+    min_price_cents: int | None = None,
+    max_price_cents: int | None = None,
+    merchant_id: str | None = None,
+    person_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Search consumer-visible published merchant SKUs with pagination."""
+    clauses = [
+        "mp.listing_status = 'published'",
+        "m.status = 'active'",
+        "a.catalog_source = 'merchant'",
+        "a.asset_type = 'garment'",
+        "a.available = 1",
+    ]
+    params: list[Any] = []
+    if slot:
+        clauses.append("a.slot = ?")
+        params.append(slot.strip())
+    if merchant_id:
+        clauses.append("mp.merchant_id = ?")
+        params.append(merchant_id.strip())
+    if person_id:
+        clauses.append("mp.person_id = ?")
+        params.append(person_id.strip())
+    if min_price_cents is not None:
+        clauses.append("mp.price_cents >= ?")
+        params.append(int(min_price_cents))
+    if max_price_cents is not None:
+        clauses.append("mp.price_cents <= ?")
+        params.append(int(max_price_cents))
+    if style:
+        st_like = f"%{style.strip().lower()}%"
+        clauses.append("(LOWER(a.tags) LIKE ? OR LOWER(mp.style_tip) LIKE ?)")
+        params.extend([st_like, st_like])
+    if keyword:
+        kw_like = f"%{keyword.strip().lower()}%"
+        clauses.append(
+            "(LOWER(COALESCE(a.display_name, '')) LIKE ? "
+            "OR LOWER(mp.brand) LIKE ? "
+            "OR LOWER(mp.fabric) LIKE ? "
+            "OR LOWER(m.shop_name) LIKE ? "
+            "OR LOWER(a.tags) LIKE ?)"
+        )
+        params.extend([kw_like, kw_like, kw_like, kw_like, kw_like])
+
+    where_sql = " AND ".join(clauses)
+    base_from = (
+        "FROM merchant_products mp "
+        "JOIN merchants m ON m.merchant_id = mp.merchant_id "
+        "JOIN assets a ON a.person_id = mp.person_id "
+        "             AND a.catalog_version = mp.catalog_version "
+        "             AND a.asset_id = mp.asset_id "
+        f"WHERE {where_sql}"
+    )
+    total = int(conn.execute(f"SELECT COUNT(*) {base_from}", params).fetchone()[0])
+    rows = conn.execute(
+        "SELECT mp.*, m.shop_name, a.display_name, a.slot, a.layer, a.covers_slots,"
+        "       a.tags, a.available, a.catalog_source, a.relative_file, a.size_bytes, a.sha256 "
+        f"{base_from} "
+        "ORDER BY mp.updated_at DESC, mp.product_id ASC "
+        "LIMIT ? OFFSET ?",
+        [*params, max(1, min(int(limit), 100)), max(0, int(offset))],
+    ).fetchall()
+    return [_hydrate_merchant_product(r) for r in rows], total
+
+
+def update_merchant_product(
+    conn: sqlite3.Connection,
+    product_id: str,
+    *,
+    brand: str | None = None,
+    price_cents: int | None = None,
+    currency: str | None = None,
+    fabric: str | None = None,
+    care_tip: str | None = None,
+    style_tip: str | None = None,
+    size_chart: dict[str, Any] | None = None,
+    listing_status: str | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any] | None:
+    """Partially update editable fields on an existing merchant SKU."""
+    existing = conn.execute(
+        "SELECT product_id FROM merchant_products WHERE product_id = ?", (product_id,)
+    ).fetchone()
+    if existing is None:
+        return None
+
+    sets: list[str] = []
+    params: list[Any] = []
+    if brand is not None:
+        sets.append("brand = ?")
+        params.append(brand.strip())
+    if price_cents is not None:
+        if isinstance(price_cents, bool) or not isinstance(price_cents, int) or price_cents < 0:
+            raise ValueError("price_cents 必须为非负整数（单位：分）")
+        sets.append("price_cents = ?")
+        params.append(price_cents)
+    if currency is not None:
+        cleaned_cur = currency.strip().upper()
+        if not cleaned_cur:
+            raise ValueError("currency 不能为空")
+        sets.append("currency = ?")
+        params.append(cleaned_cur)
+    if fabric is not None:
+        sets.append("fabric = ?")
+        params.append(fabric.strip())
+    if care_tip is not None:
+        sets.append("care_tip = ?")
+        params.append(care_tip.strip())
+    if style_tip is not None:
+        sets.append("style_tip = ?")
+        params.append(style_tip.strip())
+    if size_chart is not None:
+        if not isinstance(size_chart, dict):
+            raise ValueError("size_chart 必须是 JSON 对象")
+        sets.append("size_chart_json = ?")
+        params.append(json.dumps(size_chart, ensure_ascii=False))
+    if listing_status is not None:
+        if listing_status not in LISTING_STATUSES:
+            raise ValueError(f"无效商品上架状态：{listing_status!r}")
+        sets.append("listing_status = ?")
+        params.append(listing_status)
+
+    if sets:
+        sets.append("updated_at = ?")
+        params.append(updated_at or _utc_now())
+        params.append(product_id)
+        conn.execute(
+            f"UPDATE merchant_products SET {', '.join(sets)} WHERE product_id = ?",
+            params,
+        )
+    return get_merchant_product(conn, product_id)
+
+
+def increment_product_tryon_count(conn: sqlite3.Connection, product_id: str) -> int | None:
+    """Atomically increment try-on count for a published merchant SKU."""
+    cur = conn.execute(
+        "UPDATE merchant_products SET tryon_count = tryon_count + 1 "
+        "WHERE product_id = ? AND listing_status = 'published'",
+        (product_id,),
+    )
+    if cur.rowcount == 0:
+        return None
+    row = conn.execute(
+        "SELECT tryon_count FROM merchant_products WHERE product_id = ?", (product_id,)
+    ).fetchone()
+    return int(row["tryon_count"]) if row is not None else None
+
+
+def get_merchant_overview(
+    conn: sqlite3.Connection,
+    *,
+    merchant_id: str | None = None,
+) -> dict[str, Any]:
+    """Return lightweight dashboard counters for the merchant workbench."""
+    clauses = ["a.catalog_source = 'merchant'", "a.asset_type = 'garment'"]
+    params: list[Any] = []
+    if merchant_id:
+        clauses.append("mp.merchant_id = ?")
+        params.append(merchant_id.strip())
+    where_sql = " AND ".join(clauses)
+
+    agg = conn.execute(
+        "SELECT "
+        "  COUNT(*) AS total_products, "
+        "  SUM(CASE WHEN mp.listing_status = 'published' THEN 1 ELSE 0 END) AS published_products, "
+        "  SUM(CASE WHEN mp.listing_status = 'draft' THEN 1 ELSE 0 END) AS draft_products, "
+        "  SUM(CASE WHEN mp.listing_status = 'offline' THEN 1 ELSE 0 END) AS offline_products, "
+        "  COALESCE(SUM(mp.tryon_count), 0) AS total_tryon_count "
+        "FROM merchant_products mp "
+        "JOIN assets a ON a.person_id = mp.person_id "
+        "             AND a.catalog_version = mp.catalog_version "
+        "             AND a.asset_id = mp.asset_id "
+        f"WHERE {where_sql}",
+        params,
+    ).fetchone()
+
+    slot_rows = conn.execute(
+        "SELECT a.slot, COUNT(*) AS cnt "
+        "FROM merchant_products mp "
+        "JOIN assets a ON a.person_id = mp.person_id "
+        "             AND a.catalog_version = mp.catalog_version "
+        "             AND a.asset_id = mp.asset_id "
+        f"WHERE {where_sql} "
+        "GROUP BY a.slot",
+        params,
+    ).fetchall()
+    by_slot = {"inner_top": 0, "bottom": 0, "outerwear": 0}
+    for row in slot_rows:
+        by_slot[str(row["slot"])] = int(row["cnt"])
+
+    merchants_count = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM merchants" + (" WHERE merchant_id = ?" if merchant_id else ""),
+            [merchant_id.strip()] if merchant_id else [],
+        ).fetchone()[0]
+    )
+    return {
+        "merchant_id": merchant_id.strip() if merchant_id else None,
+        "merchants_count": merchants_count,
+        "total_products": int(agg["total_products"] or 0),
+        "published_products": int(agg["published_products"] or 0),
+        "draft_products": int(agg["draft_products"] or 0),
+        "offline_products": int(agg["offline_products"] or 0),
+        "total_tryon_count": int(agg["total_tryon_count"] or 0),
+        "by_slot": by_slot,
+    }
+
+
 def upsert_body_preset(
     conn: sqlite3.Connection,
     *,
@@ -621,4 +850,66 @@ def get_user_preferences(conn: sqlite3.Connection, user_key: str) -> dict[str, A
         "warm_sensitivity": row["warm_sensitivity"],
         "liked_outfits": _parse_json_list(row["liked_outfits"]),
         "updated_at": row["updated_at"],
+    }
+
+
+def delete_user_preferences(conn: sqlite3.Connection, user_key: str) -> bool:
+    cur = conn.execute("DELETE FROM user_preferences WHERE user_key=?", (user_key,))
+    return cur.rowcount > 0
+
+
+def create_outfit_share(
+    conn: sqlite3.Connection,
+    *,
+    share_id: str,
+    person_id: str,
+    catalog_version: str,
+    garment_ids: list[str],
+    title: str = "",
+    reason: str = "",
+    weather_context: dict[str, Any] | None = None,
+    ttl_hours: int = 168,
+) -> dict[str, Any]:
+    """Persist an opaque read-only outfit share snapshot (no private body/user fields)."""
+    now_ts = time.time()
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
+    expires_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts + max(1, int(ttl_hours)) * 3600))
+    conn.execute(
+        "INSERT INTO outfit_shares ("
+        "  share_id, person_id, catalog_version, garment_ids_json,"
+        "  title, reason, weather_json, created_at, expires_at"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            share_id,
+            person_id,
+            catalog_version,
+            json.dumps(list(garment_ids), ensure_ascii=False),
+            (title or "").strip(),
+            (reason or "").strip(),
+            json.dumps(weather_context if isinstance(weather_context, dict) else {}, ensure_ascii=False),
+            created_at,
+            expires_at,
+        ),
+    )
+    row = get_outfit_share(conn, share_id)
+    assert row is not None
+    return row
+
+
+def get_outfit_share(conn: sqlite3.Connection, share_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM outfit_shares WHERE share_id=?", (share_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "share_id": row["share_id"],
+        "person_id": row["person_id"],
+        "catalog_version": row["catalog_version"],
+        "garment_ids": _parse_json_list(row["garment_ids_json"]),
+        "title": row["title"],
+        "reason": row["reason"],
+        "weather_context": _parse_json_dict(row["weather_json"]) or None,
+        "created_at": row["created_at"],
+        "expires_at": row["expires_at"],
     }
