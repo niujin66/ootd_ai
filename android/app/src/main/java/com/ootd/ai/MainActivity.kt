@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.CatalogApi
@@ -76,16 +78,22 @@ import java.io.File
  * - 搭配灵感集（精选与收藏穿搭一键上身）
  * - 全屏 3D 试衣工作室（TryOnScreen）与 3D 采集引导（CaptureGuideScreen）
  */
-private sealed interface AppRoute {
+internal sealed interface AppRoute {
     data object MainShell : AppRoute
     data class TryOn(val config: TryOnLaunchConfig = TryOnLaunchConfig()) : AppRoute
     data object CaptureGuide : AppRoute
 }
 
-private enum class MainTab(val title: String) {
+internal enum class MainTab(val title: String) {
     HOME("灵感"),
     WARDROBE("衣橱"),
     LOOKBOOK("搭配")
+}
+
+class AppShellViewModel : ViewModel() {
+    internal val routeState = mutableStateOf<AppRoute>(AppRoute.MainShell)
+    internal val currentTabState = mutableStateOf(MainTab.HOME)
+    internal val selectedPersonIdState = mutableStateOf("person-001")
 }
 
 class MainActivity : ComponentActivity() {
@@ -104,9 +112,17 @@ class MainActivity : ComponentActivity() {
 private fun OotdAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val shellVm = remember(context) {
+        val activity = context as? ComponentActivity
+        if (activity != null) {
+            ViewModelProvider(activity)[AppShellViewModel::class.java]
+        } else {
+            AppShellViewModel()
+        }
+    }
 
-    var route by remember { mutableStateOf<AppRoute>(AppRoute.MainShell) }
-    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var route by remember(shellVm) { shellVm.routeState }
+    var currentTab by remember(shellVm) { shellVm.currentTabState }
 
     val lookbookStore = remember(context) { OutfitLookbookStore(context) }
     val localRepo = remember(context) { LocalAssetRepository(context) }
@@ -116,7 +132,7 @@ private fun OotdAppRoot() {
     var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
     var customMetaMap by remember { mutableStateOf(customStore.visualMetaMap()) }
     var customPersons by remember { mutableStateOf(customStore.loadAll().filter { it.assetType == "person" }) }
-    var selectedPersonId by remember { mutableStateOf("person-001") }
+    var selectedPersonId by remember(shellVm) { shellVm.selectedPersonIdState }
     var availablePersons by remember { mutableStateOf<List<RemotePerson>>(emptyList()) }
     var lookbookOutfits by remember { mutableStateOf(lookbookStore.loadAll()) }
     var syncing by remember { mutableStateOf(false) }
