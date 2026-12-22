@@ -37,9 +37,10 @@ REQUIRED_MANIFEST_FIELDS = (
 OPTIONAL_MANIFEST_FIELDS = ("body_measurements", "person_display_name")
 REQUIRED_ASSET_FIELDS = ("asset_type", "asset_id", "relative_file", "source")
 GARMENT_REQUIRED_FIELDS = ("display_name", "available")
-GARMENT_OPTIONAL_FIELDS = ("tags", "slot", "layer", "covers_slots")
+GARMENT_OPTIONAL_FIELDS = ("tags", "slot", "layer", "covers_slots", "catalog_source")
 ALLOWED_ASSET_TYPES = ("person", "garment")
 ALLOWED_GARMENT_SLOTS = ("inner_top", "outerwear", "bottom")
+ALLOWED_CATALOG_SOURCES = ("personal", "merchant")
 
 # Generous sanity bounds.  Violations are reported as warnings only: the tool
 # must not turn an unproven threshold into a verdict about the real person.
@@ -68,6 +69,8 @@ FORBIDDEN_GLTF_EXTENSIONS = frozenset(
         "KHR_draco_mesh_compression",
         "EXT_meshopt_compression",
         "KHR_materials_pbrSpecularGlossiness",
+        "KHR_materials_specular",
+        "KHR_materials_sheen",
         "KHR_texture_basisu",
         "EXT_mesh_gpu_instancing",
     }
@@ -375,16 +378,101 @@ def _weld_topology_metrics(
     }
 
 
-def _inspect_glb_container(glb_path: Path) -> tuple[dict, list[str], list[str]]:
-    """Inspect raw GLB JSON chunk for forbidden extensions, materials, and texture integrity."""
+def _collect_referenced_bufferviews(js: dict) -> set[int]:
+    """Return every glTF 2.0 bufferView index referenced by accessors/images/skins/animations."""
+    used: set[int] = set()
+    accessors = js.get("accessors") or []
+
+    def _mark_bv(idx: object) -> None:
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            used.add(idx)
+
+    def _mark_accessor(idx: object) -> None:
+        if not isinstance(idx, int) or isinstance(idx, bool):
+            return
+        if not (0 <= idx < len(accessors)):
+            return
+        acc = accessors[idx]
+        if not isinstance(acc, dict):
+            return
+        _mark_bv(acc.get("bufferView"))
+        sparse = acc.get("sparse")
+        if isinstance(sparse, dict):
+            for sub in ("indices", "values"):
+                part = sparse.get(sub)
+                if isinstance(part, dict):
+                    _mark_bv(part.get("bufferView"))
+
+    for mesh in js.get("meshes") or []:
+        if not isinstance(mesh, dict):
+            continue
+        for prim in mesh.get("primitives") or []:
+            if not isinstance(prim, dict):
+                continue
+            attrs = prim.get("attributes")
+            if isinstance(attrs, dict):
+                for acc_idx in attrs.values():
+                    _mark_accessor(acc_idx)
+            _mark_accessor(prim.get("indices"))
+            targets = prim.get("targets")
+            if isinstance(targets, list):
+                for tgt in targets:
+                    if isinstance(tgt, dict):
+                        for acc_idx in tgt.values():
+                            _mark_accessor(acc_idx)
+                    else:
+                        _mark_accessor(tgt)
+            exts = prim.get("extensions")
+            if isinstance(exts, dict):
+                for ext_obj in exts.values():
+                    if isinstance(ext_obj, dict):
+                        _mark_bv(ext_obj.get("bufferView"))
+
+    for img in js.get("images") or []:
+        if isinstance(img, dict):
+            _mark_bv(img.get("bufferView"))
+
+    for skin in js.get("skins") or []:
+        if isinstance(skin, dict):
+            _mark_accessor(skin.get("inverseBindMatrices"))
+
+    for anim in js.get("animations") or []:
+        if not isinstance(anim, dict):
+            continue
+        for sampler in anim.get("samplers") or []:
+            if isinstance(sampler, dict):
+                _mark_accessor(sampler.get("input"))
+                _mark_accessor(sampler.get("output"))
+
+    return used
+
+
+def _inspect_glb_container(
+    glb_path: Path,
+    *,
+    integrity_strict: bool = False,
+) -> tuple[dict, list[str], list[str]]:
+    """Inspect raw GLB JSON chunk for forbidden extensions, materials, unusedBV, and NORMALs."""
     errors: list[str] = []
     warnings: list[str] = []
+    empty_meta = {
+        "forbidden_extensions": [],
+        "materials_count": 0,
+        "textures_count": 0,
+        "images_count": 0,
+        "unused_bufferview_count": 0,
+        "unused_bufferview_bytes": 0,
+        "unused_bufferview_kb": 0.0,
+        "primitives_total": 0,
+        "primitives_missing_normal": 0,
+        "has_normals": False,
+    }
     data = glb_path.read_bytes()
     if len(data) < 20:
-        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["GLB 文件过短"], warnings
+        return empty_meta, ["GLB 文件过短"], warnings
     magic, _, _ = struct.unpack_from("<III", data, 0)
     if magic != 0x46546C67:
-        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["不是合法 GLB 魔数"], warnings
+        return empty_meta, ["不是合法 GLB 魔数"], warnings
 
     off = 12
     js: dict | None = None
@@ -397,15 +485,19 @@ def _inspect_glb_container(glb_path: Path) -> tuple[dict, list[str], list[str]]:
             js = json.loads(chunk.decode("utf-8"))
             break
     if not isinstance(js, dict):
-        return {"forbidden_extensions": [], "materials_count": 0, "textures_count": 0}, ["GLB 缺少 JSON chunk"], warnings
+        return empty_meta, ["GLB 缺少 JSON chunk"], warnings
 
     used = set(js.get("extensionsUsed") or [])
     required = set(js.get("extensionsRequired") or [])
-    forbidden = sorted((used | required) & FORBIDDEN_GLTF_EXTENSIONS)
+    materials = js.get("materials") or []
+    mat_exts: set[str] = set()
+    for mat in materials:
+        if isinstance(mat, dict) and isinstance(mat.get("extensions"), dict):
+            mat_exts.update(mat["extensions"].keys())
+    forbidden = sorted((used | required | mat_exts) & FORBIDDEN_GLTF_EXTENSIONS)
     if forbidden:
         errors.append(f"包含移动端/Filament 禁用 glTF 扩展：{', '.join(forbidden)}")
 
-    materials = js.get("materials") or []
     textures = js.get("textures") or []
     images = js.get("images") or []
     empty_materials = 0
@@ -426,12 +518,60 @@ def _inspect_glb_container(glb_path: Path) -> tuple[dict, list[str], list[str]]:
     if broken_images:
         errors.append(f"存在 {broken_images} 个缺少 bufferView/uri 的损坏贴图定义")
 
+    # V2 A-1 integrity check 1: unreferenced bufferViews (dead bytes in BIN chunk)
+    buffer_views = js.get("bufferViews") or []
+    used_bvs = _collect_referenced_bufferviews(js)
+    unused_bv_indices = [i for i in range(len(buffer_views)) if i not in used_bvs]
+    unused_bv_bytes = sum(
+        int((buffer_views[i] or {}).get("byteLength") or 0)
+        for i in unused_bv_indices
+        if isinstance(buffer_views[i], dict)
+    )
+    unused_bv_kb = round(unused_bv_bytes / 1024.0, 2)
+    if unused_bv_indices or unused_bv_bytes > 0:
+        msg = (
+            f"存在 {len(unused_bv_indices)} 个未引用 bufferView"
+            f"（死字节 {unused_bv_kb:.2f} KiB / {unused_bv_bytes} B）"
+        )
+        if integrity_strict:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
+
+    # V2 A-1 integrity check 2: NORMAL vertex attribute completeness on mesh primitives
+    primitives_total = 0
+    primitives_missing_normal = 0
+    for mesh in js.get("meshes") or []:
+        if not isinstance(mesh, dict):
+            continue
+        for prim in mesh.get("primitives") or []:
+            if not isinstance(prim, dict):
+                continue
+            attrs = prim.get("attributes")
+            if not isinstance(attrs, dict) or "POSITION" not in attrs:
+                continue
+            primitives_total += 1
+            if "NORMAL" not in attrs:
+                primitives_missing_normal += 1
+    has_normals = primitives_total > 0 and primitives_missing_normal == 0
+    if primitives_missing_normal > 0 and integrity_strict:
+        errors.append(
+            f"存在 {primitives_missing_normal}/{primitives_total} 个网格图元缺少 NORMAL 顶点法线属性"
+            "（会导致移动端 PBR 光照发平或异常高光）"
+        )
+
     return (
         {
             "forbidden_extensions": forbidden,
             "materials_count": len(materials),
             "textures_count": len(textures),
             "images_count": len(images),
+            "unused_bufferview_count": len(unused_bv_indices),
+            "unused_bufferview_bytes": unused_bv_bytes,
+            "unused_bufferview_kb": unused_bv_kb,
+            "primitives_total": primitives_total,
+            "primitives_missing_normal": primitives_missing_normal,
+            "has_normals": has_normals,
         },
         errors,
         warnings,
@@ -647,14 +787,16 @@ def validate_package(
     package_dir: str | os.PathLike,
     expected_garments: int = 2,
     seam_strict: bool = False,
+    integrity_strict: bool = False,
 ) -> ValidationReport:
     """Validate one asset package directory.  Never writes into the package.
 
     ``seam_strict`` enables the UV seam-gate as *blocking* errors (un-welded
-    seams / degenerate / orphan faces).  It defaults to ``False`` so that legacy
-    packages (e.g. ``fullbody-2dgs-v4``, exported before the gate existed) still
-    import; CI / v5 packaging should pass ``--seam-gate`` to enforce it.  Seam
-    metrics are always recorded per asset regardless of this flag.
+    seams / degenerate / orphan faces).  ``integrity_strict`` enables the V2 A-1
+    GLB container integrity gate as *blocking* errors (``unused_bufferview_bytes
+    == 0`` and every mesh primitive carrying ``NORMAL``).  Both default to
+    ``False`` so legacy v4/v5 packages remain importable while always recording
+    per-asset metrics and warnings.
     """
     given = Path(package_dir)
     report = ValidationReport(input_dir=str(given))
@@ -788,6 +930,13 @@ def validate_package(
                 report.fail(
                     f"衣物资产 {asset_id or index} covers_slots 必须为合法槽位列表，实际 {covers_slots!r}"
                 )
+            if "catalog_source" in asset:
+                cs = asset["catalog_source"]
+                if not isinstance(cs, str) or cs not in ALLOWED_CATALOG_SOURCES:
+                    report.fail(
+                        f"衣物资产 {asset_id or index} catalog_source 无效：{cs!r}"
+                        f"（允许 {'/'.join(ALLOWED_CATALOG_SOURCES)}）"
+                    )
         elif asset_type == "person":
             person_count += 1
             person_id = manifest.get("person_id")
@@ -858,7 +1007,9 @@ def validate_package(
             report.assets.append(record)
             continue
         geometry, geometry_errors, geometry_warnings = _check_geometry(mesh, seam_strict=seam_strict)
-        glb_meta, container_errors, container_warnings = _inspect_glb_container(resolved)
+        glb_meta, container_errors, container_warnings = _inspect_glb_container(
+            resolved, integrity_strict=integrity_strict
+        )
         record["warnings"].extend(geometry_warnings)
         record["warnings"].extend(container_warnings)
         all_mesh_errors = geometry_errors + container_errors

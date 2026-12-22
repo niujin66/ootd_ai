@@ -320,7 +320,7 @@ def create_app(
         finally:
             conn.close()
 
-    def _build_catalog_payload(conn, person_id: str) -> dict:
+    def _build_catalog_payload(conn, person_id: str, source: str = "all") -> dict:
         version = db.get_current_version(conn, person_id)
         if version is None:
             raise HTTPException(404, f"人物不存在或未发布：{person_id}")
@@ -334,10 +334,14 @@ def create_app(
         )
         assets = []
         for row in rows:
+            cat_source = row["catalog_source"] if "catalog_source" in row.keys() else "personal"
+            if source != "all" and row["asset_type"] == "garment" and cat_source != source:
+                continue
             assets.append(
                 {
                     "asset_id": row["asset_id"],
                     "asset_type": row["asset_type"],
+                    "catalog_source": cat_source,
                     "display_name": row["display_name"],
                     "source": row["source"] or "",
                     "tags": json.loads(row["tags"]),
@@ -362,10 +366,13 @@ def create_app(
         }
 
     @app.get("/v1/catalog", dependencies=[Depends(require_auth)])
-    def catalog(person_id: str = Query(..., min_length=1)):
+    def catalog(
+        person_id: str = Query(..., min_length=1),
+        source: Literal["all", "personal", "merchant"] = Query("all"),
+    ):
         conn = db.connect(db_location)
         try:
-            return _build_catalog_payload(conn, person_id)
+            return _build_catalog_payload(conn, person_id, source=source)
         finally:
             conn.close()
 
@@ -378,6 +385,7 @@ def create_app(
         slot: Literal["inner_top", "outerwear", "bottom"] = Query("inner_top"),
         tags: str = Query(""),
         asset_id: str | None = Query(default=None),
+        catalog_source: Literal["personal", "merchant"] = Query("personal"),
     ):
         glb_bytes = await _read_bounded_body(request, MAX_UPLOAD_GLB_BYTES, "GLB 模型")
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
@@ -393,6 +401,7 @@ def create_app(
                 slot=slot,
                 tags=tag_list,
                 asset_id=asset_id,
+                catalog_source=catalog_source,
             )
             cat_payload = _build_catalog_payload(conn, meta["person_id"])
             return {**meta, "catalog": cat_payload}
