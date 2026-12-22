@@ -23,6 +23,7 @@ from asset_validation import (
     ALLOWED_GARMENT_SLOTS,
     SUPPORTED_SCHEMA_VERSION,
     _check_geometry,
+    _inspect_glb_container,
     _load_glb,
     validate_package,
 )
@@ -75,6 +76,7 @@ def _asset_meta(manifest: dict, record: dict) -> dict:
         slot = "body"
         layer = 0
         covers_slots: list[str] = []
+        catalog_source = "personal"
     else:
         slot = entry.get("slot") or "inner_top"
         default_layer = 2 if slot == "outerwear" else 1
@@ -82,6 +84,7 @@ def _asset_meta(manifest: dict, record: dict) -> dict:
         default_covers = ["inner_top"] if slot == "outerwear" else []
         raw_covers = entry.get("covers_slots")
         covers_slots = raw_covers if isinstance(raw_covers, list) else default_covers
+        catalog_source = db.normalize_catalog_source(entry.get("catalog_source"))
     return {
         "asset_id": record.get("asset_id"),
         "asset_type": asset_type,
@@ -93,6 +96,7 @@ def _asset_meta(manifest: dict, record: dict) -> dict:
         "slot": slot,
         "layer": layer,
         "covers_slots_json": json.dumps(covers_slots, ensure_ascii=False),
+        "catalog_source": catalog_source,
         "size_bytes": record.get("size_bytes") or 0,
         "sha256": record.get("sha256") or "",
     }
@@ -177,8 +181,9 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
             conn.execute(
                 "INSERT INTO assets"
                 " (person_id, catalog_version, asset_id, asset_type, relative_file, source,"
-                "  display_name, tags, available, slot, layer, covers_slots, size_bytes, sha256)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "  display_name, tags, available, slot, layer, covers_slots, catalog_source,"
+                "  size_bytes, sha256)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     person_id,
                     catalog_version,
@@ -192,6 +197,7 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
                     meta["slot"],
                     meta["layer"],
                     meta["covers_slots_json"],
+                    meta["catalog_source"],
                     meta["size_bytes"],
                     meta["sha256"],
                 ),
@@ -226,6 +232,9 @@ def validate_single_glb_bytes(glb_bytes: bytes) -> dict:
         tmp.write(glb_bytes)
         tmp_path = Path(tmp.name)
     try:
+        _, container_errors, _ = _inspect_glb_container(tmp_path)
+        if container_errors:
+            raise PackageInvalidError("；".join(container_errors))
         mesh, err = _load_glb(tmp_path)
         if err or mesh is None:
             raise PackageInvalidError(err or "无法解析 GLB 网格")
@@ -273,6 +282,9 @@ def _copy_existing_assets(existing_rows, src_dir: str, staging: Path, skip_id: s
                 "slot": row["slot"],
                 "layer": int(row["layer"]),
                 "covers_slots": json.loads(row["covers_slots"]),
+                "catalog_source": (
+                    row["catalog_source"] if "catalog_source" in row.keys() else "personal"
+                ),
                 "size_bytes": len(raw),
                 "sha256": hashlib.sha256(raw).hexdigest(),
             }
@@ -290,6 +302,8 @@ def _finalize_version_tx(
     next_records: list[dict],
     display_name: str = "",
     body_measurements_json: str = "{}",
+    prev_version: str | None = None,
+    deleted_asset_id: str | None = None,
 ) -> None:
     manifest_assets = []
     for rec in next_records:
@@ -310,6 +324,7 @@ def _finalize_version_tx(
                     "slot": rec["slot"],
                     "layer": rec["layer"],
                     "covers_slots": rec["covers_slots"],
+                    "catalog_source": rec.get("catalog_source", "personal"),
                 }
             )
         manifest_assets.append(entry)
@@ -368,8 +383,9 @@ def _finalize_version_tx(
         conn.execute(
             "INSERT INTO assets"
             " (person_id, catalog_version, asset_id, asset_type, relative_file, source,"
-            "  display_name, tags, available, slot, layer, covers_slots, size_bytes, sha256)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  display_name, tags, available, slot, layer, covers_slots, catalog_source,"
+            "  size_bytes, sha256)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 pid,
                 new_version,
@@ -383,10 +399,34 @@ def _finalize_version_tx(
                 rec["slot"],
                 rec["layer"],
                 json.dumps(rec["covers_slots"], ensure_ascii=False),
+                rec.get("catalog_source", "personal"),
                 rec["size_bytes"],
                 rec["sha256"],
             ),
         )
+    # Keep merchant SKU foreign keys aligned with the new catalog version when
+    # merchant garments are carried forward; take deleted SKUs offline cleanly.
+    if prev_version:
+        conn.execute(
+            "UPDATE merchant_products "
+            "SET catalog_version = ? "
+            "WHERE person_id = ? AND catalog_version = ? "
+            "  AND EXISTS ("
+            "    SELECT 1 FROM assets a "
+            "    WHERE a.person_id = merchant_products.person_id "
+            "      AND a.catalog_version = ? "
+            "      AND a.asset_id = merchant_products.asset_id "
+            "      AND a.catalog_source = 'merchant'"
+            "  )",
+            (new_version, pid, prev_version, new_version),
+        )
+        if deleted_asset_id:
+            conn.execute(
+                "UPDATE merchant_products "
+                "SET listing_status = 'offline', updated_at = ? "
+                "WHERE person_id = ? AND catalog_version = ? AND asset_id = ?",
+                (published_at, pid, prev_version, deleted_asset_id),
+            )
     conn.execute("COMMIT")
 
 
@@ -401,8 +441,9 @@ def publish_uploaded_asset(
     slot: str = "inner_top",
     tags: list[str] | None = None,
     asset_id: str | None = None,
+    catalog_source: str = "personal",
 ) -> dict:
-    """Validate and atomically publish a new or updated user-uploaded GLB asset."""
+    """Validate and atomically publish a new or updated user/merchant-uploaded GLB asset."""
     pid = _ensure_safe_id(person_id, "person_id")
     if asset_type not in ALLOWED_ASSET_TYPES:
         raise PackageInvalidError(f"不支持的资产类型：{asset_type}")
@@ -415,9 +456,14 @@ def publish_uploaded_asset(
         effective_slot = "body"
         effective_layer = 0
         covers_slots: list[str] = []
+        effective_source = "personal"
     else:
         if slot not in ALLOWED_GARMENT_SLOTS:
             raise PackageInvalidError(f"不支持的服装槽位：{slot}")
+        try:
+            effective_source = db.normalize_catalog_source(catalog_source)
+        except ValueError as exc:
+            raise PackageInvalidError(str(exc)) from exc
         effective_slot = slot
         effective_layer = 2 if slot == "outerwear" else 1
         covers_slots = ["inner_top"] if slot == "outerwear" else []
@@ -461,13 +507,14 @@ def publish_uploaded_asset(
             "asset_id": effective_id,
             "asset_type": asset_type,
             "relative_file": new_rel,
-            "source": "user-upload",
+            "source": "merchant-upload" if effective_source == "merchant" else "user-upload",
             "display_name": clean_name,
             "tags": clean_tags,
             "available": True,
             "slot": effective_slot,
             "layer": effective_layer,
             "covers_slots": covers_slots,
+            "catalog_source": effective_source,
             "size_bytes": len(glb_bytes),
             "sha256": hashlib.sha256(glb_bytes).hexdigest(),
         }
@@ -491,6 +538,7 @@ def publish_uploaded_asset(
             next_records,
             display_name=eff_display,
             body_measurements_json=prev_meas,
+            prev_version=cur_ver["catalog_version"] if cur_ver else None,
         )
         staging = None
         created_destination = True
@@ -508,6 +556,7 @@ def publish_uploaded_asset(
         "pose_id": pose_id,
         "asset_id": effective_id,
         "asset_type": asset_type,
+        "catalog_source": effective_source,
         "asset_url": f"/v1/assets/{pid}/{new_version}/{effective_id}",
     }
 
@@ -568,6 +617,8 @@ def delete_published_garment(
             next_records,
             display_name=prev_display,
             body_measurements_json=prev_meas,
+            prev_version=cur_ver["catalog_version"],
+            deleted_asset_id=aid,
         )
         staging = None
         created_destination = True

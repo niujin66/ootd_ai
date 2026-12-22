@@ -46,6 +46,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="启用 UV 接缝严格门禁：未闭合接缝/退化面/孤立面记为阻断错误（新导出包应在 CI 打开）",
     )
+    parser.add_argument(
+        "--integrity-gate",
+        action="store_true",
+        help="启用 V2 GLB 完整性严格门禁：未引用死字节 bufferView > 0 或图元缺失 NORMAL 记为阻断错误",
+    )
     args = parser.parse_args(argv)
 
     package = Path(args.package_dir)
@@ -57,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         package,
         expected_garments=args.expected_garments,
         seam_strict=args.seam_gate,
+        integrity_strict=args.integrity_gate,
     )
     exit_code = EXIT_VALID if report.ok else EXIT_INVALID
     payload = report.as_dict()
