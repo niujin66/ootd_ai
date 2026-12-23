@@ -519,7 +519,7 @@ export function deleteCustomLook(id: string): SavedLook[] {
   return [...nextCustom, ...BUILTIN_LOOKS];
 }
 
-function buildHeaders(token: string, jsonBody = false): Record<string, string> {
+export function buildHeaders(token: string, jsonBody = false): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: "application/json",
     "ngrok-skip-browser-warning": "true",
