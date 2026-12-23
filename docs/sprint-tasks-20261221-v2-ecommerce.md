@@ -1,9 +1,20 @@
 # 衣序 2.0（OOTD Atelier）B2B2C 电商化 13 天冲刺任务分工书
 
 > **冲刺周期**：`2026-12-21` 至 **`2027-01-03`（基本完成冻结）**  
-> **当前基线**：`main @ 2ab0c7e` ｜ Wave 0–1 加固分支：`feat/v2-wave0-1-hardening`（待合入）  
+> **当前基线**：`main`（含 `L-1` 加固合入与脱敏 + `L-2` 8 件示范商品与 S/M/L 尺寸冻结）  
 > **团队四岗**：队长 `@niujin66` ｜ A 岗（3D 资产与多体型人台）`@VowVole` ｜ B 岗（Android / Web 双端）`@Journey668` ｜ C 岗（服务端、尺码 API 与 AI 导购）`@uniquebugle-stack`  
-> **详细配套规格**：[底座体检核实报告](v2-ecommerce/01-wave0-1-audit.md) · [B2B2C 演进与分工方案](v2-ecommerce/02-b2b2c-roadmap.md) · [增量架构与数据协议](v2-ecommerce/03-b2b2c-architecture-protocol.md)
+> **详细配套规格**：[底座体检核实报告](v2-ecommerce/01-wave0-1-audit.md) · [B2B2C 演进与分工方案](v2-ecommerce/02-b2b2c-roadmap.md) · [增量架构与数据协议](v2-ecommerce/03-b2b2c-architecture-protocol.md) · [8 件商品与 S/M/L 人台规格](v2-ecommerce/04-v2-catalog-and-body-spec.md) · [店主访谈包](v2-ecommerce/interviews/merchant-interview-kit.md) · [用户测评包](v2-ecommerce/user-study/crossover-study-protocol-and-survey.md)
+
+---
+
+## 零、 实时进度总览（更新至 `2026-12-23`）
+
+| 岗位 | 负责人 | 最新分支 / PR / CI | 已完成 / 已交付 | 阻塞与下一步 |
+| :---: | :---: | :--- | :--- | :--- |
+| **队长** | `@niujin66` | `main`（合入 `528e1c3` + 脱敏 `4c38aeb` + `L-2` `8d71b7a`） | ✅ `L-1` 加固合并与凭据扫描 `0` 命中<br>✅ `L-2` 8 件商品与 S/M/L 规格 JSON 定稿<br>✅ `L-3`/`L-4` 访谈/测评模板与统计脚本就绪 | 待人工：轮换历史外部 Key/Token；实地开展 2–3 家店主访谈与 30–50 人测评；审合 A/B/C 的 PR |
+| **A 岗** | `@VowVole` | **PR #72**（`feat/v2-a-assets @ 1a1f82d` → `main`），**CI Run #26 ✅** | ✅ `A-1` 去死字节 `1.18 MiB` + `top-002` 补 `NORMAL`<br>✅ `A-2` 显存 `181.33 → 69.33 MiB`（`KTX2` 因禁用扩展未合入交付包）<br>🟡 `A-3` S/M/L 人台（`preset-standin`）完成；`outer-002` 独立拓扑仍为候选 | 需用 SDF 重建洁净 `outer-002`；按 `L-2` [`04-v2-catalog-and-body-spec.md`](v2-ecommerce/04-v2-catalog-and-body-spec.md) 推进 **`A-4`**（补衬衫 `top-003`、西裤 `bottom-003`、降下装穿模） |
+| **B 岗** | `@Journey668` | **PR #73**（`feat/v2-b1-refactor @ f23f11a` → `feat/v2-wave0-1-hardening`），**CI Run #30 ✅** | ✅ `B-1` 拆分 `web/src/merchantApi.ts` / `merchantUpload.ts` 与 `TryOnViewModel.kt` / `FilamentTryOnStage.kt` | `L-1` 已合入 `main`，PR #73 可切换 base 到 `main` 审查合入；接着推进 `B-2` / `B-3` |
+| **C 岗** | `@uniquebugle-stack` | `feat/v2-c1-db-migration @ 3d25a34`（**CI Run #28 ✅**）<br>`feat/v2-c2-c3-c4-backend @ c3eb1e2`（**CI Run #29 ✅**） | ✅ `C-1` 双目录 SQLite 迁移 + GLB 门禁 + 文档脱敏<br>✅ `C-2/C-3/C-4` 商城/商家 API、上下装尺码评估、AI 搭配师 2.0（天气 + 偏好 + 分享） | 尚未提 PR；请基于最新 `main` 对齐 `L-2` 的 `catalog-v2-8products.json` / `body-presets-v2.json`（注意小写 `preset-s/m/l`）后提 PR 合入 |
 
 ---
 
