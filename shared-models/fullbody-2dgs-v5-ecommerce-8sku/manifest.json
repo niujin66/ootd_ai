@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "person_id": "person-001",
+  "catalog_version": "ecommerce-v2-8sku",
+  "pose_id": "standing-001",
+  "assets": [
+    {
+      "asset_type": "person",
+      "asset_id": "person-001",
+      "relative_file": "person-001.glb",
+      "source": "v5-final-v2a-harmonized",
+      "slot": "body",
+      "layer": 0,
+      "covers_slots": []
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "top-001",
+      "relative_file": "top-001.glb",
+      "source": "v5-final-v2a",
+      "display_name": "top-001",
+      "tags": [
+        "dark",
+        "black",
+        "tshirt",
+        "casual"
+      ],
+      "available": true,
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#top-001"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "top-002",
+      "relative_file": "top-002.glb",
+      "source": "v5-final-v2a",
+      "display_name": "top-002",
+      "tags": [
+        "white",
+        "light",
+        "tshirt",
+        "casual"
+      ],
+      "available": true,
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#top-002"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "top-003",
+      "relative_file": "top-003.glb",
+      "source": "parametric-oxford-shirt-v2a4",
+      "display_name": "top-003",
+      "tags": [
+        "blue",
+        "shirt",
+        "commute",
+        "semi-formal"
+      ],
+      "available": true,
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#top-003"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "outer-001",
+      "relative_file": "outer-001.glb",
+      "source": "v5-final-v2a-2dgs-hoodie",
+      "display_name": "outer-001",
+      "tags": [
+        "dark",
+        "navy",
+        "hoodie",
+        "outerwear"
+      ],
+      "available": true,
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": [
+        "inner_top"
+      ],
+      "size_chart_ref": "size-charts.json#outer-001"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "outer-002",
+      "relative_file": "outer-002.glb",
+      "source": "parametric-stand-collar-jacket-v2a4",
+      "display_name": "outer-002",
+      "tags": [
+        "dark",
+        "gray",
+        "jacket",
+        "outerwear"
+      ],
+      "available": true,
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": [
+        "inner_top"
+      ],
+      "size_chart_ref": "size-charts.json#outer-002"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "bottom-001",
+      "relative_file": "bottom-001.glb",
+      "source": "v5-final-v2a-refit",
+      "display_name": "bottom-001",
+      "tags": [
+        "white",
+        "khaki",
+        "cargo",
+        "casual"
+      ],
+      "available": true,
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#bottom-001"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "bottom-002",
+      "relative_file": "bottom-002.glb",
+      "source": "v5-final-v2a-refit",
+      "display_name": "bottom-002",
+      "tags": [
+        "dark",
+        "blue",
+        "jeans",
+        "casual"
+      ],
+      "available": true,
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#bottom-002"
+    },
+    {
+      "asset_type": "garment",
+      "asset_id": "bottom-003",
+      "relative_file": "bottom-003.glb",
+      "source": "parametric-tapered-trousers-v2a4",
+      "display_name": "bottom-003",
+      "tags": [
+        "dark",
+        "gray",
+        "trousers",
+        "commute"
+      ],
+      "available": true,
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "size_chart_ref": "size-charts.json#bottom-003"
+    }
+  ]
+}

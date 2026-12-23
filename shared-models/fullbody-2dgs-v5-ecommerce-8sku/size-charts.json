@@ -1,0 +1,202 @@
+{
+  "catalog_target_version": "ecommerce-v2-8sku",
+  "note": "平铺参考值，不宣称动态布料弹力仿真",
+  "size_charts": {
+    "top-001": {
+      "S": {
+        "chest_cm": 91.0,
+        "shoulder_cm": 42.5,
+        "length_cm": 65.0,
+        "sleeve_cm": 19.5
+      },
+      "M": {
+        "chest_cm": 99.0,
+        "shoulder_cm": 45.5,
+        "length_cm": 69.0,
+        "sleeve_cm": 21.0
+      },
+      "L": {
+        "chest_cm": 109.0,
+        "shoulder_cm": 48.5,
+        "length_cm": 73.0,
+        "sleeve_cm": 22.5
+      },
+      "XL": {
+        "chest_cm": 116.0,
+        "shoulder_cm": 50.5,
+        "length_cm": 75.0,
+        "sleeve_cm": 23.5
+      }
+    },
+    "top-002": {
+      "S": {
+        "chest_cm": 90.0,
+        "shoulder_cm": 42.0,
+        "length_cm": 64.5,
+        "sleeve_cm": 19.0
+      },
+      "M": {
+        "chest_cm": 98.0,
+        "shoulder_cm": 45.0,
+        "length_cm": 68.5,
+        "sleeve_cm": 20.5
+      },
+      "L": {
+        "chest_cm": 108.0,
+        "shoulder_cm": 48.0,
+        "length_cm": 72.5,
+        "sleeve_cm": 22.0
+      },
+      "XL": {
+        "chest_cm": 115.0,
+        "shoulder_cm": 50.0,
+        "length_cm": 74.5,
+        "sleeve_cm": 23.0
+      }
+    },
+    "top-003": {
+      "S": {
+        "chest_cm": 93.0,
+        "shoulder_cm": 43.0,
+        "length_cm": 68.0,
+        "sleeve_cm": 59.0
+      },
+      "M": {
+        "chest_cm": 101.0,
+        "shoulder_cm": 46.0,
+        "length_cm": 72.0,
+        "sleeve_cm": 61.5
+      },
+      "L": {
+        "chest_cm": 110.0,
+        "shoulder_cm": 49.0,
+        "length_cm": 75.0,
+        "sleeve_cm": 64.0
+      },
+      "XL": {
+        "chest_cm": 118.0,
+        "shoulder_cm": 51.0,
+        "length_cm": 77.0,
+        "sleeve_cm": 65.5
+      }
+    },
+    "outer-001": {
+      "S": {
+        "chest_cm": 102.0,
+        "shoulder_cm": 46.5,
+        "length_cm": 65.0,
+        "sleeve_cm": 58.0
+      },
+      "M": {
+        "chest_cm": 110.0,
+        "shoulder_cm": 49.5,
+        "length_cm": 69.0,
+        "sleeve_cm": 60.5
+      },
+      "L": {
+        "chest_cm": 120.0,
+        "shoulder_cm": 52.5,
+        "length_cm": 73.0,
+        "sleeve_cm": 63.0
+      },
+      "XL": {
+        "chest_cm": 126.0,
+        "shoulder_cm": 54.5,
+        "length_cm": 75.0,
+        "sleeve_cm": 64.5
+      }
+    },
+    "outer-002": {
+      "S": {
+        "chest_cm": 100.0,
+        "shoulder_cm": 45.0,
+        "length_cm": 64.0,
+        "sleeve_cm": 59.0
+      },
+      "M": {
+        "chest_cm": 108.0,
+        "shoulder_cm": 48.0,
+        "length_cm": 68.0,
+        "sleeve_cm": 61.5
+      },
+      "L": {
+        "chest_cm": 118.0,
+        "shoulder_cm": 51.0,
+        "length_cm": 72.0,
+        "sleeve_cm": 64.0
+      },
+      "XL": {
+        "chest_cm": 124.0,
+        "shoulder_cm": 53.0,
+        "length_cm": 74.0,
+        "sleeve_cm": 65.5
+      }
+    },
+    "bottom-001": {
+      "S": {
+        "waist_cm": 72.0,
+        "hip_cm": 96.0,
+        "length_cm": 96.0
+      },
+      "M": {
+        "waist_cm": 80.0,
+        "hip_cm": 102.0,
+        "length_cm": 100.0
+      },
+      "L": {
+        "waist_cm": 94.0,
+        "hip_cm": 110.0,
+        "length_cm": 104.0
+      },
+      "XL": {
+        "waist_cm": 100.0,
+        "hip_cm": 116.0,
+        "length_cm": 106.0
+      }
+    },
+    "bottom-002": {
+      "S": {
+        "waist_cm": 71.0,
+        "hip_cm": 94.0,
+        "length_cm": 96.5
+      },
+      "M": {
+        "waist_cm": 79.0,
+        "hip_cm": 101.0,
+        "length_cm": 101.0
+      },
+      "L": {
+        "waist_cm": 93.0,
+        "hip_cm": 109.0,
+        "length_cm": 105.0
+      },
+      "XL": {
+        "waist_cm": 99.0,
+        "hip_cm": 115.0,
+        "length_cm": 107.0
+      }
+    },
+    "bottom-003": {
+      "S": {
+        "waist_cm": 72.0,
+        "hip_cm": 95.0,
+        "length_cm": 91.0
+      },
+      "M": {
+        "waist_cm": 80.0,
+        "hip_cm": 102.0,
+        "length_cm": 95.0
+      },
+      "L": {
+        "waist_cm": 94.0,
+        "hip_cm": 110.0,
+        "length_cm": 98.5
+      },
+      "XL": {
+        "waist_cm": 100.0,
+        "hip_cm": 116.0,
+        "length_cm": 100.5
+      }
+    }
+  }
+}
