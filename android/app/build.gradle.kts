@@ -30,7 +30,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "OOTD_API_BASE_URL", "\"$ootdApiBaseUrl\"")
-        buildConfigField("String", "OOTD_API_TOKEN", "\"$ootdApiToken\"")
     }
 
     // ---- ABI 分包：按 CPU 架构拆分 APK。arm64 真机包与 x86_64 模拟器验证包分开产出，
@@ -45,7 +44,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 联调令牌仅允许注入 Debug 包，防止打包进 Release APK 反编译泄露
+            buildConfigField("String", "OOTD_API_TOKEN", "\"$ootdApiToken\"")
+        }
         release {
+            buildConfigField("String", "OOTD_API_TOKEN", "\"\"")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

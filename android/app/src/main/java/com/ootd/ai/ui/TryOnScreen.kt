@@ -156,13 +156,24 @@ private fun rememberModelState(modelLoader: ModelLoader, path: String?): ModelLo
     if (!path.startsWith("/")) return rememberModelLoadState(modelLoader, path)
 
     var state by remember(path) { mutableStateOf<ModelLoadState?>(null) }
+    var loadedAsset by remember(path) { mutableStateOf<com.google.android.filament.gltfio.FilamentAsset?>(null) }
     LaunchedEffect(path) {
         state = null
-        state = runCatching { modelLoader.createModelInstance(java.io.File(path)) }
-            .fold(
-                onSuccess = { ModelLoadState.Ready(it) },
-                onFailure = { ModelLoadState.Failed(it) }
-            )
+        val result = runCatching { modelLoader.createModelInstance(java.io.File(path)) }
+        result.onSuccess { instance ->
+            loadedAsset = instance.asset
+            state = ModelLoadState.Ready(instance)
+        }.onFailure { err ->
+            state = ModelLoadState.Failed(err)
+        }
+    }
+    DisposableEffect(path) {
+        onDispose {
+            loadedAsset?.let { asset ->
+                runCatching { modelLoader.destroyModel(asset) }
+            }
+            loadedAsset = null
+        }
     }
     return state
 }

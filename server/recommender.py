@@ -406,9 +406,11 @@ def enforce_deterministic_constraints(
         }
 
     # status == "ok": verify color tags, slot uniqueness, outerwear coverage, and layer ordering.
+    orig_ids = list(result.get("outfit_garment_ids") or ([result["garment_id"]] if result.get("garment_id") else []))
+    orig_primary = result["garment_id"]
     selected_rows: list[dict] = []
     seen_slots: set[str] = set()
-    for gid in result.get("outfit_garment_ids") or [result["garment_id"]]:
+    for gid in orig_ids:
         cand = by_id.get(gid)
         if cand is None:
             continue
@@ -453,7 +455,7 @@ def enforce_deterministic_constraints(
     )
     outfit_ids = [c["asset_id"] for c in final_rows]
 
-    primary_id = result["garment_id"]
+    primary_id = orig_primary
     if primary_id not in outfit_ids:
         if constraints["need_outerwear"] and "outerwear" in dedup_by_slot:
             primary_id = dedup_by_slot["outerwear"]["asset_id"]
@@ -466,11 +468,20 @@ def enforce_deterministic_constraints(
         if matching_in_outfit:
             primary_id = matching_in_outfit[0]["asset_id"]
 
+    # Wave 2 fix: if deterministic constraints changed the selected outfit, regenerate reason so text & 3D view match 100%
+    reason_adjusted = set(outfit_ids) != set(orig_ids) or primary_id != orig_primary
+    if reason_adjusted:
+        names = " + ".join(c.get("display_name") or c["asset_id"] for c in final_rows)
+        final_reason = f"已按条件调整分层搭配：{names}，符合当前场景与颜色偏好"
+    else:
+        final_reason = result["reason"]
+
     return {
         "status": "ok",
         "garment_id": primary_id,
         "outfit_garment_ids": outfit_ids,
-        "reason": result["reason"],
+        "reason": final_reason,
+        "reason_adjusted": reason_adjusted,
     }
 
 

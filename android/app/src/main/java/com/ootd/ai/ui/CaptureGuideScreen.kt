@@ -347,7 +347,8 @@ fun CaptureGuideScreen(
         activeRecording = null
         stage = CaptureStage.ANALYZING
 
-        val useDirectDeepSeek = debugConfig.directDeepSeekEnabled && debugConfig.deepSeekApiKey.isNotBlank()
+        val useDirectDeepSeek =
+            BuildConfig.DEBUG && debugConfig.directDeepSeekEnabled && debugConfig.deepSeekApiKey.isNotBlank()
         analyzeStatusText = if (useDirectDeepSeek) {
             "正在本地整理质检数据，并直连 DeepSeek 生成补拍指南…"
         } else {
@@ -1449,7 +1450,7 @@ private fun PrepareCaptureContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("开发者调试：AI 指导连接方式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        val modeDesc = if (debugConfig.directDeepSeekEnabled && debugConfig.deepSeekApiKey.isNotBlank()) {
+                        val modeDesc = if (BuildConfig.DEBUG && debugConfig.directDeepSeekEnabled && debugConfig.deepSeekApiKey.isNotBlank()) {
                             "当前：手机直连 DeepSeek（无需电脑后端）"
                         } else {
                             val url = debugConfig.customServerBaseUrl.ifBlank { BuildConfig.OOTD_API_BASE_URL }
@@ -1463,6 +1464,7 @@ private fun PrepareCaptureContent(
                 }
 
                 if (debugExpanded) {
+                    if (BuildConfig.DEBUG) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1471,7 +1473,7 @@ private fun PrepareCaptureContent(
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text("开启手机直连 DeepSeek API", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "仅用于真机调试，Key 只存在本机，不要带入正式发布包",
+                                "仅用于真机 Debug 调试，Release 构建已强制禁用直连明文 Key",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1481,8 +1483,9 @@ private fun PrepareCaptureContent(
                             onCheckedChange = { onDebugConfigChange(debugConfig.copy(directDeepSeekEnabled = it)) }
                         )
                     }
+                    }
 
-                    if (debugConfig.directDeepSeekEnabled) {
+                    if (BuildConfig.DEBUG && debugConfig.directDeepSeekEnabled) {
                         OutlinedTextField(
                             value = debugConfig.deepSeekApiKey,
                             onValueChange = { onDebugConfigChange(debugConfig.copy(deepSeekApiKey = it)) },
