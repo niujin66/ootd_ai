@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-23",
+  "owner": "@niujin66",
+  "task_id": "L-2",
+  "catalog_target_version": "ecommerce-v2-8sku",
+  "honesty_note": "本清单冻结二期 8 件跨品类示范商品元数据与平铺尺码表，供 A 岗（A-4 排产）与 C 岗（C-1/C-2/C-3 种子数据与尺码评测）并行对齐。标为 new_independent_topology_a4 的款式必须使用独立网格拓扑，严禁同模改贴图凑数；尺码表为标准平铺参考值，不宣称动态布料弹力仿真。",
+  "merchants": [
+    {
+      "merchant_id": "merchant-csu-atelier",
+      "shop_name": "麓南原创服饰工作室",
+      "contact_hint": "示范店铺（校园休闲与日常基础款）",
+      "status": "active"
+    },
+    {
+      "merchant_id": "merchant-urban-craft",
+      "shop_name": "轻工装通勤严选店",
+      "contact_hint": "示范店铺（通勤外套、衬衫与裤装）",
+      "status": "active"
+    }
+  ],
+  "personal_mixmatch_defaults": {
+    "description": "演示跨来源「商城新款 × 我的旧衣」混搭时，默认将以下 2 件消费者已购单品同时作为个人衣橱样本标记，其余商品作为商城新款展示。",
+    "personal_asset_ids": ["top-001", "bottom-001"]
+  },
+  "products": [
+    {
+      "product_id": "sku-top-001",
+      "merchant_id": "merchant-csu-atelier",
+      "asset_id": "top-001",
+      "display_name": "炭黑重磅高密短袖 T 恤",
+      "brand": "麓南原创",
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 11900,
+      "currency": "CNY",
+      "fabric": "100% 精梳纯棉 · 260g 高密平纹",
+      "care_tip": "建议冷水反面轻柔机洗，避免烘干与长时间暴晒以防领口松弛。",
+      "style_tip": "主视觉百搭款，单穿配米白工装裤利落清爽，外叠藏青卫衣或深灰夹克可做层次过渡。",
+      "tags": ["dark", "black", "tshirt", "casual", "daily", "commute"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "existing_v2a",
+        "base_package": "shared-models/fullbody-2dgs-v5-final-v2a/top-001.glb",
+        "a4_requirements": "已去死字节（unusedBV=0）且含平滑 NORMAL；保留作默认主视觉基线，复核肩部与袖口贴合。"
+      },
+      "size_chart": {
+        "S": { "chest_cm": 91.0, "shoulder_cm": 42.5, "length_cm": 65.0, "sleeve_cm": 19.5 },
+        "M": { "chest_cm": 99.0, "shoulder_cm": 45.5, "length_cm": 69.0, "sleeve_cm": 21.0 },
+        "L": { "chest_cm": 109.0, "shoulder_cm": 48.5, "length_cm": 73.0, "sleeve_cm": 22.5 },
+        "XL": { "chest_cm": 116.0, "shoulder_cm": 50.5, "length_cm": 75.0, "sleeve_cm": 23.5 }
+      }
+    },
+    {
+      "product_id": "sku-top-002",
+      "merchant_id": "merchant-csu-atelier",
+      "asset_id": "top-002",
+      "display_name": "浅灰白极简印花圆领短袖",
+      "brand": "麓南原创",
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 10900,
+      "currency": "CNY",
+      "fabric": "100% 纯棉双纱 · 230g 透气面料",
+      "care_tip": "印花部位请勿直接高温熨烫，深浅衣物分开洗涤。",
+      "style_tip": "浅色提亮肤色，搭深蓝牛仔裤显清爽，适合日常上课与周末出行。",
+      "tags": ["white", "light", "tshirt", "casual", "daily"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "existing_v2a",
+        "base_package": "shared-models/fullbody-2dgs-v5-final-v2a/top-002.glb",
+        "a4_requirements": "已补算面积加权平滑 NORMAL 与去死字节；检查浅色高光与领口边缘无接缝撕裂。"
+      },
+      "size_chart": {
+        "S": { "chest_cm": 90.0, "shoulder_cm": 42.0, "length_cm": 64.5, "sleeve_cm": 19.0 },
+        "M": { "chest_cm": 98.0, "shoulder_cm": 45.0, "length_cm": 68.5, "sleeve_cm": 20.5 },
+        "L": { "chest_cm": 108.0, "shoulder_cm": 48.0, "length_cm": 72.5, "sleeve_cm": 22.0 },
+        "XL": { "chest_cm": 115.0, "shoulder_cm": 50.0, "length_cm": 74.5, "sleeve_cm": 23.0 }
+      }
+    },
+    {
+      "product_id": "sku-top-003",
+      "merchant_id": "merchant-urban-craft",
+      "asset_id": "top-003",
+      "display_name": "雾霾蓝牛津纺长袖休闲衬衫",
+      "brand": "轻工装严选",
+      "slot": "inner_top",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 18900,
+      "currency": "CNY",
+      "fabric": "100% 新疆长绒棉牛津纺 · 185g 挺括微肌理",
+      "care_tip": "洗涤后甩干自然垂挂，微潮状态低温轻熨可保持领型挺括。",
+      "style_tip": "通勤与半正式首选，单穿搭炭灰九分西裤干练精神，微凉时可作内搭叠穿工装夹克。",
+      "tags": ["blue", "light", "shirt", "commute", "semi-formal", "daily"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "new_independent_topology_a4",
+        "base_package": null,
+        "a4_requirements": "A-4 新增独立拓扑长袖翻领衬衫（严禁复用 T 恤网格拉伸）；须含翻领、门襟扣线与长袖口特征，满足 nonman=0、unusedBV=0、NORMAL 齐全、≤4 MiB，export_glb_guard 全绿。"
+      },
+      "size_chart": {
+        "S": { "chest_cm": 93.0, "shoulder_cm": 43.0, "length_cm": 68.0, "sleeve_cm": 59.0 },
+        "M": { "chest_cm": 101.0, "shoulder_cm": 46.0, "length_cm": 72.0, "sleeve_cm": 61.5 },
+        "L": { "chest_cm": 110.0, "shoulder_cm": 49.0, "length_cm": 75.0, "sleeve_cm": 64.0 },
+        "XL": { "chest_cm": 118.0, "shoulder_cm": 51.0, "length_cm": 77.0, "sleeve_cm": 65.5 }
+      }
+    },
+    {
+      "product_id": "sku-outer-001",
+      "merchant_id": "merchant-csu-atelier",
+      "asset_id": "outer-001",
+      "display_name": "藏青重磅连帽套头卫衣",
+      "brand": "麓南原创",
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": ["inner_top"],
+      "price_cents": 21900,
+      "currency": "CNY",
+      "fabric": "100% 纯棉大毛圈 · 380g 挺括卫衣布",
+      "care_tip": "建议装入洗衣袋冷水反面洗，平铺阴干以防帽兜与下摆变形。",
+      "style_tip": "2DGS 实拍重建代表款，宽松落肩版型可叠穿短袖或牛津衬衫，搭配米白工装裤层次分明。",
+      "tags": ["dark", "navy", "blue", "hoodie", "outerwear", "casual", "commute", "relaxed"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "existing_v2a",
+        "base_package": "shared-models/fullbody-2dgs-v5-final-v2a/outer-001.glb",
+        "a4_requirements": "保留 2DGS 实拍重建连帽卫衣作为外套对照基准；复核左腰/右胯过渡色差与叠穿间隙。"
+      },
+      "size_chart": {
+        "S": { "chest_cm": 102.0, "shoulder_cm": 46.5, "length_cm": 65.0, "sleeve_cm": 58.0 },
+        "M": { "chest_cm": 110.0, "shoulder_cm": 49.5, "length_cm": 69.0, "sleeve_cm": 60.5 },
+        "L": { "chest_cm": 120.0, "shoulder_cm": 52.5, "length_cm": 73.0, "sleeve_cm": 63.0 },
+        "XL": { "chest_cm": 126.0, "shoulder_cm": 54.5, "length_cm": 75.0, "sleeve_cm": 64.5 }
+      }
+    },
+    {
+      "product_id": "sku-outer-002",
+      "merchant_id": "merchant-urban-craft",
+      "asset_id": "outer-002",
+      "display_name": "深灰防风立领拉链工装夹克",
+      "brand": "轻工装严选",
+      "slot": "outerwear",
+      "layer": 2,
+      "covers_slots": ["inner_top"],
+      "price_cents": 29900,
+      "currency": "CNY",
+      "fabric": "65% 棉 + 35% 锦纶 · 280g 防泼水斜纹布",
+      "care_tip": "拉上拉链反面低温机洗，勿用柔顺剂以免影响表层轻防泼水整理。",
+      "style_tip": "通勤防风利落廓形，内搭炭黑短袖或雾霾蓝衬衫，下搭炭灰西裤或牛仔裤均稳重耐看。",
+      "tags": ["dark", "gray", "jacket", "outerwear", "commute", "semi-formal"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "new_independent_topology_a4",
+        "base_package": "shared-models/candidates/outer-002-rebuild-a3/outer-002-pipeline.glb",
+        "a4_requirements": "必须与 outer-001 具有不同顶点数与面片拓扑哈希（vHash 不同）！建议联合 C 岗用 garment_pipeline_core SDF 分支重建，消除 A-3 候选中的非流形边与破洞，达标 nonman=0、clip<=2%、<=4 MiB。"
+      },
+      "size_chart": {
+        "S": { "chest_cm": 100.0, "shoulder_cm": 45.0, "length_cm": 64.0, "sleeve_cm": 59.0 },
+        "M": { "chest_cm": 108.0, "shoulder_cm": 48.0, "length_cm": 68.0, "sleeve_cm": 61.5 },
+        "L": { "chest_cm": 118.0, "shoulder_cm": 51.0, "length_cm": 72.0, "sleeve_cm": 64.0 },
+        "XL": { "chest_cm": 124.0, "shoulder_cm": 53.0, "length_cm": 74.0, "sleeve_cm": 65.5 }
+      }
+    },
+    {
+      "product_id": "sku-bottom-001",
+      "merchant_id": "merchant-csu-atelier",
+      "asset_id": "bottom-001",
+      "display_name": "米白直筒多袋工装长裤",
+      "brand": "麓南原创",
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 19900,
+      "currency": "CNY",
+      "fabric": "98% 棉 + 2% 氨纶 · 290g 斜纹微弹帆布",
+      "care_tip": "建议与浅色衣物同洗，反面阴干防止局部泛黄。",
+      "style_tip": "主视觉默认搭配下装，提亮深色上衣，适合搭配炭黑短袖或藏青卫衣。",
+      "tags": ["white", "khaki", "cargo", "bottom", "casual", "daily"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "existing_v2a_conform_fix",
+        "base_package": "shared-models/fullbody-2dgs-v5-final-v2a/bottom-001.glb",
+        "a4_requirements": "基于 v2a 跑 conform_to_body.py 修复双面壳内层导致的 10.9%–11.7% 穿模率，目标降至 <=3% 并复核裆部与大腿内侧。"
+      },
+      "size_chart": {
+        "S": { "waist_cm": 72.0, "hip_cm": 96.0, "length_cm": 96.0 },
+        "M": { "waist_cm": 80.0, "hip_cm": 102.0, "length_cm": 100.0 },
+        "L": { "waist_cm": 94.0, "hip_cm": 110.0, "length_cm": 104.0 },
+        "XL": { "waist_cm": 100.0, "hip_cm": 116.0, "length_cm": 106.0 }
+      }
+    },
+    {
+      "product_id": "sku-bottom-002",
+      "merchant_id": "merchant-urban-craft",
+      "asset_id": "bottom-002",
+      "display_name": "深靛蓝水洗直筒牛仔裤",
+      "brand": "轻工装严选",
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 22900,
+      "currency": "CNY",
+      "fabric": "100% 精纺丹宁棉 · 12oz 四季水洗厚度",
+      "care_tip": "首次洗涤会有轻微浮色属正常现象，请单独冷水反面清洗。",
+      "style_tip": "耐穿经典款，搭浅灰白印花短袖或雾霾蓝衬衫均可兼顾日常与通勤。",
+      "tags": ["dark", "blue", "jeans", "bottom", "casual", "commute"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "existing_v2a_conform_fix",
+        "base_package": "shared-models/fullbody-2dgs-v5-final-v2a/bottom-002.glb",
+        "a4_requirements": "基于 v2a 跑 conform_to_body.py 降低穿模率至 <=3%，复核贴图清晰度（当前 512px，若偏糊可升至 1024px 并在 75 MiB 预算内复测）。"
+      },
+      "size_chart": {
+        "S": { "waist_cm": 71.0, "hip_cm": 94.0, "length_cm": 96.5 },
+        "M": { "waist_cm": 79.0, "hip_cm": 101.0, "length_cm": 101.0 },
+        "L": { "waist_cm": 93.0, "hip_cm": 109.0, "length_cm": 105.0 },
+        "XL": { "waist_cm": 99.0, "hip_cm": 115.0, "length_cm": 107.0 }
+      }
+    },
+    {
+      "product_id": "sku-bottom-003",
+      "merchant_id": "merchant-urban-craft",
+      "asset_id": "bottom-003",
+      "display_name": "炭灰垂感九分微阔休闲西裤",
+      "brand": "轻工装严选",
+      "slot": "bottom",
+      "layer": 1,
+      "covers_slots": [],
+      "price_cents": 20900,
+      "currency": "CNY",
+      "fabric": "78% 聚酯纤维 + 19% 粘胶 + 3% 氨纶 · TR 抗皱精纺",
+      "care_tip": "可轻柔机洗免熨垂挂，收纳建议裤夹竖挂以保持裤线利落。",
+      "style_tip": "通勤与答辩/面试场景利器，搭配雾霾蓝牛津衬衫与深灰立领夹克整体比例更显修长。",
+      "tags": ["dark", "gray", "trousers", "bottom", "commute", "semi-formal"],
+      "listing_status": "published",
+      "asset_production_plan": {
+        "mode": "new_independent_topology_a4",
+        "base_package": null,
+        "a4_requirements": "A-4 新增独立拓扑九分微阔休闲西裤（严禁复用工装裤或牛仔裤贴图）；须体现平直腰头、垂顺锥形九分裤长与裤中线特征，满足 nonman=0、clip<=3%、unusedBV=0、≤4 MiB。"
+      },
+      "size_chart": {
+        "S": { "waist_cm": 72.0, "hip_cm": 95.0, "length_cm": 91.0 },
+        "M": { "waist_cm": 80.0, "hip_cm": 102.0, "length_cm": 95.0 },
+        "L": { "waist_cm": 94.0, "hip_cm": 110.0, "length_cm": 98.5 },
+        "XL": { "waist_cm": 100.0, "hip_cm": 116.0, "length_cm": 100.5 }
+      }
+    }
+  ]
+}
