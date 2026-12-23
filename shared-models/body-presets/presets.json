@@ -1,0 +1,33 @@
+{
+  "source": "person-001.glb",
+  "note": "preset-standin（比例变形，非 SMPL-X 实测）",
+  "presets": [
+    {
+      "id": "preset-S",
+      "label": "偏瘦 S",
+      "height_cm": 165.3,
+      "target_cm": 165.0,
+      "size_bytes": 5815444,
+      "verts": 77754,
+      "tris": 112402
+    },
+    {
+      "id": "preset-M",
+      "label": "标准 M",
+      "height_cm": 175.4,
+      "target_cm": 175.0,
+      "size_bytes": 5815608,
+      "verts": 77754,
+      "tris": 112402
+    },
+    {
+      "id": "preset-L",
+      "label": "微胖 L",
+      "height_cm": 182.4,
+      "target_cm": 182.0,
+      "size_bytes": 5815636,
+      "verts": 77754,
+      "tris": 112402
+    }
+  ]
+}

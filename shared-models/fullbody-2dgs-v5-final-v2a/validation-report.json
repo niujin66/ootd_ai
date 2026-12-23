@@ -1,0 +1,78 @@
+{
+  "catalog_version": "fullbody-2dgs-v5-final-v2a",
+  "person_id": "person-001",
+  "pose_id": "standing-001",
+  "assets": [
+    {
+      "asset_id": "person-001",
+      "relative_file": "person-001.glb",
+      "size_bytes": 6477744,
+      "sha256": "430d6d8c6501e52d422c3c6ec1fc7e29d8d586600e24703859c70085ff107fcb",
+      "vertex_count": 77754,
+      "triangle_count": 112402,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "top-001",
+      "relative_file": "top-001.glb",
+      "size_bytes": 1902120,
+      "sha256": "b5af191486405839a0256c3edd21df03cdf8652ff1d8004ccf86d4958144d858",
+      "vertex_count": 9106,
+      "triangle_count": 12852,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "top-002",
+      "relative_file": "top-002.glb",
+      "size_bytes": 1858364,
+      "sha256": "b3a7a7e94e1de40385fd5dae7fc5f4ab0904d9b511776d3d49ece88323b1e57e",
+      "vertex_count": 18172,
+      "triangle_count": 27430,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "bottom-001",
+      "relative_file": "bottom-001.glb",
+      "size_bytes": 2006516,
+      "sha256": "1deba0e71ae246ad50d17bedee82e79300d40cf8c3106ed640d1e612889eedfb",
+      "vertex_count": 17917,
+      "triangle_count": 22519,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "bottom-002",
+      "relative_file": "bottom-002.glb",
+      "size_bytes": 1870184,
+      "sha256": "fb71bf8450481dfd468be0a621e4a16a1d698b6e686da07fe1e0aa7564f9021c",
+      "vertex_count": 23481,
+      "triangle_count": 22524,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "outer-001",
+      "relative_file": "outer-001.glb",
+      "size_bytes": 1349704,
+      "sha256": "b1f580db3f3ec00023b2b594b6ff18ef9edfd3fbe0c4f1b9f60fa034292bc34d",
+      "vertex_count": 9907,
+      "triangle_count": 16204,
+      "extensions_used": []
+    },
+    {
+      "asset_id": "outer-002",
+      "relative_file": "outer-002.glb",
+      "size_bytes": 1700648,
+      "sha256": "cf5121ae2513b640484c03ee01701d0e3142643815f909ab898e20d95eb0690d",
+      "vertex_count": 9907,
+      "triangle_count": 16204,
+      "extensions_used": []
+    }
+  ],
+  "content_digest": "3d14366f84ccd9f6f03661ab9d9db46276b41392e8566c0ac0b232ecf4bf74d8",
+  "total_bytes": 17165280,
+  "vram": {
+    "rgba_mib": 52.0,
+    "with_mipmap_mib": 69.33,
+    "budget_mib": 75.0,
+    "passed": true
+  }
+}
