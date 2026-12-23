@@ -30,43 +30,105 @@ interface BackdropConfig {
   fillIntensity: number;
   rimIntensity: number;
   ambientIntensity: number;
+  turntableBaseColor: string;
+  turntableRotorColor: string;
+  turntableRimColor: string;
 }
+
+const TURNTABLE_DIAMETER_M = 0.96;
+const TURNTABLE_TOTAL_THICKNESS_M = 0.075;
 
 const BACKDROP_CONFIGS: Record<StudioBackdrop, BackdropConfig> = {
   gallery: {
-    gradCenter: "#faf9f6",
-    gradEdge: "#eae5dc",
+    gradCenter: "#faf8f4",
+    gradEdge: "#ebe7df",
     shadowOpacity: 0.11,
-    contactAlpha: 0.2,
+    contactAlpha: 0.18,
     exposure: 1.05,
     keyIntensity: 2.15,
-    fillIntensity: 1.35,
-    rimIntensity: 1.25,
-    ambientIntensity: 0.72,
+    fillIntensity: 1.38,
+    rimIntensity: 1.28,
+    ambientIntensity: 0.74,
+    turntableBaseColor: "#ece8df",
+    turntableRotorColor: "#f6f3ee",
+    turntableRimColor: "#6d94b8",
   },
   mist: {
-    gradCenter: "#f1f3f6",
-    gradEdge: "#dfe3e9",
+    gradCenter: "#eef3f8",
+    gradEdge: "#dce5ef",
     shadowOpacity: 0.13,
-    contactAlpha: 0.22,
+    contactAlpha: 0.2,
     exposure: 1.04,
     keyIntensity: 2.1,
-    fillIntensity: 1.3,
-    rimIntensity: 1.35,
-    ambientIntensity: 0.68,
+    fillIntensity: 1.32,
+    rimIntensity: 1.38,
+    ambientIntensity: 0.7,
+    turntableBaseColor: "#dce4ed",
+    turntableRotorColor: "#eef2f7",
+    turntableRimColor: "#4c79a4",
   },
   obsidian: {
-    gradCenter: "#23252a",
-    gradEdge: "#101114",
-    shadowOpacity: 0.32,
+    gradCenter: "#22262e",
+    gradEdge: "#101218",
+    shadowOpacity: 0.34,
     contactAlpha: 0.3,
     exposure: 1.12,
     keyIntensity: 2.35,
-    fillIntensity: 1.05,
-    rimIntensity: 2.1,
-    ambientIntensity: 0.55,
+    fillIntensity: 1.08,
+    rimIntensity: 2.12,
+    ambientIntensity: 0.56,
+    turntableBaseColor: "#1f242c",
+    turntableRotorColor: "#2e3540",
+    turntableRimColor: "#79a5cf",
   },
 };
+
+function createTurntableRotorTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const half = size / 2;
+
+  ctx.fillStyle = "#f4f2ee";
+  ctx.fillRect(0, 0, size, size);
+
+  const radial = ctx.createRadialGradient(half, half, half * 0.08, half, half, half);
+  radial.addColorStop(0, "rgba(255, 255, 255, 0.25)");
+  radial.addColorStop(0.75, "rgba(225, 232, 240, 0.08)");
+  radial.addColorStop(1, "rgba(180, 194, 210, 0.26)");
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 0, size, size);
+
+  // 同心轻拉丝纹理
+  for (let r = 24; r < half - 10; r += 10) {
+    ctx.beginPath();
+    ctx.arc(half, half, r, 0, Math.PI * 2);
+    ctx.strokeStyle = r % 40 === 0 ? "rgba(76, 108, 140, 0.08)" : "rgba(40, 52, 68, 0.035)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // 外圈精密刻度线（12 主刻度 + 24 副刻度，旋转时提供清晰动态线索）
+  for (let i = 0; i < 36; i++) {
+    const angle = (i / 36) * Math.PI * 2;
+    const isMajor = i % 3 === 0;
+    const rInner = isMajor ? half * 0.84 : half * 0.895;
+    const rOuter = half * 0.945;
+    ctx.beginPath();
+    ctx.moveTo(half + Math.cos(angle) * rInner, half + Math.sin(angle) * rInner);
+    ctx.lineTo(half + Math.cos(angle) * rOuter, half + Math.sin(angle) * rOuter);
+    ctx.strokeStyle = isMajor ? "rgba(56, 102, 144, 0.36)" : "rgba(56, 102, 144, 0.16)";
+    ctx.lineWidth = isMajor ? 2.4 : 1.2;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
 
 function createContactShadowTexture(): THREE.CanvasTexture {
   const size = 256;
@@ -107,6 +169,14 @@ export class OotdStageViewer {
   private readonly envRT: THREE.WebGLRenderTarget;
 
   private readonly outfitRoot = new THREE.Group();
+  private readonly turntableGroup = new THREE.Group();
+  private readonly turntableBase: THREE.Mesh;
+  private readonly turntableBaseMat: THREE.MeshStandardMaterial;
+  private readonly turntableRotor: THREE.Mesh;
+  private readonly turntableRotorMat: THREE.MeshStandardMaterial;
+  private readonly turntableRotorTex: THREE.CanvasTexture;
+  private readonly turntableRim: THREE.Mesh;
+  private readonly turntableRimMat: THREE.MeshStandardMaterial;
   private readonly shadowFloor: THREE.Mesh;
   private readonly shadowFloorMat: THREE.ShadowMaterial;
   private readonly contactDisc: THREE.Mesh;
@@ -231,26 +301,65 @@ export class OotdStageViewer {
     this.rimLight.position.set(-1.3, 2.35, -2.3);
     this.scene.add(this.rimLight);
 
-    // 透明影棚地面：接收柔影平面 + 脚底径向渐变接触阴影
+    // 透明影棚地面 + 0.96m 圆形旋转展示台（与 Android TurntableFramingMath 规格对齐：顶面 y=0，总高 0.075m）
     const shadowGeo = new THREE.PlaneGeometry(14, 14);
     shadowGeo.rotateX(-Math.PI / 2);
     this.shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.11 });
     this.shadowFloor = new THREE.Mesh(shadowGeo, this.shadowFloorMat);
-    this.shadowFloor.position.y = 0;
+    this.shadowFloor.position.y = -TURNTABLE_TOTAL_THICKNESS_M;
     this.shadowFloor.receiveShadow = true;
     this.scene.add(this.shadowFloor);
 
+    const baseRadiusTop = TURNTABLE_DIAMETER_M * 0.5;
+    const baseGeo = new THREE.CylinderGeometry(baseRadiusTop, baseRadiusTop + 0.015, 0.044, 72);
+    this.turntableBaseMat = new THREE.MeshStandardMaterial({
+      color: 0xece8df,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    this.turntableBase = new THREE.Mesh(baseGeo, this.turntableBaseMat);
+    this.turntableBase.position.y = -0.053;
+    this.turntableBase.castShadow = true;
+    this.turntableBase.receiveShadow = true;
+    this.turntableGroup.add(this.turntableBase);
+
+    this.turntableRotorTex = createTurntableRotorTexture();
+    const rotorGeo = new THREE.CylinderGeometry(0.468, 0.478, 0.031, 72);
+    this.turntableRotorMat = new THREE.MeshStandardMaterial({
+      color: 0xf6f3ee,
+      map: this.turntableRotorTex,
+      roughness: 0.58,
+      metalness: 0.12,
+    });
+    this.turntableRotor = new THREE.Mesh(rotorGeo, this.turntableRotorMat);
+    this.turntableRotor.position.y = -0.0155;
+    this.turntableRotor.receiveShadow = true;
+    this.turntableGroup.add(this.turntableRotor);
+
+    const rimGeo = new THREE.TorusGeometry(0.474, 0.0055, 16, 96);
+    rimGeo.rotateX(Math.PI / 2);
+    this.turntableRimMat = new THREE.MeshStandardMaterial({
+      color: 0x6d94b8,
+      roughness: 0.34,
+      metalness: 0.42,
+    });
+    this.turntableRim = new THREE.Mesh(rimGeo, this.turntableRimMat);
+    this.turntableRim.position.y = -0.031;
+    this.turntableGroup.add(this.turntableRim);
+
+    this.scene.add(this.turntableGroup);
+
     this.contactTexture = createContactShadowTexture();
-    const contactGeo = new THREE.CircleGeometry(0.68, 48);
+    const contactGeo = new THREE.CircleGeometry(0.42, 48);
     contactGeo.rotateX(-Math.PI / 2);
     this.contactDiscMat = new THREE.MeshBasicMaterial({
       map: this.contactTexture,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.18,
       depthWrite: false,
     });
     this.contactDisc = new THREE.Mesh(contactGeo, this.contactDiscMat);
-    this.contactDisc.position.y = 0.001;
+    this.contactDisc.position.y = 0.0015;
     this.scene.add(this.contactDisc);
 
     this.scene.add(this.outfitRoot);
@@ -277,6 +386,9 @@ export class OotdStageViewer {
     this.ambientLight.intensity = cfg.ambientIntensity;
     this.shadowFloorMat.opacity = cfg.shadowOpacity;
     this.contactDiscMat.opacity = cfg.contactAlpha;
+    this.turntableBaseMat.color.set(cfg.turntableBaseColor);
+    this.turntableRotorMat.color.set(cfg.turntableRotorColor);
+    this.turntableRimMat.color.set(cfg.turntableRimColor);
     if (mode === "obsidian") {
       this.ambientLight.groundColor.setHex(0x20242c);
     } else {
@@ -290,13 +402,17 @@ export class OotdStageViewer {
     this.markDirty();
   }
 
+  public resetView(): void {
+    this.focusCamera("full", false);
+  }
+
   public focusCamera(preset: CameraPreset, instant = false): void {
     this.currentPreset = preset;
     const h = this.personHeight || 1.72;
-    const midY = h * 0.5;
+    const midY = (h - TURNTABLE_TOTAL_THICKNESS_M) * 0.5;
     const upperY = h * 0.74;
     const compactHeight = this.container.clientHeight > 0 && this.container.clientHeight < 480;
-    const fullDist = compactHeight ? 4.35 : this.camera.aspect < 0.88 ? 3.85 : 3.45;
+    const fullDist = compactHeight ? 4.45 : this.camera.aspect < 0.88 ? 4.05 : 3.65;
     let targetPos: THREE.Vector3;
     let targetLook: THREE.Vector3;
 
@@ -770,6 +886,17 @@ export class OotdStageViewer {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.contactTexture.dispose();
+    this.turntableBase.geometry.dispose();
+    this.turntableBaseMat.dispose();
+    this.turntableRotor.geometry.dispose();
+    this.turntableRotorMat.dispose();
+    this.turntableRotorTex.dispose();
+    this.turntableRim.geometry.dispose();
+    this.turntableRimMat.dispose();
+    this.shadowFloor.geometry.dispose();
+    this.shadowFloorMat.dispose();
+    this.contactDisc.geometry.dispose();
+    this.contactDiscMat.dispose();
     this.envRT.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();

@@ -3,18 +3,14 @@ import {
   ActiveCatalog,
   CatalogAsset,
   MAX_GLB_UPLOAD_BYTES,
-  MAX_VIDEO_UPLOAD_BYTES,
   OCCASION_CARDS,
   QUICK_PREFERENCES,
   QUICK_SCENES,
-  ReconstructJobStatus,
   RemotePersonSummary,
   SlotName,
-  cancelReconstructJob,
   deleteCustomLook,
   deleteRemoteGarment,
   fetchLocalCatalog,
-  fetchReconstructJob,
   fetchRemoteCatalog,
   fetchRemotePersons,
   loadSavedLooks,
@@ -23,9 +19,10 @@ import {
   resolveGarmentMeta,
   saveCustomLook,
   saveServerConfig,
-  submitReconstructJob,
   uploadAssetToServer,
 } from "./catalog";
+import { createMerchantUploadController } from "./merchantUpload";
+import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import {
   DEFAULT_FIT_OFFSET,
   FitOffset,
@@ -163,11 +160,6 @@ let selectedTemplateSlot: SlotName = "inner_top";
 let latestBakedPhoto: BakedPhotoResult | null = null;
 let selectedGlbFile: File | null = null;
 let selectedGlbRole: "person" | SlotName = "person";
-let selectedScanFile: File | null = null;
-let selectedScanMode: "garment" | "head" = "garment";
-let selectedScanSlot: SlotName = "outerwear";
-let activeScanPollTimer: number | null = null;
-let activeScanJobId: string | null = null;
 
 // --------- Top-layer 对话框平滑退场与 light-dismiss 统一兜底 ---------
 let supportsDisplayTransitionCache: boolean | undefined;
@@ -951,6 +943,8 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   renderGarmentGrid();
   renderLookbook();
   renderCustomPersonList();
+  merchantWorkbench.syncCatalog(merged);
+  scanRemoteNotice.hidden = merged.source === "remote";
 
   const hdrs: Record<string, string> | undefined =
     merged.source === "remote"
@@ -1001,14 +995,23 @@ async function refreshPhotoBakePreview(): Promise<void> {
   }
 }
 
-function openUploadDialog(tab: "photo" | "glb" | "scan" = "photo"): void {
+function switchSidebarTab(targetTab: string): void {
+  document.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((b) => {
+    const active = b.dataset.tab === targetTab;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll<HTMLElement>(".tab-panel").forEach((panel) => {
+    panel.hidden = panel.id !== `tab-${targetTab}`;
+  });
+}
+
+function openUploadDialog(tab: "photo" | "glb" = "photo"): void {
   const isRemote = activeCatalog?.source === "remote";
   photoSyncRemoteRow.hidden = !isRemote;
   glbSyncRemoteRow.hidden = !isRemote;
-  scanRemoteNotice.hidden = isRemote;
   photoUploadErr.hidden = true;
   glbUploadErr.hidden = true;
-  scanUploadErr.hidden = true;
   renderCustomPersonList();
 
   document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
@@ -1016,7 +1019,6 @@ function openUploadDialog(tab: "photo" | "glb" | "scan" = "photo"): void {
   });
   document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
   document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
-  document.getElementById("uploadTabScan")!.hidden = tab !== "scan";
 
   uploadDialog.showModal();
 }
@@ -1051,24 +1053,35 @@ autoRotateBtn.addEventListener("click", () => {
   viewer.setAutoRotate(next);
 });
 
+document.getElementById("resetViewBtn")!.addEventListener("click", () => {
+  viewer.resetView();
+  document.querySelectorAll("[data-cam]").forEach((b) => {
+    b.classList.toggle("is-active", (b as HTMLButtonElement).dataset.cam === "full");
+  });
+});
+
 document.getElementById("randomLookBtn")!.addEventListener("click", pickRandomOutfit);
 
 document.getElementById("openUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
 document.getElementById("inlineUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
+document.getElementById("jumpPhotoGlbBtn")!.addEventListener("click", () => openUploadDialog("photo"));
 document.getElementById("closeUploadX")!.addEventListener("click", () => void closeTopLayer(uploadDialog));
 
+document.getElementById("uploadJumpScanTabBtn")!.addEventListener("click", () => {
+  void closeTopLayer(uploadDialog);
+  switchSidebarTab("merchant");
+  document.getElementById("merchantScanCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
 document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((btn) => {
+  if (!btn.dataset.uploadTab) return;
   btn.addEventListener("click", () => {
-    const tab = (btn.dataset.uploadTab || "photo") as "photo" | "glb" | "scan";
+    const tab = (btn.dataset.uploadTab || "photo") as "photo" | "glb";
     document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
       b.classList.toggle("is-active", b === btn);
     });
     document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
     document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
-    document.getElementById("uploadTabScan")!.hidden = tab !== "scan";
-    if (tab === "scan") {
-      scanRemoteNotice.hidden = activeCatalog?.source === "remote";
-    }
   });
 });
 
@@ -1309,175 +1322,105 @@ importGlbBtn.addEventListener("click", async () => {
   }
 });
 
-// --------- 3DGS 环拍视频重建并自动入库试穿 ---------
-document.getElementById("scanOpenServerBtn")!.addEventListener("click", () => {
-  void closeTopLayer(uploadDialog);
-  const cfg = loadServerConfig();
-  serverUrlInput.value = cfg.baseUrl === "/api" ? "" : cfg.baseUrl;
-  serverTokenInput.value = cfg.token;
-  serverDialogError.hidden = true;
-  serverDialog.showModal();
+// --------- 商家 3D 上新工作台控制器（B-2） ---------
+const merchantWorkbench = createMerchantWorkbenchController({
+  elements: {
+    modeBadge: document.getElementById("merchantModeBadge")!,
+    shopNameLabel: document.getElementById("merchantShopNameLabel")!,
+    toggleShopEditBtn: document.getElementById("toggleShopEditBtn") as HTMLButtonElement,
+    refreshBtn: document.getElementById("refreshMerchantBtn") as HTMLButtonElement,
+    shopEditBox: document.getElementById("merchantShopEditBox")!,
+    merchantIdInput: document.getElementById("merchantIdInput") as HTMLInputElement,
+    shopNameInput: document.getElementById("shopNameInput") as HTMLInputElement,
+    shopContactInput: document.getElementById("shopContactInput") as HTMLInputElement,
+    saveShopBtn: document.getElementById("saveShopBtn") as HTMLButtonElement,
+    kpiPublished: document.getElementById("kpiPublished")!,
+    kpiDraftOffline: document.getElementById("kpiDraftOffline")!,
+    kpiTryons: document.getElementById("kpiTryons")!,
+    kpiPendingJobs: document.getElementById("kpiPendingJobs")!,
+    formCard: document.getElementById("merchantFormCard")!,
+    formTitle: document.getElementById("merchantFormTitle")!,
+    productIdInput: document.getElementById("merchantProductIdInput") as HTMLInputElement,
+    assetSelect: document.getElementById("merchantAssetSelect") as HTMLSelectElement,
+    brandInput: document.getElementById("merchantBrandInput") as HTMLInputElement,
+    priceYuanInput: document.getElementById("merchantPriceYuanInput") as HTMLInputElement,
+    fabricInput: document.getElementById("merchantFabricInput") as HTMLInputElement,
+    careTipInput: document.getElementById("merchantCareTipInput") as HTMLInputElement,
+    styleTipInput: document.getElementById("merchantStyleTipInput") as HTMLInputElement,
+    sizePresetBtns: document.querySelectorAll<HTMLButtonElement>("[data-size-preset]"),
+    sizeChartInput: document.getElementById("merchantSizeChartInput") as HTMLTextAreaElement,
+    formError: document.getElementById("merchantFormErr")!,
+    saveDraftBtn: document.getElementById("merchantSaveDraftBtn") as HTMLButtonElement,
+    savePublishBtn: document.getElementById("merchantSavePublishBtn") as HTMLButtonElement,
+    cancelEditBtn: document.getElementById("merchantCancelEditBtn") as HTMLButtonElement,
+    statusFilterBtns: document.querySelectorAll<HTMLButtonElement>("[data-merchant-filter]"),
+    productCountNote: document.getElementById("merchantProductCount")!,
+    productList: document.getElementById("merchantProductList")!,
+  },
+  getThumbUrl: (assetId) => thumbUrls.get(assetId),
+  onPreviewGarment: (garment) => {
+    const slotKey = (garment.slot in SLOT_SHORT_LABELS ? garment.slot : "inner_top") as SlotName;
+    selection[slotKey] = garment.assetId;
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    void syncStageScene();
+  },
+  onToast: (msg) => showToast(msg),
 });
 
-document.querySelectorAll<HTMLButtonElement>("#scanModeGroup .template-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    selectedScanMode = (btn.dataset.scanMode || "garment") as "garment" | "head";
-    document.querySelectorAll("#scanModeGroup .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
-    scanSlotRow.hidden = selectedScanMode === "head";
-  });
-});
-
-document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (btn.disabled) return;
-    selectedScanSlot = (btn.dataset.scanSlot || "outerwear") as SlotName;
-    document.querySelectorAll("#scanSlotGroup .template-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
-  });
-});
-
-scanVideoInput.addEventListener("change", () => {
-  const file = scanVideoInput.files?.[0];
-  if (!file) return;
-  if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
-    selectedScanFile = null;
-    scanVideoInput.value = "";
-    scanUploadErr.textContent = `环拍视频过大（${(file.size / (1024 * 1024)).toFixed(1)} MiB），最大允许 ${MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)} MiB`;
-    scanUploadErr.hidden = false;
-    return;
-  }
-  selectedScanFile = file;
-  const mb = (file.size / (1024 * 1024)).toFixed(1);
-  setFileSummary(scanFileSummary, file.name, `视频大小：${mb} MiB · 已就绪`);
-  if (!scanNameInput.value.trim()) {
-    scanNameInput.value = file.name.replace(/\.[^.]+$/, "").slice(0, 14) || "2DGS 实拍单品";
-  }
-  scanUploadErr.hidden = true;
-});
-
-function stopScanPollingAndResetButtons(): void {
-  if (activeScanPollTimer !== null) {
-    window.clearInterval(activeScanPollTimer);
-    activeScanPollTimer = null;
-  }
-  activeScanJobId = null;
-  cancelScanJobBtn.hidden = true;
-  cancelScanJobBtn.disabled = false;
-  cancelScanJobBtn.textContent = "取消重建任务";
-  submitScanJobBtn.disabled = false;
-  submitScanJobBtn.textContent = "上传视频并启动 2DGS 重建";
-}
-
-function renderScanJobProgress(job: ReconstructJobStatus): void {
-  scanProgressCard.hidden = false;
-  scanStageText.textContent = `阶段：${job.stage}`;
-  scanProgressPct.textContent = `${job.progress}%`;
-  scanProgressFill.style.width = `${Math.max(2, Math.min(100, job.progress))}%`;
-  scanMessageText.textContent = job.message || "正在处理…";
-  cancelScanJobBtn.hidden = !(job.status === "queued" || job.status === "running");
-}
-
-cancelScanJobBtn.addEventListener("click", async () => {
-  if (!baseCatalog || !activeScanJobId) return;
-  cancelScanJobBtn.disabled = true;
-  cancelScanJobBtn.textContent = "正在取消任务…";
-  try {
-    const cancelled = await cancelReconstructJob(baseCatalog, activeScanJobId);
-    renderScanJobProgress(cancelled);
-    if (cancelled.status === "cancelled") {
-      stopScanPollingAndResetButtons();
-      showToast("已取消 2DGS 重建任务");
-    }
-  } catch (err) {
-    cancelScanJobBtn.disabled = false;
-    cancelScanJobBtn.textContent = "取消重建任务";
-    scanUploadErr.textContent = err instanceof Error ? err.message : "取消任务失败";
-    scanUploadErr.hidden = false;
-  }
-});
-
-submitScanJobBtn.addEventListener("click", async () => {
-  if (!activeCatalog || !baseCatalog) return;
-  if (activeCatalog.source !== "remote") {
-    scanRemoteNotice.hidden = false;
-    scanUploadErr.textContent = "请先在「工作室设置」连接后端 GPU 服务后再启动 3DGS 视频重建";
-    scanUploadErr.hidden = false;
-    return;
-  }
-  if (!selectedScanFile) {
-    scanUploadErr.textContent = "请先选择一段环拍视频（.mp4 / .mov / .webm）";
-    scanUploadErr.hidden = false;
-    return;
-  }
-  const cleanName = scanNameInput.value.trim() || (selectedScanMode === "head" ? "我的 2DGS 真人头" : "2DGS 实拍衣物");
-  scanUploadErr.hidden = true;
-  submitScanJobBtn.disabled = true;
-  submitScanJobBtn.textContent = "正在上传视频并排队 GPU 重建…";
-
-  if (activeScanPollTimer !== null) {
-    window.clearInterval(activeScanPollTimer);
-    activeScanPollTimer = null;
-  }
-
-  try {
-    const submitted = await submitReconstructJob(
-      baseCatalog,
-      {
-        mode: selectedScanMode,
-        displayName: cleanName,
-        slot: selectedScanSlot,
-        fast: scanFastChk.checked,
-      },
-      selectedScanFile
-    );
-    activeScanJobId = submitted.job_id;
-    cancelScanJobBtn.hidden = false;
-    cancelScanJobBtn.disabled = false;
-    cancelScanJobBtn.textContent = "取消重建任务";
-    renderScanJobProgress(submitted);
-    submitScanJobBtn.textContent = "GPU 2DGS 重建进行中…";
-
-    const targetCatalog = baseCatalog;
-    activeScanPollTimer = window.setInterval(async () => {
-      try {
-        const latest = await fetchReconstructJob(targetCatalog, submitted.job_id);
-        renderScanJobProgress(latest);
-        if (latest.status === "succeeded") {
-          stopScanPollingAndResetButtons();
-
-          baseCatalog = await fetchRemoteCatalog(targetCatalog.baseUrl, targetCatalog.token, targetCatalog.personId);
-          activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
-          if (latest.mode === "garment" && latest.published_asset_id) {
-            selection[selectedScanSlot] = latest.published_asset_id;
-            const created = activeCatalog.garments.find((x) => x.assetId === latest.published_asset_id);
-            if (created) {
-              const thumbUrl = await viewer.renderGarmentThumbnail(created.url).catch(() => "");
-              if (thumbUrl) thumbUrls.set(created.assetId, thumbUrl);
-            }
-          }
-          renderActiveOutfitStrip();
-          renderGarmentGrid();
-          await closeTopLayer(uploadDialog);
-          await syncStageScene();
-          showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
-        } else if (latest.status === "cancelled") {
-          stopScanPollingAndResetButtons();
-          showToast("重建任务已取消，未发布新资产");
-        } else if (latest.status === "failed") {
-          stopScanPollingAndResetButtons();
-          scanUploadErr.textContent = latest.error || latest.message || "2DGS 重建失败";
-          scanUploadErr.hidden = false;
-        }
-      } catch (pollErr) {
-        stopScanPollingAndResetButtons();
-        scanUploadErr.textContent = pollErr instanceof Error ? pollErr.message : "轮询任务状态失败";
-        scanUploadErr.hidden = false;
+// --------- 3DGS 环拍视频重建并自动入库试穿（已抽离至 merchantUpload.ts） ---------
+createMerchantUploadController({
+  getBaseCatalog: () => baseCatalog,
+  getActiveCatalog: () => activeCatalog,
+  elements: {
+    openServerBtn: document.getElementById("scanOpenServerBtn")!,
+    modeGroup: document.querySelectorAll<HTMLButtonElement>("#scanModeGroup .template-btn"),
+    slotGroup: document.querySelectorAll<HTMLButtonElement>("#scanSlotGroup .template-btn"),
+    slotRow: scanSlotRow,
+    remoteNotice: scanRemoteNotice,
+    videoInput: scanVideoInput,
+    fileSummary: scanFileSummary,
+    nameInput: scanNameInput,
+    fastChk: scanFastChk,
+    progressCard: scanProgressCard,
+    stageText: scanStageText,
+    progressPct: scanProgressPct,
+    progressFill: scanProgressFill,
+    messageText: scanMessageText,
+    errorBox: scanUploadErr,
+    submitBtn: submitScanJobBtn,
+    cancelBtn: cancelScanJobBtn,
+  },
+  onOpenServerSettings: () => {
+    void closeTopLayer(uploadDialog);
+    const cfg = loadServerConfig();
+    serverUrlInput.value = cfg.baseUrl === "/api" ? "" : cfg.baseUrl;
+    serverTokenInput.value = cfg.token;
+    serverDialogError.hidden = true;
+    serverDialog.showModal();
+  },
+  onJobSucceeded: async (targetCatalog, latest, slot, cleanName) => {
+    baseCatalog = await fetchRemoteCatalog(targetCatalog.baseUrl, targetCatalog.token, targetCatalog.personId);
+    activeCatalog = rebuildMergedCatalog(baseCatalog, customStoredAssets);
+    if (latest.mode === "garment" && latest.published_asset_id) {
+      selection[slot] = latest.published_asset_id;
+      const created = activeCatalog.garments.find((x) => x.assetId === latest.published_asset_id);
+      if (created) {
+        const thumbUrl = await viewer.renderGarmentThumbnail(created.url).catch(() => "");
+        if (thumbUrl) thumbUrls.set(created.assetId, thumbUrl);
       }
-    }, 2500);
-  } catch (err) {
-    stopScanPollingAndResetButtons();
-    scanUploadErr.textContent = err instanceof Error ? err.message : "提交重建任务失败";
-    scanUploadErr.hidden = false;
-  }
+    }
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    merchantWorkbench.syncCatalog(activeCatalog);
+    if (latest.mode === "garment" && latest.published_asset_id) {
+      switchSidebarTab("merchant");
+      merchantWorkbench.onAssetPublished(latest.published_asset_id, slot, cleanName);
+    }
+    await syncStageScene();
+    showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
+  },
+  onToast: (msg) => showToast(msg),
 });
 
 // --------- 外部 GLB 成衣贴合微调滑块 ---------
@@ -1550,15 +1493,7 @@ document.getElementById("saveAiLookBtn")!.addEventListener("click", saveCurrentO
 
 document.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const targetTab = btn.dataset.tab!;
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      const active = b === btn;
-      b.classList.toggle("is-active", active);
-      b.setAttribute("aria-selected", String(active));
-    });
-    document.querySelectorAll<HTMLElement>(".tab-panel").forEach((panel) => {
-      panel.hidden = panel.id !== `tab-${targetTab}`;
-    });
+    switchSidebarTab(btn.dataset.tab!);
   });
 });
 

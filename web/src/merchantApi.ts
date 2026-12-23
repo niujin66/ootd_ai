@@ -1,0 +1,389 @@
+/**
+ * 衣序 2.0（B2B2C 电商版）服务端 API 客户端
+ *
+ * 对齐 `docs/v2-ecommerce/03-b2b2c-architecture-protocol.md` 与 C 岗
+ * `server/app.py` 接口契约（`feat/v2-c2-c3-c4-backend`）。
+ */
+
+import { buildHeaders, type ActiveCatalog, type BodyMeasurementsPayload, type SlotName } from "./catalog";
+
+export type ListingStatus = "draft" | "published" | "offline";
+
+export interface BodyPreset {
+  preset_id: string;
+  preset_kind: "standard" | "personal" | string;
+  display_name: string;
+  height_cm: number;
+  weight_kg: number;
+  chest_cm: number;
+  waist_cm: number;
+  hip_cm: number;
+  shoulder_cm?: number;
+  body_person_id: string;
+}
+
+export type SizeChart = Record<string, Record<string, number>>;
+
+export interface MerchantRecord {
+  merchant_id: string;
+  shop_name: string;
+  contact_hint: string;
+  status: "active" | "suspended";
+  created_at?: string;
+}
+
+export interface MerchantUpsertInput {
+  merchant_id: string;
+  shop_name: string;
+  contact_hint?: string;
+  status?: "active" | "suspended";
+}
+
+export interface MerchantProduct {
+  product_id: string;
+  merchant_id: string;
+  person_id: string;
+  catalog_version: string;
+  asset_id: string;
+  slot?: SlotName | string;
+  display_name?: string;
+  brand: string;
+  price_cents: number;
+  currency: string;
+  fabric: string;
+  care_tip: string;
+  style_tip: string;
+  size_chart: SizeChart;
+  listing_status: ListingStatus;
+  tryon_count: number;
+  tags?: string[];
+  url?: string;
+  updated_at?: string;
+}
+
+export interface MerchantProductCreateInput {
+  product_id: string;
+  merchant_id: string;
+  person_id?: string;
+  catalog_version?: string | null;
+  asset_id: string;
+  brand?: string;
+  price_cents?: number;
+  currency?: string;
+  fabric?: string;
+  care_tip?: string;
+  style_tip?: string;
+  size_chart?: SizeChart;
+  listing_status?: ListingStatus;
+}
+
+export interface MerchantProductPatchInput {
+  brand?: string;
+  price_cents?: number;
+  currency?: string;
+  fabric?: string;
+  care_tip?: string;
+  style_tip?: string;
+  size_chart?: SizeChart;
+  listing_status?: ListingStatus;
+}
+
+export interface StoreProductQuery {
+  slot?: SlotName | "";
+  style?: string;
+  minPriceCents?: number;
+  maxPriceCents?: number;
+  merchantId?: string;
+  personId?: string;
+  q?: string;
+}
+
+export interface MerchantOverview {
+  merchant_id?: string | null;
+  merchants_count?: number;
+  total_products: number;
+  published_products: number;
+  draft_products: number;
+  offline_products: number;
+  total_tryon_count: number;
+  pending_recon_jobs?: number;
+  pending_jobs?: number;
+  by_slot?: Record<string, number>;
+}
+
+export interface FitEvaluateInput {
+  product_id: string;
+  body_measurements?: Partial<BodyMeasurementsPayload> & { shoulder_cm?: number };
+  preset_id?: string;
+}
+
+export interface FitDetailItem {
+  ease_cm?: number;
+  label: string;
+}
+
+export interface FitEvaluateResult {
+  product_id?: string;
+  recommended_size: string;
+  fit_summary: string;
+  details: Record<string, FitDetailItem>;
+  disclaimer: string;
+}
+
+export interface OutfitShareCreateInput {
+  person_id: string;
+  catalog_version: string;
+  garment_ids: string[];
+  title?: string;
+  reason?: string;
+  weather_context?: Record<string, unknown> | null;
+  ttl_hours?: number;
+}
+
+export interface OutfitShareRecord {
+  share_id: string;
+  person_id: string;
+  catalog_version: string;
+  garment_ids: string[];
+  title?: string;
+  reason?: string;
+  weather_context?: Record<string, unknown> | null;
+  expires_at?: string;
+  garments?: Array<{
+    asset_id: string;
+    slot?: string;
+    display_name?: string;
+    url?: string;
+  }>;
+}
+
+function endpointBase(catalog: Pick<ActiveCatalog, "baseUrl">): string {
+  return catalog.baseUrl.replace(/\/+$/, "");
+}
+
+async function readJsonOrThrow<T>(res: Response, fallbackMsg: string): Promise<T> {
+  if (!res.ok) {
+    let msg = `${fallbackMsg}（HTTP ${res.status}）`;
+    try {
+      const errBody = await res.json();
+      const detail = errBody?.error?.message || errBody?.detail || errBody?.message;
+      if (typeof detail === "string" && detail.trim()) {
+        msg = detail.trim();
+      }
+    } catch {
+      // Ignore non-JSON error body.
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+/** 金额格式化：分 → 元（如 19900 → ¥199.00）。 */
+export function formatPriceYuan(priceCents: number, currency = "CNY"): string {
+  const safeCents = Number.isFinite(priceCents) ? Math.max(0, priceCents) : 0;
+  const amount = (safeCents / 100).toFixed(safeCents % 100 === 0 ? 0 : 2);
+  if (currency.toUpperCase() === "CNY") return `¥${amount}`;
+  return `${currency.toUpperCase()} ${amount}`;
+}
+
+/** 容错解析商家录入的平铺尺码表 JSON（键为尺码，值为数值尺寸表）。 */
+export function parseSizeChartInput(raw: string): SizeChart {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const parsed = JSON.parse(trimmed) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("尺码表必须是 JSON 对象，例如 {\"M\":{\"chest_cm\":108}}");
+  }
+  const out: SizeChart = {};
+  for (const [sizeKey, dims] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!dims || typeof dims !== "object" || Array.isArray(dims)) {
+      throw new Error(`尺码 ${sizeKey} 的测量值必须是对象`);
+    }
+    const cleanDims: Record<string, number> = {};
+    for (const [dimKey, val] of Object.entries(dims as Record<string, unknown>)) {
+      const num = Number(val);
+      if (!Number.isFinite(num) || num <= 0) {
+        throw new Error(`尺码 ${sizeKey}.${dimKey} 必须是正数`);
+      }
+      cleanDims[dimKey] = num;
+    }
+    out[sizeKey] = cleanDims;
+  }
+  return out;
+}
+
+/** GET /v1/presets/bodies */
+export async function fetchBodyPresets(
+  baseUrl: string,
+  token: string,
+  kind: "all" | "standard" | "personal" = "all",
+): Promise<BodyPreset[]> {
+  const qs = `?kind=${encodeURIComponent(kind)}`;
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/presets/bodies${qs}`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ presets?: BodyPreset[] }>(res, "获取体型预设失败");
+  return Array.isArray(data.presets) ? data.presets : [];
+}
+
+/** GET /v1/store/products */
+export async function fetchStoreProducts(
+  baseUrl: string,
+  token: string,
+  query: StoreProductQuery = {},
+): Promise<MerchantProduct[]> {
+  const params = new URLSearchParams();
+  if (query.slot) params.set("slot", query.slot);
+  if (query.style) params.set("style", query.style);
+  if (typeof query.minPriceCents === "number") params.set("min_price_cents", String(query.minPriceCents));
+  if (typeof query.maxPriceCents === "number") params.set("max_price_cents", String(query.maxPriceCents));
+  if (query.merchantId && query.merchantId.trim()) params.set("merchant_id", query.merchantId.trim());
+  if (query.personId && query.personId.trim()) params.set("person_id", query.personId.trim());
+  if (query.q && query.q.trim()) params.set("q", query.q.trim());
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/store/products${qs}`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ products?: MerchantProduct[] }>(res, "获取商城商品失败");
+  return Array.isArray(data.products) ? data.products : [];
+}
+
+/** POST /v1/store/products/{product_id}/tryon */
+export async function recordProductTryOn(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  productId: string,
+): Promise<void> {
+  const res = await fetch(
+    `${endpointBase(catalog)}/v1/store/products/${encodeURIComponent(productId)}/tryon`,
+    {
+      method: "POST",
+      headers: buildHeaders(catalog.token),
+    },
+  );
+  if (!res.ok) {
+    throw new Error(`记录试穿次数失败（HTTP ${res.status}）`);
+  }
+}
+
+/** POST /v1/merchants */
+export async function upsertMerchant(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  input: MerchantUpsertInput,
+): Promise<MerchantRecord> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/merchants`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  const data = await readJsonOrThrow<MerchantRecord | { merchant?: MerchantRecord }>(res, "保存商家店铺失败");
+  return (data as { merchant?: MerchantRecord }).merchant ?? (data as MerchantRecord);
+}
+
+/** POST /v1/merchant/products */
+export async function createMerchantProduct(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  input: MerchantProductCreateInput,
+): Promise<MerchantProduct> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/merchant/products`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  const data = await readJsonOrThrow<MerchantProduct | { product?: MerchantProduct }>(res, "创建商家商品失败");
+  return (data as { product?: MerchantProduct }).product ?? (data as MerchantProduct);
+}
+
+/** PATCH /v1/merchant/products/{product_id} */
+export async function patchMerchantProduct(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  productId: string,
+  patch: MerchantProductPatchInput,
+): Promise<MerchantProduct> {
+  const res = await fetch(
+    `${endpointBase(catalog)}/v1/merchant/products/${encodeURIComponent(productId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        ...buildHeaders(catalog.token),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(patch),
+    },
+  );
+  const data = await readJsonOrThrow<MerchantProduct | { product?: MerchantProduct }>(res, "更新商品状态失败");
+  return (data as { product?: MerchantProduct }).product ?? (data as MerchantProduct);
+}
+
+/** GET /v1/merchant/overview */
+export async function fetchMerchantOverview(
+  baseUrl: string,
+  token: string,
+  merchantId?: string,
+): Promise<MerchantOverview> {
+  const qs = merchantId && merchantId.trim()
+    ? `?merchant_id=${encodeURIComponent(merchantId.trim())}`
+    : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchant/overview${qs}`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<MerchantOverview>(res, "获取商家概览失败");
+  return {
+    ...data,
+    pending_jobs: data.pending_recon_jobs ?? data.pending_jobs ?? 0,
+  };
+}
+
+/** POST /v1/fit/evaluate */
+export async function evaluateProductFit(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  input: FitEvaluateInput,
+): Promise<FitEvaluateResult> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/fit/evaluate`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  return readJsonOrThrow<FitEvaluateResult>(res, "尺码余量评估失败");
+}
+
+/** POST /v1/share/outfits */
+export async function createOutfitShare(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  input: OutfitShareCreateInput,
+): Promise<OutfitShareRecord> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/share/outfits`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  return readJsonOrThrow<OutfitShareRecord>(res, "生成搭配分享链失败");
+}
+
+/** GET /v1/share/{share_id}（公开只读，无需鉴权） */
+export async function fetchPublicOutfitShare(
+  baseUrl: string,
+  shareId: string,
+): Promise<OutfitShareRecord> {
+  const res = await fetch(
+    `${baseUrl.replace(/\/+$/, "")}/v1/share/${encodeURIComponent(shareId)}`,
+    {
+      headers: {
+        Accept: "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+    },
+  );
+  return readJsonOrThrow<OutfitShareRecord>(res, "读取分享造型失败");
+}

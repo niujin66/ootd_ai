@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>衣序 · OOTD ATELIER — 试衣工作室</title>
+    <title>衣序 · 商家 3D 上新工作台 — OOTD ATELIER</title>
   </head>
   <body>
     <div id="app" class="studio-shell">
@@ -12,7 +12,7 @@
         <div class="brand-cluster">
           <strong class="brand-name">衣序</strong>
           <span class="brand-divider" aria-hidden="true"></span>
-          <span class="brand-tag">OOTD ATELIER</span>
+          <span class="brand-tag">商家 3D 上新工作台</span>
         </div>
 
         <div class="bar-actions">
@@ -76,15 +76,19 @@
             </div>
             <span class="ctrl-sep" aria-hidden="true"></span>
             <button type="button" id="autoRotateBtn" class="cam-btn" aria-pressed="false">360° 旋转</button>
+            <button type="button" id="resetViewBtn" class="cam-btn">回正</button>
             <button type="button" id="randomLookBtn" class="cam-btn">随机灵感</button>
             <button type="button" id="bookmarkLookBtn" class="cam-btn cam-ink">收藏造型</button>
           </div>
         </section>
 
         <!-- 右侧极简杂志风工作室面板 -->
-        <aside class="studio-sidebar" aria-label="试衣与搭配工作室">
-          <nav class="panel-tabs" role="tablist" aria-label="工作室栏目">
-            <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="layers">
+        <aside class="studio-sidebar" aria-label="商家 3D 上新与试衣工作室">
+          <nav class="panel-tabs panel-tabs-4" role="tablist" aria-label="工作室栏目">
+            <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="merchant">
+              商家上新
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="layers">
               试衣间
             </button>
             <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="ai">
@@ -96,8 +100,224 @@
           </nav>
 
           <div class="panel-scroll">
+            <!-- Tab 0: 商家 3D 上新工作台（B-2） -->
+            <section id="tab-merchant" class="tab-panel" role="tabpanel">
+              <!-- 店铺抬头与轻量数据看板 -->
+              <div class="merchant-shop-bar">
+                <div class="merchant-shop-meta">
+                  <strong id="merchantShopNameLabel" class="merchant-shop-name">衣序示范概念店</strong>
+                  <span id="merchantModeBadge" class="merchant-mode-badge is-local">本地演示</span>
+                </div>
+                <div class="merchant-shop-actions">
+                  <button type="button" id="toggleShopEditBtn" class="text-action">店铺</button>
+                  <button type="button" id="refreshMerchantBtn" class="text-action">刷新</button>
+                </div>
+              </div>
+
+              <div id="merchantShopEditBox" class="merchant-shop-edit" hidden>
+                <div class="input-row">
+                  <label class="field">
+                    <span>店铺 ID</span>
+                    <input id="merchantIdInput" type="text" maxlength="64" placeholder="shop-atelier-demo" />
+                  </label>
+                  <label class="field">
+                    <span>店铺名称</span>
+                    <input id="shopNameInput" type="text" maxlength="80" placeholder="衣序示范概念店" />
+                  </label>
+                </div>
+                <div class="merchant-shop-edit-row">
+                  <label class="field" style="flex:1">
+                    <span>联系备注（可选）</span>
+                    <input id="shopContactInput" type="text" maxlength="100" placeholder="校赛演示店铺" />
+                  </label>
+                  <button type="button" id="saveShopBtn" class="btn btn-brand-blue">保存店铺</button>
+                </div>
+              </div>
+
+              <div class="merchant-kpi-grid" aria-label="商家轻量数据看板">
+                <div class="merchant-kpi-card">
+                  <span class="kpi-label">已上架</span>
+                  <strong id="kpiPublished" class="kpi-val is-blue">0</strong>
+                </div>
+                <div class="merchant-kpi-card">
+                  <span class="kpi-label">草稿 / 下架</span>
+                  <strong id="kpiDraftOffline" class="kpi-val">0</strong>
+                </div>
+                <div class="merchant-kpi-card">
+                  <span class="kpi-label">累计试穿</span>
+                  <strong id="kpiTryons" class="kpi-val">0</strong>
+                </div>
+                <div class="merchant-kpi-card">
+                  <span class="kpi-label">待建档任务</span>
+                  <strong id="kpiPendingJobs" class="kpi-val">0</strong>
+                </div>
+              </div>
+
+              <!-- 步骤 1：1 分钟环拍视频 3D 建档 -->
+              <div class="merchant-step-card" id="merchantScanCard">
+                <div class="merchant-step-head">
+                  <div class="merchant-step-title-wrap">
+                    <span class="step-num">1</span>
+                    <h3>1 分钟环拍视频 3D 建档</h3>
+                  </div>
+                  <button type="button" id="jumpPhotoGlbBtn" class="text-action">照片 / GLB →</button>
+                </div>
+
+                <div id="scanRemoteNotice" class="scan-notice-box" hidden>
+                  <span>GPU 视频建档需连接远端服务；本地可先在下方直接录入已有 3D 商品演示上架。</span>
+                  <button type="button" id="scanOpenServerBtn" class="text-action">连接服务 →</button>
+                </div>
+
+                <div class="field">
+                  <span>建档类型</span>
+                  <div id="scanModeGroup" class="template-grid">
+                    <button type="button" class="template-btn is-active" data-scan-mode="garment">商品成衣 (2DGS)</button>
+                    <button type="button" class="template-btn" data-scan-mode="head">真人头模 (2DGS)</button>
+                  </div>
+                </div>
+
+                <div id="scanSlotRow" class="field">
+                  <span>成衣归属槽位</span>
+                  <div id="scanSlotGroup" class="template-grid template-grid-3">
+                    <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套</button>
+                    <button type="button" class="template-btn" data-scan-slot="inner_top">内搭</button>
+                    <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="当前暂不支持下装视频自动重建">下装(待开)</button>
+                  </div>
+                </div>
+
+                <label class="drop-zone drop-zone-compact" for="scanVideoInput">
+                  <input id="scanVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden />
+                  <div id="scanFileSummary" class="drop-placeholder">
+                    <strong>点击选择 360° 环拍视频 (.mp4 / .mov)</strong>
+                    <span>建议 20–45 秒绕拍，支持最大 512 MiB</span>
+                  </div>
+                </label>
+
+                <div class="input-row">
+                  <label class="field">
+                    <span>资产显示名称</span>
+                    <input id="scanNameInput" type="text" maxlength="20" placeholder="如：实拍连帽卫衣" />
+                  </label>
+                </div>
+
+                <label class="sync-checkbox">
+                  <input id="scanFastChk" type="checkbox" checked />
+                  <span>快速建档模式（48 帧 / 8,000 步 2DGS）</span>
+                </label>
+
+                <div id="scanProgressCard" class="scan-progress-card" hidden>
+                  <div class="scan-progress-head">
+                    <span id="scanStageText">准备中</span>
+                    <div class="scan-progress-right">
+                      <strong id="scanProgressPct">0%</strong>
+                      <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消重建任务</button>
+                    </div>
+                  </div>
+                  <div class="scan-progress-track">
+                    <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>
+                  </div>
+                  <p id="scanMessageText" class="scan-progress-msg"></p>
+                </div>
+
+                <div id="scanUploadErr" class="form-error" hidden></div>
+
+                <button type="button" id="submitScanJobBtn" class="btn btn-brand-blue btn-block">
+                  上传视频并启动 2DGS 重建
+                </button>
+              </div>
+
+              <!-- 步骤 2：商品 SKU / 价格 / 面料 / 尺码表录入 -->
+              <div class="merchant-step-card" id="merchantFormCard">
+                <div class="merchant-step-head">
+                  <div class="merchant-step-title-wrap">
+                    <span class="step-num">2</span>
+                    <h3 id="merchantFormTitle">录入商品 SKU 与尺码表</h3>
+                  </div>
+                  <button type="button" id="merchantCancelEditBtn" class="text-action" hidden>取消编辑</button>
+                </div>
+
+                <div class="merchant-form">
+                  <div class="input-row">
+                    <label class="field">
+                      <span>商品 SKU 编号</span>
+                      <input id="merchantProductIdInput" type="text" maxlength="64" placeholder="如 sku-hoodie-001" />
+                    </label>
+                    <label class="field">
+                      <span>售价（元）</span>
+                      <input id="merchantPriceYuanInput" type="number" min="0" step="0.01" value="199" placeholder="199" />
+                    </label>
+                  </div>
+
+                  <label class="field">
+                    <span>关联 3D 成衣资产（选中即圆台预览）</span>
+                    <select id="merchantAssetSelect" class="remote-person-select"></select>
+                  </label>
+
+                  <div class="input-row">
+                    <label class="field">
+                      <span>品牌 / 系列</span>
+                      <input id="merchantBrandInput" type="text" maxlength="80" placeholder="OOTD Atelier" />
+                    </label>
+                    <label class="field">
+                      <span>面料成分</span>
+                      <input id="merchantFabricInput" type="text" maxlength="120" placeholder="100% 纯棉 380g" />
+                    </label>
+                  </div>
+
+                  <label class="field">
+                    <span>护洗建议</span>
+                    <input id="merchantCareTipInput" type="text" maxlength="200" placeholder="冷水反面轻柔机洗，避免暴晒" />
+                  </label>
+
+                  <label class="field">
+                    <span>穿搭建议</span>
+                    <input id="merchantStyleTipInput" type="text" maxlength="200" placeholder="内搭浅色短袖更显层次" />
+                  </label>
+
+                  <div class="field">
+                    <div class="size-head-row">
+                      <span>平铺尺码表 JSON</span>
+                      <div class="size-preset-row" role="group" aria-label="尺码表预设模板">
+                        <button type="button" class="size-preset-btn" data-size-preset="inner_top">上衣模板</button>
+                        <button type="button" class="size-preset-btn is-active" data-size-preset="outerwear">外套模板</button>
+                        <button type="button" class="size-preset-btn" data-size-preset="bottom">裤装模板</button>
+                      </div>
+                    </div>
+                    <textarea id="merchantSizeChartInput" class="merchant-textarea" rows="6" spellcheck="false"></textarea>
+                  </div>
+
+                  <div id="merchantFormErr" class="form-error" hidden></div>
+
+                  <div class="merchant-form-btns">
+                    <button type="button" id="merchantSaveDraftBtn" class="btn btn-outline">存为草稿</button>
+                    <button type="button" id="merchantSavePublishBtn" class="btn btn-brand-blue">保存并立即上架</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 步骤 3：商品库上下架管理 -->
+              <div class="merchant-step-card">
+                <div class="merchant-step-head">
+                  <div class="merchant-step-title-wrap">
+                    <span class="step-num">3</span>
+                    <h3>商品库上下架管理</h3>
+                  </div>
+                  <span id="merchantProductCount" class="muted-note">0 件商品</span>
+                </div>
+
+                <div class="filter-tabs merchant-status-tabs" role="tablist" aria-label="商品状态筛选">
+                  <button type="button" class="filter-btn is-active" data-merchant-filter="all">全部</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="published">已上架</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="draft">草稿</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="offline">已下架</button>
+                </div>
+
+                <div id="merchantProductList" class="merchant-product-list"></div>
+              </div>
+            </section>
+
             <!-- Tab 1: 试衣间（顶部当前造型 3 槽位条 + 全部单品网格） -->
-            <section id="tab-layers" class="tab-panel" role="tabpanel">
+            <section id="tab-layers" class="tab-panel" role="tabpanel" hidden>
               <div id="remotePersonBar" class="remote-person-bar" hidden>
                 <div class="remote-person-head">
                   <span class="remote-person-badge">云端模特</span>
@@ -219,7 +439,7 @@
           <div class="upload-mode-tabs" role="tablist">
             <button type="button" class="upload-tab-btn is-active" data-upload-tab="photo">传衣服照片 → 3D 试穿</button>
             <button type="button" class="upload-tab-btn" data-upload-tab="glb">传自定义 3D 模型 (.glb)</button>
-            <button type="button" class="upload-tab-btn" data-upload-tab="scan">3DGS 视频扫描</button>
+            <button type="button" class="upload-tab-btn" id="uploadJumpScanTabBtn">1 分钟视频 3D 建档 →</button>
           </div>
 
           <!-- 子页 1：传衣服照片秒变 3D 成衣 -->
@@ -325,70 +545,6 @@
             <div class="custom-person-list-wrap">
               <div class="dialog-tech-title">已导入的人台分身</div>
               <div id="customPersonList" class="custom-person-list"></div>
-            </div>
-          </div>
-
-          <!-- 子页 3：上传环拍视频调度 GPU 2DGS/3DGS 重建 -->
-          <div id="uploadTabScan" class="upload-pane" hidden>
-            <div id="scanRemoteNotice" class="scan-notice-box" hidden>
-              <span>3DGS 视频重建需要连接后端 GPU 服务（如 <code>/api</code>）。</span>
-              <button type="button" id="scanOpenServerBtn" class="text-action">立即连接服务 →</button>
-            </div>
-
-            <div class="field">
-              <span>扫描目标类型</span>
-              <div id="scanModeGroup" class="template-grid">
-                <button type="button" class="template-btn is-active" data-scan-mode="garment">真实衣物 (2DGS)</button>
-                <button type="button" class="template-btn" data-scan-mode="head">真人头像 (2DGS)</button>
-              </div>
-            </div>
-
-            <div id="scanSlotRow" class="field">
-              <span>成衣归属槽位</span>
-              <div id="scanSlotGroup" class="template-grid">
-                <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套成衣</button>
-                <button type="button" class="template-btn" data-scan-slot="inner_top">内搭上衣</button>
-                <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="当前暂不支持下装视频自动重建">下装（暂不支持）</button>
-              </div>
-            </div>
-
-            <label class="drop-zone drop-zone-compact" for="scanVideoInput">
-              <input id="scanVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden />
-              <div id="scanFileSummary" class="drop-placeholder">
-                <strong>点击选择 360° 环拍视频 (.mp4 / .mov)</strong>
-                <span>建议绕拍 20–45 秒、光线均匀；后端将自动抽帧、分割、LightGlue SfM、2DGS 重建与贴合上架</span>
-              </div>
-            </label>
-
-            <label class="field">
-              <span>资产显示名称</span>
-              <input id="scanNameInput" type="text" maxlength="20" placeholder="例如：实拍连帽卫衣 / 我的头像扫描" />
-            </label>
-
-            <label class="sync-checkbox">
-              <input id="scanFastChk" type="checkbox" checked />
-              <span>启用快速重建模式（48 帧 / 8,000 步 2DGS，更快出图）</span>
-            </label>
-
-            <div id="scanProgressCard" class="scan-progress-card" hidden>
-              <div class="scan-progress-head">
-                <span id="scanStageText">准备中</span>
-                <div class="scan-progress-right">
-                  <strong id="scanProgressPct">0%</strong>
-                  <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消任务</button>
-                </div>
-              </div>
-              <div class="scan-progress-track">
-                <div id="scanProgressFill" class="scan-progress-fill" style="width:0%"></div>
-              </div>
-              <p id="scanMessageText" class="scan-progress-msg"></p>
-              <button type="button" id="cancelScanJobBtn" class="btn btn-outline" hidden style="margin-top:8px;width:100%">取消重建任务</button>
-            </div>
-
-            <div id="scanUploadErr" class="form-error" hidden></div>
-
-            <div class="dialog-actions">
-              <button type="button" id="submitScanJobBtn" class="btn btn-ink btn-block">上传视频并启动 2DGS 重建</button>
             </div>
           </div>
         </div>
