@@ -934,10 +934,17 @@ def create_app(
             return None
         if not _SAFE_ID_PATTERN.fullmatch(body_person_id or ""):
             return None
-        candidate = (presets_location / f"{body_person_id}.glb").resolve()
-        if not candidate.is_relative_to(presets_location):
-            return None
-        return candidate if candidate.is_file() else None
+        exact = (presets_location / f"{body_person_id}.glb").resolve()
+        if exact.is_relative_to(presets_location) and exact.is_file():
+            return exact
+        # Support case-insensitive match on Linux (e.g., L-2 lowercase 'preset-s' -> 'preset-S.glb')
+        target_lower = f"{body_person_id.lower()}.glb"
+        for entry in sorted(presets_location.iterdir(), key=lambda p: p.name):
+            if entry.name.lower() == target_lower:
+                resolved = entry.resolve()
+                if resolved.is_relative_to(presets_location) and resolved.is_file():
+                    return resolved
+        return None
 
     @app.get("/v1/presets/bodies", dependencies=[Depends(require_auth)])
     def list_presets_bodies(kind: Literal["all", "standard", "personal"] = Query("all")):
@@ -1059,6 +1066,29 @@ def create_app(
             return JSONResponse(status_code=200 if existed else 201, content={"merchant": merchant})
         except ValueError as exc:
             raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.get("/v1/merchant/products", dependencies=[Depends(require_auth)])
+    def list_merchant_products_endpoint(
+        merchant_id: str | None = Query(default=None, min_length=1),
+        listing_status: Literal["draft", "published", "offline"] | None = Query(default=None),
+        slot: Literal["inner_top", "outerwear", "bottom"] | None = Query(default=None),
+        person_id: str | None = Query(default=None, min_length=1),
+    ):
+        conn = db.connect(db_location)
+        try:
+            items = db.list_merchant_products(
+                conn,
+                merchant_id=merchant_id,
+                listing_status=listing_status,
+                slot=slot,
+                person_id=person_id,
+            )
+            return {
+                "total": len(items),
+                "products": [_attach_product_url(item) for item in items],
+            }
         finally:
             conn.close()
 
