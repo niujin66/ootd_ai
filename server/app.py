@@ -7,12 +7,16 @@ explicitly mocked recommender (mode=mock — no AI claims here).
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import json
 import os
+import re
+import secrets
 import tempfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import db
 from capture_guide import (
@@ -24,6 +28,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fit_evaluator import evaluate_fit
 from importer import (
     MAX_UPLOAD_GLB_BYTES,
     PackageInvalidError,
@@ -51,6 +56,7 @@ from recommender import (
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.status import HTTP_307_TEMPORARY_REDIRECT
+from weather import resolve_weather_context
 
 SERVER_DIR = Path(__file__).resolve().parent
 REPO_DIR = SERVER_DIR.parent
@@ -68,12 +74,91 @@ def _default_jobs_root() -> Path:
     return Path(os.environ.get("OOTD_JOBS_ROOT") or str(REPO_DIR / "outputs" / "reconstruct-jobs"))
 
 
+def _default_presets_root() -> Path:
+    return Path(
+        os.environ.get("OOTD_BODY_PRESETS_ROOT") or str(REPO_DIR / "shared-models" / "body-presets")
+    )
+
+
+_SAFE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _check_safe_id(value: str, field_name: str) -> str:
+    cleaned = (value or "").strip()
+    if not _SAFE_ID_PATTERN.fullmatch(cleaned):
+        raise HTTPException(
+            422, f"{field_name} 须为 1–64 位字母、数字、下划线或短横线，且以字母或数字开头"
+        )
+    return cleaned
+
+
+class MerchantUpsertRequest(BaseModel):
+    merchant_id: str = Field(min_length=1, max_length=64)
+    shop_name: str = Field(min_length=1, max_length=120)
+    contact_hint: str = Field(default="", max_length=120)
+    status: Literal["active", "suspended"] = "active"
+
+
+class MerchantProductCreateRequest(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    merchant_id: str = Field(min_length=1, max_length=64)
+    person_id: str = Field(default="person-001", min_length=1, max_length=64)
+    catalog_version: str | None = Field(default=None, min_length=1, max_length=64)
+    asset_id: str = Field(min_length=1, max_length=64)
+    brand: str = Field(default="", max_length=80)
+    price_cents: int = Field(default=0, ge=0)
+    currency: str = Field(default="CNY", min_length=1, max_length=10)
+    fabric: str = Field(default="", max_length=200)
+    care_tip: str = Field(default="", max_length=300)
+    style_tip: str = Field(default="", max_length=300)
+    size_chart: dict[str, dict[str, float]] = Field(default_factory=dict)
+    listing_status: Literal["draft", "published", "offline"] = "draft"
+
+
+class MerchantProductPatchRequest(BaseModel):
+    brand: str | None = Field(default=None, max_length=80)
+    price_cents: int | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=1, max_length=10)
+    fabric: str | None = Field(default=None, max_length=200)
+    care_tip: str | None = Field(default=None, max_length=300)
+    style_tip: str | None = Field(default=None, max_length=300)
+    size_chart: dict[str, dict[str, float]] | None = None
+    listing_status: Literal["draft", "published", "offline"] | None = None
+
+
+class FitEvaluateRequest(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    body_measurements: dict[str, Any] | None = None
+    preset_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class RecommendationRequest(BaseModel):
     request_id: str = Field(min_length=1)
     person_id: str = Field(min_length=1)
     catalog_version: str = Field(min_length=1)
     scene: str = Field(min_length=1)
     preference: str = Field(min_length=1)
+    weather: dict[str, Any] | None = None
+    weather_city: str | None = Field(default=None, max_length=64)
+    user_key: str | None = Field(default=None, max_length=64)
+
+
+class UserPreferencesPutRequest(BaseModel):
+    preferred_colors: list[str] = Field(default_factory=list)
+    avoid_colors: list[str] = Field(default_factory=list)
+    preferred_styles: list[str] = Field(default_factory=list)
+    warm_sensitivity: Literal["cold", "normal", "hot"] = "normal"
+    liked_outfits: list[Any] = Field(default_factory=list)
+
+
+class OutfitShareCreateRequest(BaseModel):
+    person_id: str = Field(min_length=1, max_length=64)
+    catalog_version: str = Field(min_length=1, max_length=64)
+    garment_ids: list[str] = Field(min_length=1, max_length=12)
+    title: str = Field(default="", max_length=120)
+    reason: str = Field(default="", max_length=300)
+    weather_context: dict[str, Any] | None = None
+    ttl_hours: int = Field(default=168, ge=1, le=720)
 
 
 class CaptureGuideRequest(BaseModel):
@@ -204,8 +289,15 @@ def _row_field(row, key: str, default):
         return default
 
 
-def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | None, str, list[str]]:
-    """Deterministic demo behaviour reusing recommender slot/layer/tag rules."""
+def mock_recommend(
+    scene: str,
+    preference: str,
+    garments,
+    *,
+    weather_context: dict[str, Any] | None = None,
+    user_preferences: dict[str, Any] | None = None,
+) -> tuple[str, str | None, str, list[str], bool]:
+    """Deterministic demo behaviour reusing recommender slot/layer/tag/weather rules."""
     candidates = [
         {
             "asset_id": row["asset_id"],
@@ -215,18 +307,21 @@ def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | No
             "layer": int(_row_field(row, "layer", 1) or 1),
             "covers_slots": json.loads(_row_field(row, "covers_slots", "[]") or "[]"),
             "source": _row_field(row, "source", None),
+            "catalog_source": _row_field(row, "catalog_source", "personal"),
         }
         for row in garments
         if row["available"]
     ]
     if not candidates:
-        return "no_match", None, "当前版本没有可用衣物", []
+        return "no_match", None, "当前版本没有可用衣物", [], False
 
     resolved = enforce_deterministic_constraints(
         {"status": "no_match", "garment_id": None, "outfit_garment_ids": [], "reason": ""},
         scene=scene,
         preference=preference,
         candidates=candidates,
+        weather_context=weather_context,
+        user_preferences=user_preferences,
     )
     reason = resolved["reason"]
     if resolved["status"] == "ok" and "demo" not in reason:
@@ -236,6 +331,7 @@ def mock_recommend(scene: str, preference: str, garments) -> tuple[str, str | No
         resolved["garment_id"],
         reason,
         resolved.get("outfit_garment_ids") or [],
+        bool(resolved.get("reason_adjusted", False)),
     )
 
 
@@ -249,6 +345,7 @@ def create_app(
     capture_guide=None,
     jobs_root=None,
     reconstruct_runner=None,
+    presets_root=None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
@@ -259,6 +356,7 @@ def create_app(
     db_location = Path(db_path or _default_db_path())
     storage_root = Path(assets_root or _default_assets_root())
     jobs_location = Path(jobs_root or _default_jobs_root())
+    presets_location = Path(presets_root or _default_presets_root()).resolve()
     auth_token = token if token is not None else os.environ.get("OOTD_AUTH_TOKEN", "")
     minute_window: list[float] = []
 
@@ -279,7 +377,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=["*"],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-Id", "ngrok-skip-browser-warning"],
     )
 
@@ -320,7 +418,7 @@ def create_app(
         finally:
             conn.close()
 
-    def _build_catalog_payload(conn, person_id: str) -> dict:
+    def _build_catalog_payload(conn, person_id: str, source: str = "all") -> dict:
         version = db.get_current_version(conn, person_id)
         if version is None:
             raise HTTPException(404, f"人物不存在或未发布：{person_id}")
@@ -334,10 +432,14 @@ def create_app(
         )
         assets = []
         for row in rows:
+            cat_source = row["catalog_source"] if "catalog_source" in row.keys() else "personal"
+            if source != "all" and row["asset_type"] == "garment" and cat_source != source:
+                continue
             assets.append(
                 {
                     "asset_id": row["asset_id"],
                     "asset_type": row["asset_type"],
+                    "catalog_source": cat_source,
                     "display_name": row["display_name"],
                     "source": row["source"] or "",
                     "tags": json.loads(row["tags"]),
@@ -362,10 +464,13 @@ def create_app(
         }
 
     @app.get("/v1/catalog", dependencies=[Depends(require_auth)])
-    def catalog(person_id: str = Query(..., min_length=1)):
+    def catalog(
+        person_id: str = Query(..., min_length=1),
+        source: Literal["all", "personal", "merchant"] = Query("all"),
+    ):
         conn = db.connect(db_location)
         try:
-            return _build_catalog_payload(conn, person_id)
+            return _build_catalog_payload(conn, person_id, source=source)
         finally:
             conn.close()
 
@@ -378,6 +483,7 @@ def create_app(
         slot: Literal["inner_top", "outerwear", "bottom"] = Query("inner_top"),
         tags: str = Query(""),
         asset_id: str | None = Query(default=None),
+        catalog_source: Literal["personal", "merchant"] = Query("personal"),
     ):
         glb_bytes = await _read_bounded_body(request, MAX_UPLOAD_GLB_BYTES, "GLB 模型")
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
@@ -393,6 +499,7 @@ def create_app(
                 slot=slot,
                 tags=tag_list,
                 asset_id=asset_id,
+                catalog_source=catalog_source,
             )
             cat_payload = _build_catalog_payload(conn, meta["person_id"])
             return {**meta, "catalog": cat_payload}
@@ -467,15 +574,34 @@ def create_app(
                     "slot": row["slot"],
                     "layer": row["layer"],
                     "covers_slots": json.loads(row["covers_slots"]),
+                    "catalog_source": _row_field(row, "catalog_source", "personal"),
                 }
                 for row in garments
                 if row["available"]
             ]
 
+            user_prefs = (
+                db.get_user_preferences(conn, body.user_key.strip())
+                if body.user_key and body.user_key.strip()
+                else None
+            )
+            warm_sensitivity = (user_prefs or {}).get("warm_sensitivity") or "normal"
+            weather_context = resolve_weather_context(
+                weather=body.weather,
+                weather_city=body.weather_city,
+                warm_sensitivity=warm_sensitivity,
+            )
+            preferences_applied = user_prefs is not None
+
             mode = os.environ.get("OOTD_AI_MODE", "mock").lower()
+            reason_adjusted = False
             if mode == "mock":
-                status, garment_id, reason, outfit_garment_ids = mock_recommend(
-                    body.scene, body.preference, garments
+                status, garment_id, reason, outfit_garment_ids, reason_adjusted = mock_recommend(
+                    body.scene,
+                    body.preference,
+                    garments,
+                    weather_context=weather_context,
+                    user_preferences=user_prefs,
                 )
                 response_mode = "mock"
             elif mode == "ai":
@@ -486,7 +612,13 @@ def create_app(
                     check_daily_cap(conn, time.strftime("%Y-%m-%d"), daily_cap)
                     check_minute_cap(minute_window, time.time(), minute_cap)
                     started = time.perf_counter()
-                    call = engine.recommend(candidates, body.scene, body.preference)
+                    rec_params = inspect.signature(engine.recommend).parameters
+                    rec_kwargs: dict[str, Any] = {}
+                    if "weather_context" in rec_params:
+                        rec_kwargs["weather_context"] = weather_context
+                    if "user_preferences" in rec_params:
+                        rec_kwargs["user_preferences"] = user_prefs
+                    call = engine.recommend(candidates, body.scene, body.preference, **rec_kwargs)
                 except RecommenderTimeoutError as exc:
                     append_call_log(
                         _log_entry(
@@ -519,6 +651,7 @@ def create_app(
                 outfit_garment_ids = getattr(call, "outfit_garment_ids", None) or (
                     [garment_id] if garment_id else []
                 )
+                reason_adjusted = bool(getattr(call, "reason_adjusted", False))
                 response_mode = "ai"
                 append_call_log(
                     _log_entry(
@@ -537,8 +670,178 @@ def create_app(
                 "garment_id": garment_id,
                 "outfit_garment_ids": outfit_garment_ids,
                 "reason": reason,
+                "reason_adjusted": reason_adjusted,
+                "weather_context": weather_context,
+                "preferences_applied": preferences_applied,
                 "mode": response_mode,
             }
+        finally:
+            conn.close()
+
+    @app.get("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
+    def get_preferences_endpoint(user_key: str):
+        ukey = _check_safe_id(user_key, "user_key")
+        conn = db.connect(db_location)
+        try:
+            pref = db.get_user_preferences(conn, ukey)
+            if pref is None:
+                return {
+                    "preferences": {
+                        "user_key": ukey,
+                        "preferred_colors": [],
+                        "avoid_colors": [],
+                        "preferred_styles": [],
+                        "warm_sensitivity": "normal",
+                        "liked_outfits": [],
+                        "updated_at": None,
+                    }
+                }
+            return {"preferences": pref}
+        finally:
+            conn.close()
+
+    @app.put("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
+    def put_preferences_endpoint(user_key: str, body: UserPreferencesPutRequest):
+        ukey = _check_safe_id(user_key, "user_key")
+        conn = db.connect(db_location)
+        try:
+            pref = db.upsert_user_preferences(
+                conn,
+                user_key=ukey,
+                preferred_colors=body.preferred_colors,
+                avoid_colors=body.avoid_colors,
+                preferred_styles=body.preferred_styles,
+                warm_sensitivity=body.warm_sensitivity,
+                liked_outfits=body.liked_outfits,
+            )
+            return {"preferences": pref}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.delete("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
+    def delete_preferences_endpoint(user_key: str):
+        ukey = _check_safe_id(user_key, "user_key")
+        conn = db.connect(db_location)
+        try:
+            deleted = db.delete_user_preferences(conn, ukey)
+            return {"user_key": ukey, "deleted": deleted}
+        finally:
+            conn.close()
+
+    def _is_share_expired(expires_at: str) -> bool:
+        now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        return bool(expires_at and expires_at <= now_utc)
+
+    @app.post("/v1/share/outfits", dependencies=[Depends(require_auth)])
+    def create_outfit_share_endpoint(body: OutfitShareCreateRequest):
+        pid = _check_safe_id(body.person_id, "person_id")
+        ver_id = _check_safe_id(body.catalog_version, "catalog_version")
+        conn = db.connect(db_location)
+        try:
+            version = db.get_version(conn, pid, ver_id)
+            if version is None:
+                raise HTTPException(404, f"目录版本不存在：{pid}/{ver_id}")
+            assets_by_id = {
+                r["asset_id"]: r
+                for r in db.get_assets(conn, pid, ver_id)
+                if r["asset_type"] == "garment"
+            }
+            dedup_ids: list[str] = []
+            for raw_gid in body.garment_ids:
+                gid = _check_safe_id(raw_gid, "garment_id")
+                if gid not in assets_by_id:
+                    raise HTTPException(422, f"分享成衣不存在或非衣物资产：{gid}")
+                if gid not in dedup_ids:
+                    dedup_ids.append(gid)
+            share_id = secrets.token_hex(6)
+            share = db.create_outfit_share(
+                conn,
+                share_id=share_id,
+                person_id=pid,
+                catalog_version=ver_id,
+                garment_ids=dedup_ids,
+                title=body.title,
+                reason=body.reason,
+                weather_context=body.weather_context,
+                ttl_hours=body.ttl_hours,
+            )
+            return JSONResponse(
+                status_code=201,
+                content={
+                    "share_id": share["share_id"],
+                    "share_url": f"/share/{share['share_id']}",
+                    "api_url": f"/v1/share/{share['share_id']}",
+                    "expires_at": share["expires_at"],
+                },
+            )
+        finally:
+            conn.close()
+
+    # Public read-only share endpoints (NO auth required, strictly sanitized — NEVER exposes person-*.glb or body metrics)
+    @app.get("/v1/share/{share_id}")
+    def get_outfit_share_public(share_id: str):
+        sid = _check_safe_id(share_id, "share_id")
+        conn = db.connect(db_location)
+        try:
+            share = db.get_outfit_share(conn, sid)
+            if share is None or _is_share_expired(share["expires_at"]):
+                raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
+            rows = {
+                r["asset_id"]: r
+                for r in db.get_assets(conn, share["person_id"], share["catalog_version"])
+                if r["asset_type"] == "garment"
+            }
+            garments = []
+            for gid in share["garment_ids"]:
+                row = rows.get(gid)
+                if row is None:
+                    continue
+                garments.append(
+                    {
+                        "asset_id": gid,
+                        "display_name": row["display_name"],
+                        "slot": row["slot"],
+                        "layer": row["layer"],
+                        "tags": json.loads(row["tags"]),
+                        "catalog_source": _row_field(row, "catalog_source", "personal"),
+                        "asset_url": f"/v1/share/{sid}/assets/{gid}",
+                        "sha256": row["sha256"],
+                    }
+                )
+            return {
+                "share_id": sid,
+                "title": share["title"],
+                "reason": share["reason"],
+                "weather_context": share["weather_context"],
+                "garments": garments,
+                "created_at": share["created_at"],
+                "expires_at": share["expires_at"],
+            }
+        finally:
+            conn.close()
+
+    @app.get("/v1/share/{share_id}/assets/{asset_id}")
+    def get_outfit_share_garment_glb(share_id: str, asset_id: str):
+        sid = _check_safe_id(share_id, "share_id")
+        aid = _check_safe_id(asset_id, "asset_id")
+        conn = db.connect(db_location)
+        try:
+            share = db.get_outfit_share(conn, sid)
+            if share is None or _is_share_expired(share["expires_at"]):
+                raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
+            if aid not in share["garment_ids"]:
+                raise HTTPException(404, f"该分享不包含此资产：{aid}")
+            version = db.get_version(conn, share["person_id"], share["catalog_version"])
+            row = db.get_asset(conn, share["person_id"], share["catalog_version"], aid)
+            if version is None or row is None or row["asset_type"] != "garment":
+                raise HTTPException(404, f"分享成衣文件不存在：{aid}")
+            base_dir = Path(version["storage_dir"]).resolve()
+            path = (base_dir / row["relative_file"]).resolve()
+            if not path.is_relative_to(base_dir) or not path.is_file():
+                raise HTTPException(404, f"分享成衣文件缺失：{aid}")
+            return FileResponse(path, media_type="model/gltf-binary")
         finally:
             conn.close()
 
@@ -617,6 +920,289 @@ def create_app(
                 "guide": guide,
                 "mode": response_mode,
             }
+        finally:
+            conn.close()
+
+    def _attach_product_url(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **item,
+            "asset_url": f"/v1/assets/{item['person_id']}/{item['catalog_version']}/{item['asset_id']}",
+        }
+
+    def _resolve_preset_glb(body_person_id: str) -> Path | None:
+        if not presets_location.is_dir():
+            return None
+        if not _SAFE_ID_PATTERN.fullmatch(body_person_id or ""):
+            return None
+        exact = (presets_location / f"{body_person_id}.glb").resolve()
+        if exact.is_relative_to(presets_location) and exact.is_file():
+            return exact
+        # Support case-insensitive match on Linux (e.g., L-2 lowercase 'preset-s' -> 'preset-S.glb')
+        target_lower = f"{body_person_id.lower()}.glb"
+        for entry in sorted(presets_location.iterdir(), key=lambda p: p.name):
+            if entry.name.lower() == target_lower:
+                resolved = entry.resolve()
+                if resolved.is_relative_to(presets_location) and resolved.is_file():
+                    return resolved
+        return None
+
+    @app.get("/v1/presets/bodies", dependencies=[Depends(require_auth)])
+    def list_presets_bodies(kind: Literal["all", "standard", "personal"] = Query("all")):
+        conn = db.connect(db_location)
+        try:
+            preset_kind = None if kind == "all" else kind
+            rows = db.list_body_presets(conn, preset_kind=preset_kind)
+            out = []
+            for row in rows:
+                body_pid = row["body_person_id"]
+                ver = db.get_current_version(conn, body_pid)
+                person_asset = (
+                    db.get_asset(conn, body_pid, ver["catalog_version"], body_pid)
+                    if ver is not None
+                    else None
+                )
+                asset_url = None
+                sha256 = None
+                asset_available = False
+                if ver is not None and person_asset is not None:
+                    asset_url = f"/v1/assets/{body_pid}/{ver['catalog_version']}/{body_pid}"
+                    sha256 = person_asset["sha256"]
+                    asset_available = True
+                else:
+                    preset_file = _resolve_preset_glb(body_pid)
+                    if preset_file is not None:
+                        asset_url = f"/v1/presets/bodies/{row['preset_id']}/asset"
+                        sha256 = hashlib.sha256(preset_file.read_bytes()).hexdigest()
+                        asset_available = True
+                out.append(
+                    {
+                        **row,
+                        "body_asset_url": asset_url,
+                        "asset_available": asset_available,
+                        "sha256": sha256,
+                    }
+                )
+            return {"presets": out}
+        finally:
+            conn.close()
+
+    @app.get("/v1/presets/bodies/{preset_id}/asset", dependencies=[Depends(require_auth)])
+    def preset_body_asset(preset_id: str):
+        pid = _check_safe_id(preset_id, "preset_id")
+        conn = db.connect(db_location)
+        try:
+            row = db.get_body_preset(conn, pid)
+            if row is None:
+                raise HTTPException(404, f"体型预设不存在：{pid}")
+            preset_file = _resolve_preset_glb(row["body_person_id"])
+            if preset_file is None:
+                raise HTTPException(404, f"体型预设模型文件缺失：{pid}")
+            return FileResponse(preset_file, media_type="model/gltf-binary")
+        finally:
+            conn.close()
+
+    @app.get("/v1/store/products", dependencies=[Depends(require_auth)])
+    def store_products(
+        slot: Literal["inner_top", "outerwear", "bottom"] | None = Query(default=None),
+        style: str | None = Query(default=None, min_length=1),
+        q: str | None = Query(default=None, min_length=1),
+        min_price_cents: int | None = Query(default=None, ge=0),
+        max_price_cents: int | None = Query(default=None, ge=0),
+        merchant_id: str | None = Query(default=None, min_length=1),
+        person_id: str | None = Query(default=None, min_length=1),
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ):
+        if min_price_cents is not None and max_price_cents is not None and min_price_cents > max_price_cents:
+            raise HTTPException(422, "min_price_cents 不能大于 max_price_cents")
+        conn = db.connect(db_location)
+        try:
+            items, total = db.search_store_products(
+                conn,
+                slot=slot,
+                style=style,
+                keyword=q,
+                min_price_cents=min_price_cents,
+                max_price_cents=max_price_cents,
+                merchant_id=merchant_id,
+                person_id=person_id,
+                limit=limit,
+                offset=offset,
+            )
+            return {
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "products": [_attach_product_url(item) for item in items],
+            }
+        finally:
+            conn.close()
+
+    @app.post("/v1/store/products/{product_id}/tryon", dependencies=[Depends(require_auth)])
+    def record_product_tryon(product_id: str):
+        pid = _check_safe_id(product_id, "product_id")
+        conn = db.connect(db_location)
+        try:
+            count = db.increment_product_tryon_count(conn, pid)
+            if count is None:
+                raise HTTPException(404, f"已上架商品不存在：{pid}")
+            return {"product_id": pid, "tryon_count": count}
+        finally:
+            conn.close()
+
+    @app.post("/v1/merchants", dependencies=[Depends(require_auth)])
+    def upsert_merchant_endpoint(body: MerchantUpsertRequest):
+        mid = _check_safe_id(body.merchant_id, "merchant_id")
+        conn = db.connect(db_location)
+        try:
+            existed = db.get_merchant(conn, mid) is not None
+            merchant = db.upsert_merchant(
+                conn,
+                merchant_id=mid,
+                shop_name=body.shop_name,
+                contact_hint=body.contact_hint,
+                status=body.status,
+            )
+            return JSONResponse(status_code=200 if existed else 201, content={"merchant": merchant})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.get("/v1/merchant/products", dependencies=[Depends(require_auth)])
+    def list_merchant_products_endpoint(
+        merchant_id: str | None = Query(default=None, min_length=1),
+        listing_status: Literal["draft", "published", "offline"] | None = Query(default=None),
+        slot: Literal["inner_top", "outerwear", "bottom"] | None = Query(default=None),
+        person_id: str | None = Query(default=None, min_length=1),
+    ):
+        conn = db.connect(db_location)
+        try:
+            items = db.list_merchant_products(
+                conn,
+                merchant_id=merchant_id,
+                listing_status=listing_status,
+                slot=slot,
+                person_id=person_id,
+            )
+            return {
+                "total": len(items),
+                "products": [_attach_product_url(item) for item in items],
+            }
+        finally:
+            conn.close()
+
+    @app.post("/v1/merchant/products", dependencies=[Depends(require_auth)])
+    def create_merchant_product(body: MerchantProductCreateRequest):
+        product_id = _check_safe_id(body.product_id, "product_id")
+        merchant_id = _check_safe_id(body.merchant_id, "merchant_id")
+        person_id = _check_safe_id(body.person_id, "person_id")
+        asset_id = _check_safe_id(body.asset_id, "asset_id")
+        conn = db.connect(db_location)
+        try:
+            if db.get_merchant(conn, merchant_id) is None:
+                raise HTTPException(404, f"商家不存在：{merchant_id}，请先创建店铺")
+            if db.get_merchant_product(conn, product_id) is not None:
+                raise HTTPException(409, f"商品编号已存在：{product_id}")
+            cat_ver = body.catalog_version
+            if cat_ver is None:
+                cur = db.get_current_version(conn, person_id)
+                if cur is None:
+                    raise HTTPException(404, f"人物目录不存在：{person_id}")
+                cat_ver = cur["catalog_version"]
+            else:
+                cat_ver = _check_safe_id(cat_ver, "catalog_version")
+            item = db.upsert_merchant_product(
+                conn,
+                product_id=product_id,
+                merchant_id=merchant_id,
+                person_id=person_id,
+                catalog_version=cat_ver,
+                asset_id=asset_id,
+                brand=body.brand,
+                price_cents=body.price_cents,
+                currency=body.currency,
+                fabric=body.fabric,
+                care_tip=body.care_tip,
+                style_tip=body.style_tip,
+                size_chart=body.size_chart,
+                listing_status=body.listing_status,
+            )
+            return JSONResponse(status_code=201, content={"product": _attach_product_url(item)})
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.patch("/v1/merchant/products/{product_id}", dependencies=[Depends(require_auth)])
+    def patch_merchant_product(product_id: str, body: MerchantProductPatchRequest):
+        pid = _check_safe_id(product_id, "product_id")
+        fields_set = body.model_fields_set
+        updates: dict[str, Any] = {k: getattr(body, k) for k in fields_set}
+        conn = db.connect(db_location)
+        try:
+            updated = db.update_merchant_product(conn, pid, **updates)
+            if updated is None:
+                raise HTTPException(404, f"商品不存在：{pid}")
+            return {"product": _attach_product_url(updated)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.get("/v1/merchant/overview", dependencies=[Depends(require_auth)])
+    def merchant_overview(merchant_id: str | None = Query(default=None, min_length=1)):
+        conn = db.connect(db_location)
+        try:
+            overview = db.get_merchant_overview(conn, merchant_id=merchant_id)
+            jobs = recon_manager.list_jobs(limit=100)
+            pending_jobs = sum(1 for j in jobs if j.get("status") in ("queued", "running"))
+            overview["pending_recon_jobs"] = pending_jobs
+            return overview
+        finally:
+            conn.close()
+
+    @app.post("/v1/fit/evaluate", dependencies=[Depends(require_auth)])
+    def fit_evaluate(body: FitEvaluateRequest):
+        pid = _check_safe_id(body.product_id, "product_id")
+        conn = db.connect(db_location)
+        try:
+            product = db.get_merchant_product(conn, pid)
+            if product is None:
+                raise HTTPException(404, f"商品不存在：{pid}")
+
+            body_meas = body.body_measurements
+            used_preset_id = None
+            if body_meas is None and body.preset_id:
+                preset_id = _check_safe_id(body.preset_id, "preset_id")
+                preset = db.get_body_preset(conn, preset_id)
+                if preset is None:
+                    raise HTTPException(404, f"体型预设不存在：{preset_id}")
+                used_preset_id = preset_id
+                body_meas = {
+                    "height_cm": preset["height_cm"],
+                    "weight_kg": preset["weight_kg"],
+                    "chest_cm": preset["chest_cm"],
+                    "waist_cm": preset["waist_cm"],
+                    "hip_cm": preset["hip_cm"],
+                    "shoulder_cm": preset["shoulder_cm"],
+                }
+
+            result = evaluate_fit(
+                product_id=pid,
+                slot=product["slot"],
+                size_chart=product["size_chart"],
+                body_measurements=body_meas,
+                tags=product.get("tags") or [],
+                display_name=product.get("display_name") or "",
+            )
+            if used_preset_id is not None:
+                result["preset_id"] = used_preset_id
+            return result
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
         finally:
             conn.close()
 
