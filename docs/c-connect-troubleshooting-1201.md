@@ -80,15 +80,15 @@ ootd.apiToken=replace-with-your-team-token
 - 公开探活：`GET /v1/health`；带 token：`GET /v1/catalog?person_id=person-001`
 - 自测：
   ```bash
-  curl https://evasion-cardiac-eligible.ngrok-free.dev/v1/health
-  curl -H "Authorization: Bearer ootd-team-2026-C" \
-       "https://evasion-cardiac-eligible.ngrok-free.dev/v1/catalog?person_id=person-001"
+  curl https://<your-shared-backend-host>/v1/health
+  curl -H "Authorization: Bearer <OOTD_AUTH_TOKEN>" \
+       "https://<your-shared-backend-host>/v1/catalog?person_id=person-001"
   ```
 - App 用 okhttp 请求，不受 ngrok 浏览器警告页影响；用浏览器直接打开才需要 `ngrok-skip-browser-warning` 头或换 UA。
 
 ## 6. 注意事项
 - `android/local.properties` 含内网/令牌信息，**已被 gitignore，不要提交、不要塞进仓库或截图外发**。
-- `ootd-team-2026-C` 是对外访问令牌（能消耗后端 AI 额度），曾在公开 issue #19 贴过；仓库是 public，注意仅作共享测试用途。
+- 团队共享访问令牌（`OOTD_AUTH_TOKEN`）可消耗后端 AI 额度，切勿写入公开文档、脚本或源码提交，仅通过私下渠道同步用于联调。
 - 后端 AI 走腾讯混元 Hy4-flash（`OOTD_AI_MODE=ai`），断网/额度用尽时推荐与补拍会降级（503）。
 
 ---

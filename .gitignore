@@ -1,16 +1,22 @@
-# 本地采集、模型和实验输出
+# 本地采集、模型、工作区和实验输出
 /local-data/
 /weights/
 /outputs/
+/_work/
+/android_backup_*/
+/competition/_fill/
 /android/app/src/main/assets/local-demo/
 
-# 环境变量及 Android 签名
+# 环境变量、本地启动脚本及 Android 签名
 .env
 .env.*
 !.env.example
 local.properties
 *.jks
 *.keystore
+*.bak
+/启动后端服务.bat
+/服务与脚本说明.md
 
 # Web 前端依赖与构建产物
 web/node_modules/
