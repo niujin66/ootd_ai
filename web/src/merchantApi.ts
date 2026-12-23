@@ -93,15 +93,20 @@ export interface StoreProductQuery {
   style?: string;
   minPriceCents?: number;
   maxPriceCents?: number;
+  merchantId?: string;
+  personId?: string;
   q?: string;
 }
 
 export interface MerchantOverview {
+  merchant_id?: string | null;
+  merchants_count?: number;
   total_products: number;
   published_products: number;
   draft_products: number;
   offline_products: number;
   total_tryon_count: number;
+  pending_recon_jobs?: number;
   pending_jobs?: number;
   by_slot?: Record<string, number>;
 }
@@ -232,6 +237,8 @@ export async function fetchStoreProducts(
   if (query.style) params.set("style", query.style);
   if (typeof query.minPriceCents === "number") params.set("min_price_cents", String(query.minPriceCents));
   if (typeof query.maxPriceCents === "number") params.set("max_price_cents", String(query.maxPriceCents));
+  if (query.merchantId && query.merchantId.trim()) params.set("merchant_id", query.merchantId.trim());
+  if (query.personId && query.personId.trim()) params.set("person_id", query.personId.trim());
   if (query.q && query.q.trim()) params.set("q", query.q.trim());
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/store/products${qs}`, {
@@ -271,7 +278,8 @@ export async function upsertMerchant(
     },
     body: JSON.stringify(input),
   });
-  return readJsonOrThrow<MerchantRecord>(res, "保存商家店铺失败");
+  const data = await readJsonOrThrow<MerchantRecord | { merchant?: MerchantRecord }>(res, "保存商家店铺失败");
+  return (data as { merchant?: MerchantRecord }).merchant ?? (data as MerchantRecord);
 }
 
 /** POST /v1/merchant/products */
@@ -287,7 +295,8 @@ export async function createMerchantProduct(
     },
     body: JSON.stringify(input),
   });
-  return readJsonOrThrow<MerchantProduct>(res, "创建商家商品失败");
+  const data = await readJsonOrThrow<MerchantProduct | { product?: MerchantProduct }>(res, "创建商家商品失败");
+  return (data as { product?: MerchantProduct }).product ?? (data as MerchantProduct);
 }
 
 /** PATCH /v1/merchant/products/{product_id} */
@@ -307,18 +316,27 @@ export async function patchMerchantProduct(
       body: JSON.stringify(patch),
     },
   );
-  return readJsonOrThrow<MerchantProduct>(res, "更新商品状态失败");
+  const data = await readJsonOrThrow<MerchantProduct | { product?: MerchantProduct }>(res, "更新商品状态失败");
+  return (data as { product?: MerchantProduct }).product ?? (data as MerchantProduct);
 }
 
 /** GET /v1/merchant/overview */
 export async function fetchMerchantOverview(
   baseUrl: string,
   token: string,
+  merchantId?: string,
 ): Promise<MerchantOverview> {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchant/overview`, {
+  const qs = merchantId && merchantId.trim()
+    ? `?merchant_id=${encodeURIComponent(merchantId.trim())}`
+    : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchant/overview${qs}`, {
     headers: buildHeaders(token),
   });
-  return readJsonOrThrow<MerchantOverview>(res, "获取商家概览失败");
+  const data = await readJsonOrThrow<MerchantOverview>(res, "获取商家概览失败");
+  return {
+    ...data,
+    pending_jobs: data.pending_recon_jobs ?? data.pending_jobs ?? 0,
+  };
 }
 
 /** POST /v1/fit/evaluate */
