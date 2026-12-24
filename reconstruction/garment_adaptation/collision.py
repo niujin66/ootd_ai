@@ -87,6 +87,100 @@ def _outer_surface_mask(vertices: np.ndarray, normals: np.ndarray, body_center_x
     return (~valid) | (dots > -0.10) | (np.abs(normals[:, 1]) > 0.65)
 
 
+def extract_exterior_surface(
+    vertices: np.ndarray,
+    normals: np.ndarray,
+    body_center_xz: np.ndarray,
+    *,
+    min_keep_ratio: float = 0.20,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Filter double-sided thickness shells to outward-facing exterior vertices only.
+
+    Prevents inward-facing inner-lining vertices from inverting signed-distance signs
+    inside the inner-layer KD-tree. Falls back to all vertices if filtering keeps
+    fewer than ``min_keep_ratio`` of the mesh.
+    """
+    pts = np.asarray(vertices, dtype=np.float64)
+    nrm = np.asarray(normals, dtype=np.float64)
+    if len(pts) == 0:
+        return pts, nrm, np.zeros(0, dtype=bool)
+    mask = _outer_surface_mask(pts, nrm, body_center_xz)
+    if int(mask.sum()) < max(1, int(len(pts) * min_keep_ratio)):
+        return pts, nrm, np.ones(len(pts), dtype=bool)
+    return pts[mask], nrm[mask], mask
+
+
+def measure_layered_interference(
+    outer_pts: np.ndarray,
+    outer_normals: np.ndarray,
+    inner_pts: np.ndarray,
+    inner_normals: np.ndarray,
+    *,
+    body_center_xz: np.ndarray | None = None,
+) -> dict[str, float | int]:
+    """Measure both legacy all-vertex and V2.2 exterior-filtered bidirectional layer metrics."""
+    if len(outer_pts) == 0 or len(inner_pts) == 0:
+        return {
+            "legacy_outer_vs_inner_all_rate": 0.0,
+            "ext_outer_vs_inner_clip_rate": 0.0,
+            "ext_outer_vs_inner_min_sd_mm": 0.0,
+            "ext_outer_vs_inner_pen_count": 0,
+            "ext_inner_outside_outer_rate": 0.0,
+            "ext_inner_outside_outer_count": 0,
+            "ext_inner_max_protrude_mm": 0.0,
+            "ext_inner_p95_protrude_mm": 0.0,
+            "inner_ext_fraction": 0.0,
+            "outer_ext_fraction": 0.0,
+        }
+    o_pts = np.asarray(outer_pts, dtype=np.float64)
+    o_nrm = np.asarray(outer_normals, dtype=np.float64)
+    i_pts = np.asarray(inner_pts, dtype=np.float64)
+    i_nrm = np.asarray(inner_normals, dtype=np.float64)
+    center_xz = (
+        np.asarray(body_center_xz, dtype=np.float64)
+        if body_center_xz is not None
+        else np.array([float(i_pts[:, 0].mean()), float(i_pts[:, 2].mean())], dtype=np.float64)
+    )
+    legacy = measure_signed_distance_metrics(o_pts, o_nrm, i_pts, i_nrm, body_center_xz=center_xz)
+    i_ext_pts, i_ext_nrm, i_ext_mask = extract_exterior_surface(i_pts, i_nrm, center_xz)
+    o_ext_pts, o_ext_nrm, o_ext_mask = extract_exterior_surface(o_pts, o_nrm, center_xz)
+
+    i_tree = _NearestNeighborIndex(i_ext_pts)
+    sd_oi, _ = _signed_distance_and_normals(o_ext_pts, i_tree, i_ext_pts, i_ext_nrm)
+    oi_pen = sd_oi < 0.0
+
+    # Reverse check restricted to inner exterior vertices vertically covered by outer
+    oy_lo, oy_hi = float(o_ext_pts[:, 1].min()), float(o_ext_pts[:, 1].max())
+    i_overlap = (i_ext_pts[:, 1] >= oy_lo + 0.015) & (i_ext_pts[:, 1] <= oy_hi - 0.025)
+    i_chk = i_ext_pts[i_overlap]
+    if len(i_chk) > 0:
+        o_tree = _NearestNeighborIndex(o_ext_pts)
+        sd_io, _ = _signed_distance_and_normals(i_chk, o_tree, o_ext_pts, o_ext_nrm)
+        io_out = sd_io > 0.0
+        io_rate = round(float(io_out.mean()), 4)
+        io_cnt = int(io_out.sum())
+        io_max_mm = round(float(sd_io[io_out].max() * 1000.0), 2) if np.any(io_out) else 0.0
+        io_p95_mm = round(float(np.percentile(sd_io[io_out], 95) * 1000.0), 2) if np.any(io_out) else 0.0
+    else:
+        io_rate = 0.0
+        io_cnt = 0
+        io_max_mm = 0.0
+        io_p95_mm = 0.0
+
+    return {
+        "legacy_outer_vs_inner_all_rate": float(legacy.outer_surface_visible_clip_rate),
+        "ext_outer_vs_inner_clip_rate": round(float(oi_pen.mean()), 4),
+        "ext_outer_vs_inner_min_sd_mm": round(float(sd_oi.min() * 1000.0), 2) if len(sd_oi) else 0.0,
+        "ext_outer_vs_inner_pen_count": int(oi_pen.sum()),
+        "ext_inner_outside_outer_rate": io_rate,
+        "ext_inner_outside_outer_count": io_cnt,
+        "ext_inner_max_protrude_mm": io_max_mm,
+        "ext_inner_p95_protrude_mm": io_p95_mm,
+        "inner_ext_fraction": round(float(i_ext_mask.mean()), 4),
+        "outer_ext_fraction": round(float(o_ext_mask.mean()), 4),
+    }
+
+
 def _signed_distance_and_normals(
     garment_pts: np.ndarray,
     ref_tree: _NearestNeighborIndex,
@@ -178,26 +272,29 @@ def detect_and_resolve_collisions(
 
     outer_mask = _outer_surface_mask(pts, g_nrm, center_xz) if only_outer_surface else np.ones(len(pts), dtype=bool)
     body_tree = _NearestNeighborIndex(body_pts)
-    inner_tree = (
-        _NearestNeighborIndex(inner_garment_pts)
-        if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0
-        else None
-    )
+    inner_ext_pts = inner_ext_nrm = None
+    inner_tree = None
+    if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
+        # Filter double-sided inner-layer lining vertices before building inner KD-tree
+        inner_ext_pts, inner_ext_nrm, _ = extract_exterior_surface(
+            inner_garment_pts, inner_garment_normals, center_xz
+        )
+        inner_tree = _NearestNeighborIndex(inner_ext_pts)
 
     orig = pts.copy()
     iters_run = 0
     for _ in range(max(1, max_iters)):
         moved_any = False
         sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
-        hit = outer_mask & (sd < clearance_m) & (sd > -0.06)
+        hit = outer_mask & (sd < clearance_m) & (sd > -0.08)
         if np.any(hit):
             push = np.clip(damping * (clearance_m - sd[hit]), 0.0, max_step_m)[:, None]
             pts[hit] += push * nn_nrm[hit]
             moved_any = True
 
-        if inner_tree is not None and inner_garment_pts is not None and inner_garment_normals is not None:
-            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_garment_pts, inner_garment_normals)
-            ihit = outer_mask & (isd < inner_clearance_m) & (isd > -0.05)
+        if inner_tree is not None and inner_ext_pts is not None and inner_ext_nrm is not None:
+            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_ext_pts, inner_ext_nrm)
+            ihit = outer_mask & (isd < inner_clearance_m) & (isd > -0.06)
             if np.any(ihit):
                 ipush = np.clip(damping * (inner_clearance_m - isd[ihit]), 0.0, max_step_m)[:, None]
                 pts[ihit] += ipush * inrm[ihit]
@@ -238,23 +335,25 @@ def resolve_residual_collisions(
     center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
     outer_mask = _outer_surface_mask(pts, g_nrm, center_xz)
     body_tree = _NearestNeighborIndex(body_pts)
-    inner_tree = (
-        _NearestNeighborIndex(inner_garment_pts)
-        if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0
-        else None
-    )
+    inner_ext_pts = inner_ext_nrm = None
+    inner_tree = None
+    if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
+        inner_ext_pts, inner_ext_nrm, _ = extract_exterior_surface(
+            inner_garment_pts, inner_garment_normals, center_xz
+        )
+        inner_tree = _NearestNeighborIndex(inner_ext_pts)
     orig = pts.copy()
     for _ in range(max_iters):
         moved = False
         sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
-        hit = outer_mask & (sd < clearance_m) & (sd > -0.05)
+        hit = outer_mask & (sd < clearance_m) & (sd > -0.06)
         if np.any(hit):
             push = np.clip(0.58 * (clearance_m - sd[hit]), 0.0, max_step_m)[:, None]
             pts[hit] += push * nn_nrm[hit]
             moved = True
-        if inner_tree is not None and inner_garment_pts is not None and inner_garment_normals is not None:
-            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_garment_pts, inner_garment_normals)
-            ihit = outer_mask & (isd < 0.002) & (isd > -0.04)
+        if inner_tree is not None and inner_ext_pts is not None and inner_ext_nrm is not None:
+            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_ext_pts, inner_ext_nrm)
+            ihit = outer_mask & (isd < 0.002) & (isd > -0.05)
             if np.any(ihit):
                 ipush = np.clip(0.55 * (0.002 - isd[ihit]), 0.0, max_step_m)[:, None]
                 pts[ihit] += ipush * inrm[ihit]

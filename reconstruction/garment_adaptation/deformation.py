@@ -12,6 +12,30 @@ from .regions import BodyCrossSections
 
 MIN_REGION_SCALE = 0.78
 MAX_REGION_SCALE = 1.32
+BASE_BODY_HEIGHT_M = 1.6834  # Exact reference height of base garment author body (person-001)
+MIN_VERTICAL_SHIFT_M = -0.10
+MAX_VERTICAL_SHIFT_M = 0.16
+
+
+def compute_vertical_anchor_shift(
+    y_anchor_orig: float,
+    body_bounds_yup: tuple[np.ndarray, np.ndarray],
+    *,
+    base_body_height_m: float = BASE_BODY_HEIGHT_M,
+) -> float:
+    """Compute bounded anatomical vertical shift so garments follow target body height.
+
+    Maps the garment's authored top anchor proportionally from ``base_body_height_m``
+    into the target body's ``[body_min_y, body_max_y]`` range (zero SKU hardcoding).
+    """
+    b_min = np.asarray(body_bounds_yup[0], dtype=np.float64)
+    b_max = np.asarray(body_bounds_yup[1], dtype=np.float64)
+    body_min_y = float(b_min[1])
+    body_h = max(float(b_max[1] - body_min_y), 0.5)
+    base_h = max(float(base_body_height_m), 0.5)
+    y_anchor_target = body_min_y + (float(y_anchor_orig) / base_h) * body_h
+    shift = y_anchor_target - float(y_anchor_orig)
+    return float(np.clip(shift, MIN_VERTICAL_SHIFT_M, MAX_VERTICAL_SHIFT_M))
 
 _BASE_BODY = {
     "height_cm": 168.0,
@@ -203,6 +227,7 @@ def apply_regional_deformation(
     body_bounds_yup: tuple[np.ndarray, np.ndarray],
     *,
     cross_sections: BodyCrossSections | None = None,
+    align_vertical_anchor: bool = False,
 ) -> np.ndarray:
     """Apply smooth Linear Blend regional transforms in local torso coordinates C(y)."""
     pts = np.asarray(vertices_yup, dtype=np.float64)
@@ -213,10 +238,13 @@ def apply_regional_deformation(
     b_max = np.asarray(body_bounds_yup[1], dtype=np.float64)
     global_cx = 0.5 * float(b_min[0] + b_max[0])
     global_cz = 0.5 * float(b_min[2] + b_max[2])
-    y_anchor = float(pts[:, 1].max())
+    y_anchor_orig = float(pts[:, 1].max())
+    y_shift = compute_vertical_anchor_shift(y_anchor_orig, body_bounds_yup) if align_vertical_anchor else 0.0
+    y_anchor = y_anchor_orig + y_shift
+    y_sample = pts[:, 1] + y_shift
 
     if cross_sections is not None:
-        local_cx, local_cz, _, _ = cross_sections.eval_at(pts[:, 1])
+        local_cx, local_cz, _, _ = cross_sections.eval_at(y_sample)
         # Blend gently with global axis so sleeves & collar don't shear vertically
         cx = 0.65 * local_cx + 0.35 * global_cx
         cz = 0.65 * local_cz + 0.35 * global_cz
@@ -234,6 +262,6 @@ def apply_regional_deformation(
     per_vertex_scale = region_weights @ scale_matrix  # [N, 3]
     out = np.empty_like(pts)
     out[:, 0] = cx + (pts[:, 0] - cx) * per_vertex_scale[:, 0]
-    out[:, 1] = y_anchor + (pts[:, 1] - y_anchor) * per_vertex_scale[:, 1]
+    out[:, 1] = y_anchor + (pts[:, 1] - y_anchor_orig) * per_vertex_scale[:, 1]
     out[:, 2] = cz + (pts[:, 2] - cz) * per_vertex_scale[:, 2]
     return out
