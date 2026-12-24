@@ -90,12 +90,13 @@
     {
       "asset_id": "bottom-001",
       "relative_file": "bottom-001.glb",
-      "size_bytes": 1822256,
-      "sha256": "cddad9217de085c646cffaf5a544140b2ac659a5ec333c4daa05fe4128b367b4",
+      "size_bytes": 2037536,
+      "sha256": "86818e80cec8da58c924538fedcb53c6680dac23cd0edf4de218253d02c9773e",
       "vertex_count": 17917,
       "triangle_count": 22519,
       "extensions_used": [],
       "attributes": [
+        "NORMAL",
         "POSITION",
         "TEXCOORD_0"
       ]
@@ -103,12 +104,13 @@
     {
       "asset_id": "bottom-002",
       "relative_file": "bottom-002.glb",
-      "size_bytes": 1725596,
-      "sha256": "b9961dd5fd41d5413c7ee08b791488e3dcfc46f5d1e9bc8d9e388aa1fae8420e",
+      "size_bytes": 2007648,
+      "sha256": "f8f452cc76559079eb8c2cc63c5f28577637d4ec16a3aa7f63faf12aa07ada47",
       "vertex_count": 23481,
       "triangle_count": 22524,
       "extensions_used": [],
       "attributes": [
+        "NORMAL",
         "POSITION",
         "TEXCOORD_0"
       ]
@@ -128,6 +130,7 @@
       ]
     }
   ],
-  "content_digest": "6b513c7eb36747c4e677f86e80a8e7074d35281eaef8c69e0a58295a2c0c5325",
-  "total_bytes": 21563396
+  "content_digest": "cef7c379e2b120d99671d96740bc9850b27349ff5acb114c79ab2a2ebb8946dc",
+  "total_bytes": 22060728,
+  "notes": "2026-12-24 修复：bottom-001/002 重新导出时丢失 NORMAL，已按位置焊接累加补回（缝合组法线差 0.0000，单位长度）"
 }

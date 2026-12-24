@@ -76,3 +76,22 @@ python reconstruction/pack_ecommerce_8sku.py <base_pkg> <new_dir> <out>  # 组 8
 python server/tools/export_glb_guard.py check <out>
 python server/validate_asset_package.py <out> --expected-garments 8
 ```
+
+## 七、2026-12-24 修复：bottom-001/002 补回 NORMAL
+
+C 岗在 12/24 的联调检查里发现：8 件包重新导出时，`bottom-001` 与 `bottom-002` 丢了 `NORMAL`（只剩 `POSITION / TEXCOORD_0`），在 Filament 上会失去立体光影。
+
+**修复**：用 `reconstruction/glb_optimize.py add-normals` 补算——
+
+- 按 **3D 位置焊接分组**累加面法线再回填，保证 UV 接缝两侧法线一致（实测缝合组内法线最大差 **0.0000**）；
+- 单位长度（`|n| = 1.000`），自动定向（平均朝外 dot ≈ 0.42，其余为内衬与腿内侧）；
+- `unusedBV` 仍为 `0.00 KiB`，`extensionsUsed` 为空。
+
+| 资产 | 体积 | 属性 |
+|---|---|---|
+| `bottom-001` | 1,822,256 → **2,037,536 B** | `POSITION / TEXCOORD_0 / NORMAL` |
+| `bottom-002` | 1,725,596 → **2,007,648 B** | `POSITION / TEXCOORD_0 / NORMAL` |
+
+包 `content_digest` 更新为 `cef7c379e2b120d9…`，总量 21.04 MiB，`export_glb_guard` 9/9 clean、`validate --expected-garments 8` 通过。
+
+> 验证边界：**Blender 渲染看不出差别**（导入时 Blender 会自行重算法线），这条缺陷只出现在依赖 GLB 属性做着色的运行时（Filament）。所以最终要用真机确认，A 侧能保证的是"属性存在、方向正确、接缝一致、单位长度"。
