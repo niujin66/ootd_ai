@@ -29,8 +29,34 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from dataclasses import dataclass
 from fit_evaluator import evaluate_fit
-from garment_fit_service import adapt_and_cache
+from garment_fit_service import (
+    adapt_and_cache,
+    check_cache_entry_access,
+    resolve_cached_adapted_glb,
+)
+
+
+@dataclass(frozen=True)
+class PrincipalContext:
+    """Trusted server-side identity context resolved via static token map or dev mode.
+
+    NOTE: Static token mapping is NOT asymmetric cryptographic signature verification.
+    """
+
+    role: str  # "admin" | "merchant" | "consumer" | "dev"
+    principal_id: str
+    merchant_id: str | None = None
+    auth_mode: str = "dev_open"  # "principal_token_map" | "dev_shared_token" | "dev_open"
+
+    @property
+    def cache_scope(self) -> str:
+        if self.auth_mode != "principal_token_map" or self.role == "admin":
+            return "public"
+        if self.role == "merchant" and self.merchant_id:
+            return f"merchant:{self.merchant_id}"
+        return f"user:{self.principal_id}"
 from importer import (
     MAX_UPLOAD_GLB_BYTES,
     PackageInvalidError,
@@ -145,6 +171,11 @@ class GarmentAdaptRequest(BaseModel):
     person_id: str | None = Field(default=None, min_length=1, max_length=64)
     body_measurements: dict[str, Any] | None = None
     inner_asset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    inner_adaptation_key: str | None = Field(default=None, min_length=24, max_length=64)
+    expected_inner_size: str | None = Field(default=None, min_length=1, max_length=12)
+    expected_inner_product_id: str | None = Field(default=None, min_length=1, max_length=64)
+    reference_size: str | None = Field(default=None, min_length=1, max_length=12)
+    adaptation_config: dict[str, Any] | None = None
 
 
 class TryOnEventRequest(BaseModel):
@@ -383,18 +414,35 @@ def create_app(
     reconstruct_runner=None,
     presets_root=None,
     base_body_glb=None,
+    principal_tokens: dict[str, dict[str, Any]] | None = None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
     ``recommender``: optional pre-built AIModelRecommender used when
     OOTD_AI_MODE=ai (tests inject a fake server here; production builds it
     from environment variables instead).
+    ``principal_tokens``: optional static token map
+    ``{bearer_token: {"role": "merchant|consumer|admin", "principal_id": "...", "merchant_id": "..."}}``.
     """
     db_location = Path(db_path or _default_db_path())
     storage_root = Path(assets_root or _default_assets_root())
     jobs_location = Path(jobs_root or _default_jobs_root())
     presets_location = Path(presets_root or _default_presets_root()).resolve()
     auth_token = token if token is not None else os.environ.get("OOTD_AUTH_TOKEN", "")
+    token_map: dict[str, dict[str, Any]] = {}
+    if principal_tokens is not None:
+        token_map = dict(principal_tokens)
+    else:
+        raw_map = (os.environ.get("OOTD_PRINCIPAL_TOKENS_JSON") or "").strip()
+        if raw_map:
+            parsed_map = json.loads(raw_map)
+            if isinstance(parsed_map, dict):
+                token_map = {str(k): dict(v) for k, v in parsed_map.items() if isinstance(v, dict)}
+    auth_mode = (
+        "principal_token_map"
+        if token_map
+        else ("dev_shared_token" if auth_token else "dev_open")
+    )
     minute_window: list[float] = []
 
     # make sure the schema exists before serving
@@ -429,12 +477,31 @@ def create_app(
         code = ERROR_CODES.get(exc.status_code, "error")
         return _error_response(exc.status_code, str(exc.detail) or code, _request_id(request))
 
-    def require_auth(request: Request):
-        # token configured locally; when unset the endpoint is open (dev mode)
+    def require_auth(request: Request) -> PrincipalContext:
+        auth_header = request.headers.get("authorization") or ""
+        if token_map:
+            if not auth_header.startswith("Bearer "):
+                raise HTTPException(401, "未授权：缺少 Bearer 访问令牌")
+            presented = auth_header[7:].strip()
+            entry = None
+            for known_tok, info in token_map.items():
+                if secrets.compare_digest(presented, known_tok):
+                    entry = info
+                    break
+            if entry is None:
+                raise HTTPException(401, "未授权：访问令牌无效")
+            return PrincipalContext(
+                role=str(entry.get("role") or "consumer").strip().lower(),
+                principal_id=str(entry.get("principal_id") or "unknown").strip(),
+                merchant_id=(str(entry["merchant_id"]).strip() if entry.get("merchant_id") else None),
+                auth_mode="principal_token_map",
+            )
+        # dev shared-token / open mode (non-production)
         if not auth_token:
-            return
-        if request.headers.get("authorization") != f"Bearer {auth_token}":
+            return PrincipalContext(role="dev", principal_id="dev-local", merchant_id=None, auth_mode="dev_open")
+        if not secrets.compare_digest(auth_header, f"Bearer {auth_token}"):
             raise HTTPException(401, "未授权：缺少或错误的访问令牌")
+        return PrincipalContext(role="dev", principal_id="dev-shared", merchant_id=None, auth_mode="dev_shared_token")
 
     def open_db():
         conn = db.connect(db_location)
@@ -445,7 +512,7 @@ def create_app(
 
     @app.get("/v1/health")
     def health():
-        return {"status": "ok"}
+        return {"status": "ok", "auth_mode": auth_mode}
 
     @app.get("/v1/persons", dependencies=[Depends(require_auth)])
     def persons():
@@ -976,15 +1043,45 @@ def create_app(
                         "sha256": row["sha256"],
                     }
                 )
+            public_preset_file = _resolve_preset_glb("preset-m") or _resolve_preset_glb("preset-s") or _resolve_preset_glb("preset-l")
+            public_body = (
+                {
+                    "preset_id": "preset-m",
+                    "display_name": "标准 M（公开分享人台）",
+                    "asset_url": f"/v1/share/{sid}/body",
+                }
+                if public_preset_file is not None
+                else None
+            )
             return {
                 "share_id": sid,
                 "title": share["title"],
                 "reason": share["reason"],
                 "weather_context": share["weather_context"],
+                "public_body": public_body,
                 "garments": garments,
                 "created_at": share["created_at"],
                 "expires_at": share["expires_at"],
             }
+        finally:
+            conn.close()
+
+    @app.get("/v1/share/{share_id}/body")
+    def get_outfit_share_public_body(share_id: str):
+        """Public read-only standard preset body for share 3D preview.
+
+        NEVER exposes personal ``person-*.glb`` scans or body measurements.
+        """
+        sid = _check_safe_id(share_id, "share_id")
+        conn = db.connect(db_location)
+        try:
+            share = db.get_outfit_share(conn, sid)
+            if share is None or _is_share_expired(share["expires_at"]):
+                raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
+            preset_file = _resolve_preset_glb("preset-m") or _resolve_preset_glb("preset-s") or _resolve_preset_glb("preset-l")
+            if preset_file is None:
+                raise HTTPException(404, "公开标准展示人台不可用")
+            return FileResponse(preset_file, media_type="model/gltf-binary")
         finally:
             conn.close()
 
@@ -1267,9 +1364,17 @@ def create_app(
             conn.close()
 
     @app.post("/v1/merchant/products", dependencies=[Depends(require_auth)])
-    def create_merchant_product(body: MerchantProductCreateRequest):
+    def create_merchant_product(
+        body: MerchantProductCreateRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         product_id = _check_safe_id(body.product_id, "product_id")
         merchant_id = _check_safe_id(body.merchant_id, "merchant_id")
+        if principal.auth_mode == "principal_token_map":
+            if principal.role == "consumer":
+                raise HTTPException(403, "消费者身份无权创建商家商品")
+            if principal.role == "merchant" and principal.merchant_id != merchant_id:
+                raise HTTPException(403, f"无权代表其他店铺创建商品：{merchant_id}")
         person_id = _check_safe_id(body.person_id, "person_id")
         asset_id = _check_safe_id(body.asset_id, "asset_id")
         conn = db.connect(db_location)
@@ -1315,18 +1420,24 @@ def create_app(
         request: Request,
         product_id: str,
         body: MerchantProductPatchRequest,
+        principal: PrincipalContext = Depends(require_auth),
     ):
         pid = _check_safe_id(product_id, "product_id")
-        caller_merchant = (request.headers.get("x-merchant-id") or "").strip() or None
         fields_set = body.model_fields_set
         updates: dict[str, Any] = {k: getattr(body, k) for k in fields_set}
         conn = db.connect(db_location)
         try:
-            if caller_merchant is not None:
-                existing = db.get_merchant_product(conn, pid)
-                if existing is None:
-                    raise HTTPException(404, f"商品不存在：{pid}")
-                if existing["merchant_id"] != caller_merchant:
+            existing = db.get_merchant_product(conn, pid)
+            if existing is None:
+                raise HTTPException(404, f"商品不存在：{pid}")
+            if principal.auth_mode == "principal_token_map":
+                if principal.role == "consumer":
+                    raise HTTPException(403, "消费者身份无权编辑商家商品")
+                if principal.role == "merchant" and existing["merchant_id"] != principal.merchant_id:
+                    raise HTTPException(403, f"无权编辑其他店铺商品：{pid}")
+            else:
+                caller_merchant = (request.headers.get("x-merchant-id") or "").strip() or None
+                if caller_merchant is not None and existing["merchant_id"] != caller_merchant:
                     raise HTTPException(403, f"无权编辑其他店铺商品：{pid}")
             updated = db.update_merchant_product(conn, pid, **updates)
             if updated is None:
@@ -1395,7 +1506,10 @@ def create_app(
             conn.close()
 
     @app.post("/v1/garments/adapt", dependencies=[Depends(require_auth)])
-    def adapt_garment_endpoint(body: GarmentAdaptRequest):
+    def adapt_garment_endpoint(
+        body: GarmentAdaptRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         pid = _check_safe_id(body.product_id, "product_id")
         conn = db.connect(db_location)
         try:
@@ -1413,11 +1527,13 @@ def create_app(
             # Resolve target body GLB + measurements
             body_path: Path | None = None
             body_meas = body.body_measurements
+            is_public_preset = False
             if body.preset_id:
                 preset_id = _check_safe_id(body.preset_id, "preset_id")
                 preset = db.get_body_preset(conn, preset_id)
                 if preset is None:
                     raise HTTPException(404, f"体型预设不存在：{preset_id}")
+                is_public_preset = preset.get("preset_kind") == "standard"
                 body_pid = preset["body_person_id"]
                 if body_meas is None:
                     body_meas = {
@@ -1453,8 +1569,30 @@ def create_app(
             if not isinstance(body_meas, dict) or not body_meas:
                 body_meas = {"height_cm": 168.0, "chest_cm": 88.0, "waist_cm": 74.0, "hip_cm": 90.0, "shoulder_cm": 43.0}
 
+            body_bytes = body_path.read_bytes()
+            body_digest = hashlib.sha256(body_bytes).hexdigest()
+            cache_dir = storage_root.resolve() / ".adapted_cache"
+            owner_scope = "public" if is_public_preset else principal.cache_scope
+
             inner_bytes: bytes | None = None
-            if body.inner_asset_id:
+            inner_key_used: str | None = None
+            if body.inner_adaptation_key:
+                try:
+                    inner_bytes, _ = resolve_cached_adapted_glb(
+                        cache_dir=cache_dir,
+                        cache_key=body.inner_adaptation_key,
+                        expected_body_digest=body_digest,
+                        expected_owner_scope=principal.cache_scope,
+                        target_slot=product["slot"],
+                        expected_inner_size=body.expected_inner_size,
+                        expected_inner_product_id=body.expected_inner_product_id,
+                    )
+                    inner_key_used = body.inner_adaptation_key.strip().lower()
+                except PermissionError as exc:
+                    raise HTTPException(403, str(exc))
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc))
+            elif body.inner_asset_id:
                 inner_id = _check_safe_id(body.inner_asset_id, "inner_asset_id")
                 iv = db.get_current_version(conn, product["person_id"])
                 ia = db.get_asset(conn, product["person_id"], iv["catalog_version"], inner_id) if iv else None
@@ -1463,17 +1601,21 @@ def create_app(
                     if ip.is_file():
                         inner_bytes = ip.read_bytes()
 
-            cache_dir = (storage_root.resolve() / ".adapted_cache")
             res = adapt_and_cache(
                 cache_dir=cache_dir,
                 garment_glb_bytes=g_path.read_bytes(),
-                body_glb_bytes=body_path.read_bytes(),
+                body_glb_bytes=body_bytes,
                 product_id=pid,
                 slot=product["slot"],
                 body_measurements=body_meas,
                 target_size=body.size,
                 size_chart=product.get("size_chart") or {},
                 inner_garment_glb_bytes=inner_bytes,
+                asset_version=product["catalog_version"],
+                reference_size=body.reference_size or "M",
+                adaptation_config=body.adaptation_config,
+                owner_scope=owner_scope,
+                inner_adaptation_key_used=inner_key_used,
             )
             rep = res["report"]
             return {
@@ -1488,14 +1630,19 @@ def create_app(
             conn.close()
 
     @app.get("/v1/garments/adapted/{cache_key}", dependencies=[Depends(require_auth)])
-    def get_adapted_garment_glb(cache_key: str):
-        key = (cache_key or "").strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{24}", key):
-            raise HTTPException(400, "无效的适配缓存键")
+    def get_adapted_garment_glb(
+        cache_key: str,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         cache_dir = (storage_root.resolve() / ".adapted_cache").resolve()
-        path = (cache_dir / f"{key}.glb").resolve()
-        if not path.is_relative_to(cache_dir) or not path.is_file():
-            raise HTTPException(404, f"适配模型缓存不存在：{key}")
+        try:
+            path = check_cache_entry_access(cache_dir, cache_key, principal.cache_scope)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
         return FileResponse(path, media_type="model/gltf-binary")
 
     @app.post("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
