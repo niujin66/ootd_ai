@@ -1,0 +1,133 @@
+{
+  "catalog_version": "ecommerce-v2-8sku",
+  "person_id": "person-001",
+  "pose_id": "standing-001",
+  "assets": [
+    {
+      "asset_id": "person-001",
+      "relative_file": "person-001.glb",
+      "size_bytes": 6477744,
+      "sha256": "430d6d8c6501e52d422c3c6ec1fc7e29d8d586600e24703859c70085ff107fcb",
+      "vertex_count": 77754,
+      "triangle_count": 112402,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "top-001",
+      "relative_file": "top-001.glb",
+      "size_bytes": 1902120,
+      "sha256": "b5af191486405839a0256c3edd21df03cdf8652ff1d8004ccf86d4958144d858",
+      "vertex_count": 9106,
+      "triangle_count": 12852,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "top-002",
+      "relative_file": "top-002.glb",
+      "size_bytes": 1858364,
+      "sha256": "b3a7a7e94e1de40385fd5dae7fc5f4ab0904d9b511776d3d49ece88323b1e57e",
+      "vertex_count": 18172,
+      "triangle_count": 27430,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "top-003",
+      "relative_file": "top-003.glb",
+      "size_bytes": 2138296,
+      "sha256": "595cec31374efd3be3edd1ba42db16622d14932758d9e4c20bd3d9efeabf3cb9",
+      "vertex_count": 30165,
+      "triangle_count": 40054,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "outer-001",
+      "relative_file": "outer-001.glb",
+      "size_bytes": 1349704,
+      "sha256": "b1f580db3f3ec00023b2b594b6ff18ef9edfd3fbe0c4f1b9f60fa034292bc34d",
+      "vertex_count": 9907,
+      "triangle_count": 16204,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "outer-002",
+      "relative_file": "outer-002.glb",
+      "size_bytes": 1958844,
+      "sha256": "76f9fcacd1ee535fbf25b0ff534cefb8db5bab986a5361f791f4045fa1d123a4",
+      "vertex_count": 27164,
+      "triangle_count": 34776,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "bottom-001",
+      "relative_file": "bottom-001.glb",
+      "size_bytes": 1822256,
+      "sha256": "cddad9217de085c646cffaf5a544140b2ac659a5ec333c4daa05fe4128b367b4",
+      "vertex_count": 17917,
+      "triangle_count": 22519,
+      "extensions_used": [],
+      "attributes": [
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "bottom-002",
+      "relative_file": "bottom-002.glb",
+      "size_bytes": 1725596,
+      "sha256": "b9961dd5fd41d5413c7ee08b791488e3dcfc46f5d1e9bc8d9e388aa1fae8420e",
+      "vertex_count": 23481,
+      "triangle_count": 22524,
+      "extensions_used": [],
+      "attributes": [
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    },
+    {
+      "asset_id": "bottom-003",
+      "relative_file": "bottom-003.glb",
+      "size_bytes": 2330472,
+      "sha256": "e6dbe8e70c9db8780e6722b410dc5a6e48c1a230c1b3aa3b4ab1bbe43075b108",
+      "vertex_count": 34887,
+      "triangle_count": 49804,
+      "extensions_used": [],
+      "attributes": [
+        "NORMAL",
+        "POSITION",
+        "TEXCOORD_0"
+      ]
+    }
+  ],
+  "content_digest": "6b513c7eb36747c4e677f86e80a8e7074d35281eaef8c69e0a58295a2c0c5325",
+  "total_bytes": 21563396
+}
