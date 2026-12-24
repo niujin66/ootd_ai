@@ -271,6 +271,128 @@ class CatalogApi(
         }
     }
 
+    /** GET /v1/store/products */
+    fun storeProducts(
+        slot: String? = null,
+        q: String? = null,
+        merchantId: String? = null
+    ): List<StoreProduct> {
+        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
+        val params = buildList {
+            if (!slot.isNullOrBlank()) add("slot=${enc(slot)}")
+            if (!q.isNullOrBlank()) add("q=${enc(q)}")
+            if (!merchantId.isNullOrBlank()) add("merchant_id=${enc(merchantId)}")
+        }
+        val qs = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        val conn = open("/v1/store/products$qs", "GET")
+        try {
+            return StoreParser.parseProducts(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/store/products/{product_id}/tryon（带 event_id 幂等去重） */
+    fun recordProductTryOn(productId: String, eventId: String? = null): Int {
+        val enc = java.net.URLEncoder.encode(productId, "UTF-8")
+        val conn = open("/v1/store/products/$enc/tryon", "POST")
+        try {
+            if (!eventId.isNullOrBlank()) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val body = org.json.JSONObject().put("event_id", eventId).toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            return org.json.JSONObject(readBody(conn)).optInt("tryon_count", 0)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /v1/presets/bodies */
+    fun bodyPresets(kind: String = "all"): List<BodyPresetOption> {
+        val enc = java.net.URLEncoder.encode(kind, "UTF-8")
+        val conn = open("/v1/presets/bodies?kind=$enc", "GET")
+        try {
+            return StoreParser.parseBodyPresets(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/fit/evaluate */
+    fun evaluateFit(
+        productId: String,
+        presetId: String? = null,
+        fitPreference: String? = null
+    ): FitEvaluateResponse {
+        val payload = org.json.JSONObject().put("product_id", productId)
+        if (!presetId.isNullOrBlank()) payload.put("preset_id", presetId)
+        if (!fitPreference.isNullOrBlank()) payload.put("fit_preference", fitPreference)
+        val conn = open("/v1/fit/evaluate", "POST")
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseFitEvaluation(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/persons/generate-body */
+    fun generateCustomBody(req: GenerateBodyRequest): GenerateBodyResponse {
+        val payload = org.json.JSONObject()
+            .put("height_cm", req.heightCm)
+            .put("weight_kg", req.weightKg)
+            .put("chest_cm", req.chestCm)
+            .put("waist_cm", req.waistCm)
+            .put("hip_cm", req.hipCm)
+            .put("engine", req.engine)
+            .put("register_preset", req.registerPreset)
+        if (!req.personId.isNullOrBlank()) payload.put("person_id", req.personId)
+        if (!req.displayName.isNullOrBlank()) payload.put("display_name", req.displayName)
+        if (req.shoulderCm != null) payload.put("shoulder_cm", req.shoulderCm)
+
+        val conn = open("/v1/persons/generate-body", "POST", connectTimeout = 10000)
+        conn.readTimeout = 30000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseGenerateBody(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/share/outfits */
+    fun createOutfitShare(
+        personId: String,
+        catalogVersion: String,
+        garmentIds: List<String>,
+        title: String,
+        reason: String = ""
+    ): OutfitShareResponse {
+        val arr = org.json.JSONArray()
+        garmentIds.forEach { arr.put(it) }
+        val payload = org.json.JSONObject()
+            .put("person_id", personId)
+            .put("catalog_version", catalogVersion)
+            .put("garment_ids", arr)
+            .put("title", title)
+            .put("reason", reason)
+        val conn = open("/v1/share/outfits", "POST")
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseOutfitShare(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     companion object {
         const val MAX_RECONSTRUCT_VIDEO_BYTES: Long = 512L * 1024L * 1024L
         private const val STREAM_CHUNK_BYTES = 64 * 1024

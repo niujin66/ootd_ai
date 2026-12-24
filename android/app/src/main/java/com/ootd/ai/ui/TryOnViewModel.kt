@@ -94,6 +94,17 @@ class TryOnViewModel : ViewModel() {
     var fitEvaluationSummary by mutableStateOf<String?>(null)
         private set
 
+    var selectedSize by mutableStateOf("M")
+        private set
+
+    var bodySwitchSeq by mutableIntStateOf(0)
+        private set
+
+    private val undoStack = ArrayDeque<LayeredOutfitSelection>()
+
+    val canUndo: Boolean
+        get() = undoStack.isNotEmpty()
+
     fun sessionKeyFor(assets: ActiveAssets, launchConfig: TryOnLaunchConfig): String {
         val ids = launchConfig.initialGarmentIds.joinToString(",")
         return "${assets.personId}|${assets.catalogVersion}|$ids|${launchConfig.openAiTab}"
@@ -148,14 +159,19 @@ class TryOnViewModel : ViewModel() {
     }
 
     fun selectGarment(garment: GarmentOption, toggleOffOuterwear: Boolean = true): Boolean {
+        val prev = selection
         val isCurrent = selection.idFor(garment.slot) == garment.assetId
         operationSeq++
         garmentError = null
         return if (isCurrent && toggleOffOuterwear && garment.slot == LayeredOutfitState.SLOT_OUTERWEAR) {
+            undoStack.addLast(prev)
+            if (undoStack.size > 20) undoStack.removeFirst()
             selection = LayeredOutfitState.clearSlot(selection, garment.slot)
             false
         } else {
             if (!isCurrent) {
+                undoStack.addLast(prev)
+                if (undoStack.size > 20) undoStack.removeFirst()
                 selection = LayeredOutfitState.selectGarment(selection, garment)
             }
             true
@@ -265,10 +281,34 @@ class TryOnViewModel : ViewModel() {
         preferenceText = value
     }
 
-    fun selectBodyPreset(presetId: String) {
+    fun selectBodyPreset(presetId: String): Int {
         if (presetId.isNotBlank()) {
             selectedPresetId = presetId
+            bodySwitchSeq++
         }
+        return bodySwitchSeq
+    }
+
+    fun selectSize(size: String) {
+        if (size.isNotBlank()) {
+            selectedSize = size.trim().uppercase()
+        }
+    }
+
+    fun undoLastSelection(): Boolean {
+        if (undoStack.isEmpty()) return false
+        selection = undoStack.removeLast()
+        operationSeq++
+        garmentError = null
+        return true
+    }
+
+    fun clearAllGarments() {
+        undoStack.addLast(selection)
+        if (undoStack.size > 20) undoStack.removeFirst()
+        selection = LayeredOutfitSelection()
+        operationSeq++
+        garmentError = null
     }
 
     fun selectCatalogSourceFilter(source: String) {

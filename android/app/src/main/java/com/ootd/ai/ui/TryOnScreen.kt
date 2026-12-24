@@ -93,6 +93,7 @@ import com.ootd.ai.ui.components.OotdChevronIcon
 import com.ootd.ai.ui.components.OotdShuffleIcon
 import com.ootd.ai.ui.components.OotdSparkleIcon
 import com.ootd.ai.ui.components.OotdSunIcon
+import com.ootd.ai.ui.components.TryOnV2ControlsBar
 import com.ootd.ai.ui.components.TryOnStageSnapshot
 import com.ootd.ai.ui.components.garmentWellColorFor
 import com.ootd.ai.ui.theme.OotdAccentIndigo
@@ -686,6 +687,74 @@ private fun TryOnContent(
                         offlineNotice = offlineNotice,
                         chromeMuted = chromeMuted,
                         onRetrySync = onSyncRemote
+                    )
+
+                    val localCtx = androidx.compose.ui.platform.LocalContext.current
+                    val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                    TryOnV2ControlsBar(
+                        selectedPresetId = viewModel.selectedPresetId,
+                        selectedSize = viewModel.selectedSize,
+                        canUndo = viewModel.canUndo,
+                        fitSummary = viewModel.fitEvaluationSummary,
+                        onSelectPreset = { pid ->
+                            viewModel.selectBodyPreset(pid)
+                            viewModel.updateFitEvaluationSummary("已选择体型 $pid（${viewModel.selectedSize} 码参考）")
+                        },
+                        onSelectSize = { sz ->
+                            viewModel.selectSize(sz)
+                            viewModel.updateFitEvaluationSummary("已切换 $sz 码（体型 ${viewModel.selectedPresetId}）")
+                        },
+                        onUndo = {
+                            if (viewModel.undoLastSelection()) {
+                                toastMessage = "已撤销上一步换衣"
+                            }
+                        },
+                        onClearAll = {
+                            viewModel.clearAllGarments()
+                            toastMessage = "已清空当前搭配，可点击撤销恢复"
+                        },
+                        onShare = {
+                            val ids = selection.slotAssignments.values.distinct()
+                            if (ids.isEmpty()) {
+                                toastMessage = "请先选择至少一件成衣后再分享"
+                            } else {
+                                barScope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val ep = ServerEndpointPrefs.load(localCtx, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                            CatalogApi(ep.baseUrl, ep.token).createOutfitShare(
+                                                personId = assets.personId,
+                                                catalogVersion = assets.catalogVersion,
+                                                garmentIds = ids,
+                                                title = "衣序搭配（${ids.size} 件）"
+                                            )
+                                        }
+                                    }
+                                    toastMessage = res.fold(
+                                        onSuccess = { "已创建公开分享码：${it.shareId}（默认不公开私有人体）" },
+                                        onFailure = { "分享失败：${it.message ?: "请检查后端连接"}" }
+                                    )
+                                }
+                            }
+                        },
+                        onGenerateCustomBody = { req ->
+                            barScope.launch {
+                                toastMessage = "正在按五围生成专属全身人台…"
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val ep = ServerEndpointPrefs.load(localCtx, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                        CatalogApi(ep.baseUrl, ep.token).generateCustomBody(req)
+                                    }
+                                }
+                                res.onSuccess { gen ->
+                                    viewModel.selectBodyPreset(gen.personId)
+                                    viewModel.updateFitEvaluationSummary("已生成人台 ${gen.personId}（${gen.generationEngine}）")
+                                    toastMessage = "专属人台生成成功：${gen.personId}"
+                                }.onFailure { err ->
+                                    toastMessage = "生成失败：${err.message ?: "请检查服务端状态"}"
+                                }
+                            }
+                        }
                     )
 
                     when (panelMode) {

@@ -57,13 +57,14 @@ jobs:
       - name: Run person-002 unit tests (weight-optional mode)
         run: |
           OOTD_SMPLX_NPZ="" python -m unittest discover -s reconstruction/person002/tests -v
-      - name: Run garment, seam-weld, harmonization, and layered clearance CPU tests
+      - name: Run garment, seam-weld, harmonization, adaptation, and layered clearance CPU tests
         run: |
           python -m unittest \
             reconstruction/tests/test_mesh_weld.py \
             reconstruction/tests/test_pr66_garment_pipeline.py \
             reconstruction/tests/test_head_body_harmonization.py \
-            reconstruction/tests/test_layered_outfit_math.py -v
+            reconstruction/tests/test_layered_outfit_math.py \
+            reconstruction/tests/test_garment_adaptation.py -v
 
   web-build:
     name: Web TypeScript Check & Vite Build
@@ -140,6 +141,17 @@ jobs:
               [sys.executable, "server/validate_asset_package.py", "shared-models/fullbody-2dgs-v4", "--expected-garments", "6"],
               [sys.executable, "reconstruction/mesh_weld.py", "shared-models/fullbody-2dgs-v5-final/outer-001.glb", "--quiet"],
           ]
+          glb_8sku = pathlib.Path("shared-models/fullbody-2dgs-v5-ecommerce-8sku/person-001.glb")
+          if glb_8sku.is_file() and glb_8sku.read_bytes()[:4] == b"glTF":
+              cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/fullbody-2dgs-v5-ecommerce-8sku"])
+              cmds.append([sys.executable, "server/validate_asset_package.py", "shared-models/fullbody-2dgs-v5-ecommerce-8sku", "--expected-garments", "8"])
+          else:
+              print("SKIPPED: shared-models/fullbody-2dgs-v5-ecommerce-8sku binary LFS assets not materialized.")
+          preset_glb = pathlib.Path("shared-models/body-presets/preset-M.glb")
+          if preset_glb.is_file() and preset_glb.read_bytes()[:4] == b"glTF":
+              cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/body-presets"])
+          else:
+              print("SKIPPED: shared-models/body-presets binary LFS assets not materialized.")
           for cmd in cmds:
               print("RUN:", " ".join(cmd))
               subprocess.run(cmd, check=True)

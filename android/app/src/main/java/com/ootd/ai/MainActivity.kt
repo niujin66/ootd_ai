@@ -54,6 +54,7 @@ import com.ootd.ai.ui.CaptureGuideScreen
 import com.ootd.ai.ui.HomeScreen
 import com.ootd.ai.ui.LayeredOutfitState
 import com.ootd.ai.ui.LookbookScreen
+import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
 import com.ootd.ai.ui.WardrobeScreen
@@ -86,6 +87,7 @@ internal sealed interface AppRoute {
 
 internal enum class MainTab(val title: String) {
     HOME("灵感"),
+    STORE("发现"),
     WARDROBE("衣橱"),
     LOOKBOOK("搭配")
 }
@@ -384,6 +386,7 @@ private fun OotdAppRoot() {
                                         Spacer(Modifier.height(5.dp))
                                         when (tab) {
                                             MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                                            MainTab.STORE -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
                                             MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
                                             MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
                                         }
@@ -423,6 +426,29 @@ private fun OotdAppRoot() {
                     assetsLoading = activeAssets == null && syncErr == null,
                     syncError = syncErr,
                     savedLookCount = lookbookOutfits.size,
+                    modifier = Modifier.padding(innerPadding)
+                )
+
+                MainTab.STORE -> StoreScreen(
+                    currentPresetId = selectedPersonId,
+                    onTryOnProduct = { prod ->
+                        val eventId = "android-${prod.productId}-${System.currentTimeMillis()}"
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                    CatalogApi(endpoint.baseUrl, endpoint.token).recordProductTryOn(prod.productId, eventId)
+                                }
+                            }
+                        }
+                        launchTryOnSafely(
+                            TryOnLaunchConfig(
+                                initialPersonId = selectedPersonId,
+                                initialGarmentIds = listOf(prod.assetId),
+                                openAiTab = false
+                            )
+                        )
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
 

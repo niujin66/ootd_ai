@@ -1,6 +1,30 @@
-# OOTD AI · 衣序
+# OOTD ATELIER · 衣序 2.0
 
-衣序（OOTD ATELIER）面向日常穿搭，在 Android 与 Web 端提供高写实人物 3D 模型、多槽位分层试衣、基于场景与偏好的智能推荐，以及 360° 采集引导与端云异步 2DGS 重建闭环。
+**一句话定位**：面向中小服装商家与年轻消费者的 **B2B2C 三维电商试衣与跨店混搭平台**——商家低成本完成一次商品 3D 数字化上新，消费者按 S/M/L 标准人台或自定义五围人体免费逛店、360° 混搭新旧衣物、获取可解释尺码建议并分享搭配。
+
+> 核心商业价值（降退货、提转化、省棚拍成本）属于**待实地实验验证目标**；未采集真实用户与商家数据前，不作已验证结论宣称。
+
+## 衣序 2.0 核心能力闭环（`feat/v2-integration-and-optimization`）
+
+- **B 端商家 3D 上新工作台（`web/`）**：直接以 `GET /v1/merchant/products` 为权威数据源同步草稿/上架/下架状态，支持 1 分钟视频重建上传、GLB 检查、尺码表录入、概览看板与明确错误分级（401/403/404/500/离线演示）。
+- **C 端消费者商城与混搭试衣（`android/` + `web/`）**：
+  - Android 新增「发现」商城 Tab（`StoreScreen.kt`）、双列商品卡片、搜索/分类/店铺/收藏筛选、商品详情与实时尺码建议、`StoreProduct` 一键试穿并上报幂等试穿埋点（`event_id`）；
+  - 试衣间支持 S/M/L 预设与个人五围人体切换、跨店商品 × 个人旧衣叠穿、撤销/清空与公开只读搭配分享（`DELETE /v1/share/{id}` 取消分享、默认不公开私有人体）。
+- **在线个性化全身生成（`POST /v1/persons/generate-body`）**：脱离外部手工工具，双轨支持 `smplx-fitted`（需本地授权权重 `OOTD_SMPLX_MODEL_DIR`）与默认零依赖 `parametric-deform`（纯 NumPy 实测 `~20 ms`，颈部接缝 `0.016 mm`），内置躯干水平截面周长近似自检（`measure_body_circumferences`）。
+- **分区域服装自适应与统一穿模口径（`reconstruction/garment_adaptation/` + `POST /v1/garments/adapt`）**：按解剖区域平滑变形、区分全顶点与可见外表面两套穿模口径、阻尼多层碰撞修正与焊接法线重建，带磁盘缓存与过紧低可信告警。
+- **可解释尺码推荐（`server/fit_evaluator.py`）**：支持版型（`slim/regular/relaxed/oversized`）、面料弹性（`none/low/medium/high`）、穿衣偏好、备选码、风险提示与数据完整度。
+
+## 快速文档导航（衣序 2.0）
+
+| 模块 | 文档入口 | 说明 |
+|---|---|---|
+| **最新全仓审计与进度** | [05-current-technical-audit.md](docs/v2-ecommerce/05-current-technical-audit.md) · [DEVELOPMENT_TRACKER.md](docs/v2-ecommerce/DEVELOPMENT_TRACKER.md) | 架构图、28 条路由调用矩阵、P0/P1/P2 问题与验证证据 |
+| **8 件商品与 S/M/L 规格** | [04-v2-catalog-and-body-spec.md](docs/v2-ecommerce/04-v2-catalog-and-body-spec.md) · [catalog-v2-8products.json](docs/v2-ecommerce/catalog-v2-8products.json) | 单一事实源清单、尺码表与 `preset-standin` 口径说明 |
+| **96 组几何适配质量报告** | [15-asset-quality-report.md](docs/v2-ecommerce/15-asset-quality-report.md) | 8 商品 × 3 体型 × 4 尺码真实双口径穿模与可信度实测 |
+| **实地验证工具包** | [店主访谈包](docs/v2-ecommerce/interviews/merchant-interview-kit.md) · [用户交叉实验问卷与脚本](docs/v2-ecommerce/user-study/crossover-study-protocol-and-survey.md) | 空白模板 + 零依赖统计脚本（无虚构数据） |
+
+<details>
+<summary>衣序 1.0 校赛阶段验收归档（2026-12-09 至 2026-12-14）</summary>
 
 ## 2026-12-14 初审前工程验收快照（`main @ a189187` 基准 + 文档同步）
 
@@ -99,6 +123,7 @@ B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验�
 
 [参赛材料](competition/)的开发、技术、测试和 AI 交互记录已补充 11 月 21 日进展。文件名暂保留“待填”，报名表的队名待确认。源码 ZIP 为此前草稿，冻结时按实际实现重新生成并复验。
 
+</details>
 </details>
 
 ## 队员从这里开始
