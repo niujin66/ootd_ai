@@ -157,6 +157,32 @@ def _vertex_normals(pos: np.ndarray, idx: np.ndarray) -> np.ndarray:
     return vn / np.where(ln < 1e-12, 1.0, ln)
 
 
+def _vertex_normals_welded(pos: np.ndarray, idx: np.ndarray, quant: float = 1e5) -> np.ndarray:
+    """先按位置焊接分组，再在组内累加面法线，最后回填到每个原始顶点。
+
+    这样 UV 接缝处被拆开的顶点会得到相同的法线，避免硬边。
+    """
+    tris = pos[idx.reshape(-1, 3)]
+    fn = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])   # 面积加权
+    q = np.rint(pos * quant).astype(np.int64)
+    _, group = np.unique(q, axis=0, return_inverse=True)
+    acc = np.zeros((group.max() + 1, 3))
+    for k in range(3):
+        np.add.at(acc, group[idx.reshape(-1, 3)[:, k]], fn)
+    ln = np.linalg.norm(acc, axis=1, keepdims=True)
+    acc = acc / np.where(ln < 1e-12, 1.0, ln)
+    vn = acc[group]
+    #  自动定向
+    ctr = pos.mean(axis=0)
+    radial = pos - ctr
+    radial[:, 1] = 0.0
+    rl = np.linalg.norm(radial, axis=1, keepdims=True)
+    radial = np.divide(radial, rl, out=np.zeros_like(radial), where=rl > 1e-9)
+    if float((vn * radial).sum(axis=1).mean()) < 0:
+        vn = -vn
+    return vn
+
+
 def add_normals(js: dict, binc: bytes):
     added = 0
     for mesh in js.get("meshes", []):
@@ -169,7 +195,8 @@ def add_normals(js: dict, binc: bytes):
                 idx = decode_accessor(js, binc, prim["indices"]).astype(np.int64).reshape(-1)
             else:
                 idx = np.arange(len(pos), dtype=np.int64)
-            nrm = _vertex_normals(pos, idx).astype(np.float32)
+            #  按位置分组累加，保证 UV 接缝两侧法线一致（否则会出现硬边）
+            nrm = _vertex_normals_welded(pos, idx).astype(np.float32)
             #  追加到 BIN
             while len(binc) % 4:
                 binc += b"\x00"
