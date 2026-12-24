@@ -630,4 +630,107 @@ def delete_published_garment(
             shutil.rmtree(cleanup, ignore_errors=True)
         raise
 
-    return {"person_id": pid, "catalog_version": new_version, "deleted_asset_id": aid}
+    return {
+        "person_id": pid,
+        "catalog_version": new_version,
+        "deleted_asset_id": aid,
+    }
+
+
+def publish_generated_person_body(
+    conn,
+    assets_root,
+    *,
+    person_id: str,
+    glb_bytes: bytes,
+    display_name: str,
+    source: str,
+    body_measurements: dict,
+) -> dict:
+    """Validate and atomically publish a generated person body GLB.
+
+    Preserves any existing garments under the same ``person_id`` while updating
+    the body mesh and ``catalog_versions.body_measurements``.
+    """
+    pid = _ensure_safe_id(person_id, "person_id")
+    clean_name = (display_name or "").strip() or pid
+    clean_source = (source or "").strip() or "parametric-body-deform-v2"
+    validate_single_glb_bytes(glb_bytes)
+
+    root = Path(assets_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    new_version = _new_user_version()
+    destination = (root / pid / new_version).resolve()
+    if not destination.is_relative_to(root) or destination == root:
+        raise PackageInvalidError("目标路径越界")
+
+    staging = Path(tempfile.mkdtemp(prefix=".genbody-", dir=root)).resolve()
+    created_destination = False
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cur_ver = db.get_current_version(conn, pid)
+        existing_rows = db.get_assets(conn, pid, cur_ver["catalog_version"]) if cur_ver else []
+        pose_id = cur_ver["pose_id"] if cur_ver else "standing-001"
+        next_records = (
+            _copy_existing_assets(existing_rows, cur_ver["storage_dir"], staging, pid)
+            if cur_ver is not None
+            else []
+        )
+
+        new_rel = f"{pid}.glb"
+        new_file = staging / new_rel
+        new_file.parent.mkdir(parents=True, exist_ok=True)
+        new_file.write_bytes(glb_bytes)
+        next_records.insert(
+            0,
+            {
+                "asset_id": pid,
+                "asset_type": "person",
+                "relative_file": new_rel,
+                "source": clean_source,
+                "display_name": clean_name,
+                "tags": [],
+                "available": True,
+                "slot": "body",
+                "layer": 0,
+                "covers_slots": [],
+                "catalog_source": "personal",
+                "size_bytes": len(glb_bytes),
+                "sha256": hashlib.sha256(glb_bytes).hexdigest(),
+            },
+        )
+        meas_json = json.dumps(
+            body_measurements if isinstance(body_measurements, dict) else {},
+            ensure_ascii=False,
+        )
+        _finalize_version_tx(
+            conn,
+            staging,
+            destination,
+            pid,
+            new_version,
+            pose_id,
+            next_records,
+            display_name=clean_name,
+            body_measurements_json=meas_json,
+            prev_version=cur_ver["catalog_version"] if cur_ver else None,
+        )
+        staging = None
+        created_destination = True
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        cleanup = destination if created_destination else staging
+        if cleanup is not None and cleanup.resolve().is_relative_to(root) and cleanup.resolve() != root:
+            shutil.rmtree(cleanup, ignore_errors=True)
+        raise
+
+    return {
+        "person_id": pid,
+        "catalog_version": new_version,
+        "pose_id": pose_id,
+        "asset_id": pid,
+        "asset_type": "person",
+        "source": clean_source,
+        "asset_url": f"/v1/assets/{pid}/{new_version}/{pid}",
+    }

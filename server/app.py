@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import db
+from body_generator import BodySpec, generate_person_body
 from capture_guide import (
     analyze_capture_metrics,
     create_capture_guide_from_env,
@@ -33,6 +34,7 @@ from importer import (
     MAX_UPLOAD_GLB_BYTES,
     PackageInvalidError,
     delete_published_garment,
+    publish_generated_person_body,
     publish_uploaded_asset,
 )
 from pydantic import BaseModel, Field
@@ -335,6 +337,22 @@ def mock_recommend(
     )
 
 
+class GenerateBodyRequest(BaseModel):
+    person_id: str | None = Field(default=None, min_length=1, max_length=64)
+    display_name: str | None = Field(default=None, max_length=80)
+    height_cm: float = Field(..., ge=140.0, le=210.0)
+    weight_kg: float = Field(..., ge=35.0, le=150.0)
+    chest_cm: float = Field(..., ge=65.0, le=140.0)
+    waist_cm: float = Field(..., ge=50.0, le=135.0)
+    hip_cm: float = Field(..., ge=70.0, le=145.0)
+    shoulder_cm: float | None = Field(default=None, ge=34.0, le=60.0)
+    engine: Literal["auto", "parametric", "smplx"] = "auto"
+    register_preset: bool = True
+
+
+_RESERVED_PRESET_IDS = frozenset({"preset-s", "preset-m", "preset-l"})
+
+
 # ---------------- app factory ----------------
 
 def create_app(
@@ -346,6 +364,7 @@ def create_app(
     jobs_root=None,
     reconstruct_runner=None,
     presets_root=None,
+    base_body_glb=None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
@@ -417,6 +436,91 @@ def create_app(
             return {"persons": db.list_persons(conn)}
         finally:
             conn.close()
+
+    @app.post("/v1/persons/generate-body", dependencies=[Depends(require_auth)])
+    def generate_body_endpoint(body: GenerateBodyRequest):
+        raw_pid = (body.person_id or "").strip() or f"custom-body-{secrets.token_hex(3)}"
+        pid = _check_safe_id(raw_pid, "person_id")
+        if pid.lower() in _RESERVED_PRESET_IDS:
+            raise HTTPException(400, f"不允许覆盖系统保留人台 ID：{pid}")
+
+        eff_name = (body.display_name or "").strip() or f"自定义体型 ({body.height_cm:.0f}cm)"
+        spec = BodySpec(
+            height_cm=body.height_cm,
+            weight_kg=body.weight_kg,
+            chest_cm=body.chest_cm,
+            waist_cm=body.waist_cm,
+            hip_cm=body.hip_cm,
+            shoulder_cm=body.shoulder_cm,
+        )
+        try:
+            gen = generate_person_body(
+                spec,
+                engine=body.engine,
+                repo_dir=REPO_DIR,
+                base_body_glb=base_body_glb,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(422, str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(503, str(exc))
+
+        body_measurements = {
+            "target": gen.target_measurements,
+            "measured": gen.measured_measurements,
+        }
+        conn = db.connect(db_location)
+        try:
+            published = publish_generated_person_body(
+                conn,
+                storage_root,
+                person_id=pid,
+                glb_bytes=gen.glb_bytes,
+                display_name=eff_name,
+                source=gen.source,
+                body_measurements=body_measurements,
+            )
+            preset_id: str | None = None
+            if body.register_preset:
+                preset_row = db.upsert_body_preset(
+                    conn,
+                    preset_id=pid,
+                    preset_kind="personal",
+                    display_name=eff_name,
+                    height_cm=gen.measured_measurements["height_cm"],
+                    weight_kg=gen.target_measurements["weight_kg"],
+                    chest_cm=gen.target_measurements["chest_cm"],
+                    waist_cm=gen.target_measurements["waist_cm"],
+                    hip_cm=gen.target_measurements["hip_cm"],
+                    shoulder_cm=gen.target_measurements["shoulder_cm"],
+                    body_person_id=pid,
+                )
+                preset_id = preset_row["preset_id"]
+        except PackageInvalidError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+        return {
+            "person_id": published["person_id"],
+            "catalog_version": published["catalog_version"],
+            "pose_id": published["pose_id"],
+            "asset_url": published["asset_url"],
+            "preset_id": preset_id,
+            "generation_engine": gen.generation_engine,
+            "source": gen.source,
+            "base_template": gen.base_template,
+            "neck_seam_max_gap_m": gen.neck_seam_max_gap_m,
+            "fallback_reason": gen.fallback_reason,
+            "body_measurements": body_measurements,
+            "next_steps": [
+                f"可直接用 GET /v1/assets/{pid}/{published['catalog_version']}/{pid} 加载人台试穿",
+                f"如需本人面貌，可继续调用 POST /v1/reconstruct/jobs?mode=head&person_id={pid} 上传头部视频嫁接",
+            ],
+            "disclaimer": gen.disclaimer,
+        }
 
     def _build_catalog_payload(conn, person_id: str, source: str = "all") -> dict:
         version = db.get_current_version(conn, person_id)

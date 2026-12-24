@@ -387,3 +387,51 @@ export async function fetchPublicOutfitShare(
   );
   return readJsonOrThrow<OutfitShareRecord>(res, "读取分享造型失败");
 }
+
+export interface GenerateBodyPayload {
+  person_id?: string;
+  display_name?: string;
+  height_cm: number;
+  weight_kg: number;
+  chest_cm: number;
+  waist_cm: number;
+  hip_cm: number;
+  shoulder_cm?: number;
+  engine?: "auto" | "parametric" | "smplx";
+  register_preset?: boolean;
+}
+
+export interface GenerateBodyResponse {
+  person_id: string;
+  catalog_version: string;
+  pose_id: string;
+  asset_url: string;
+  preset_id: string | null;
+  generation_engine: "parametric-deform" | "smplx-fitted";
+  source: string;
+  base_template: string;
+  neck_seam_max_gap_m: number;
+  fallback_reason: string | null;
+  body_measurements: {
+    target: Record<string, number>;
+    measured: Record<string, number>;
+  };
+  next_steps: string[];
+  disclaimer: string;
+}
+
+/** POST /v1/persons/generate-body（按五围在线生成专属全身人台） */
+export async function generateCustomBody(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  payload: GenerateBodyPayload,
+): Promise<GenerateBodyResponse> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/persons/generate-body`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  return readJsonOrThrow<GenerateBodyResponse>(res, "生成专属全身人台失败");
+}

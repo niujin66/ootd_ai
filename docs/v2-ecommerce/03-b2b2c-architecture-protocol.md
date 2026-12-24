@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
 | 方法 | 路径 | 角色 | 说明 |
 |---|---|---|---|
 | `GET` | `/v1/presets/bodies` | C 端 | 获取 S/M/L 标准身材人台及已录入个人人台 |
+| `POST` | `/v1/persons/generate-body` | C 端 | 按身高/体重/胸腰臀（可选肩宽）在线生成专属全身人台并入库，双轨支持 `smplx-fitted`（需本地授权权重）与 `parametric-deform`（零依赖默认轨），生成后可直接衔接 `mode=head` 头部嫁接与试穿 |
 | `GET` | `/v1/store/products` | C 端 | 浏览商城已上架商品（支持按槽位/风格/价格/关键词筛选） |
 | `POST` | `/v1/merchant/products` | B 端 | 关联已完成 2DGS 建档的 `asset_id`，录入价格、面料、尺码表并创建草稿 |
 | `PATCH` | `/v1/merchant/products/{product_id}` | B 端 | 上架/下架、修改售价/尺码/面料标签 |
