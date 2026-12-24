@@ -20,6 +20,9 @@ export interface BodyPreset {
   hip_cm: number;
   shoulder_cm?: number;
   body_person_id: string;
+  body_asset_url?: string | null;
+  asset_available?: boolean;
+  sha256?: string | null;
 }
 
 export type SizeChart = Record<string, Record<string, number>>;
@@ -159,18 +162,25 @@ export interface OutfitShareCreateInput {
 
 export interface OutfitShareRecord {
   share_id: string;
-  person_id: string;
-  catalog_version: string;
-  garment_ids: string[];
+  person_id?: string;
+  catalog_version?: string;
+  garment_ids?: string[];
   title?: string;
   reason?: string;
   weather_context?: Record<string, unknown> | null;
   expires_at?: string;
+  public_body?: {
+    preset_id: string;
+    display_name?: string;
+    asset_url: string;
+  } | null;
   garments?: Array<{
     asset_id: string;
     slot?: string;
     display_name?: string;
+    asset_url?: string;
     url?: string;
+    size_label?: string | null;
   }>;
 }
 
@@ -448,6 +458,27 @@ export interface GarmentAdaptRequest {
   preset_id?: string;
   person_id?: string;
   inner_asset_id?: string;
+  inner_adaptation_key?: string;
+  reference_size?: string;
+  adaptation_config?: Record<string, unknown>;
+}
+
+export interface GarmentAdaptReport {
+  algo_version?: string;
+  metric_version?: string;
+  slot?: string;
+  target_size?: string;
+  confidence_level?: "high" | "medium" | "low";
+  estimated_mode?: boolean;
+  ease_cm?: Record<string, number>;
+  fit_warnings?: string[];
+  recommended_alternative?: string | null;
+  clamped_regions?: string[];
+  collision_before?: Record<string, number | string>;
+  collision_after?: Record<string, number | string>;
+  collision_final?: Record<string, number | string>;
+  quality?: Record<string, unknown>;
+  disclaimer?: string;
 }
 
 export interface GarmentAdaptResponse {
@@ -455,18 +486,23 @@ export interface GarmentAdaptResponse {
   cached: boolean;
   adapted_asset_url: string;
   size_bytes: number;
+  glb_sha256?: string;
+  body_digest?: string;
   confidence_level: "high" | "medium" | "low";
   fit_warnings: string[];
   disclaimer: string;
+  report?: GarmentAdaptReport;
 }
 
 /** POST /v1/garments/adapt（按体型与尺码生成并缓存适配服装 GLB） */
 export async function adaptGarmentForBody(
   catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
   payload: GarmentAdaptRequest,
+  signal?: AbortSignal,
 ): Promise<GarmentAdaptResponse> {
   const res = await fetch(`${endpointBase(catalog)}/v1/garments/adapt`, {
     method: "POST",
+    signal,
     headers: {
       ...buildHeaders(catalog.token),
       "Content-Type": "application/json",

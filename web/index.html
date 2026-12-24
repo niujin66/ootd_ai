@@ -55,6 +55,9 @@
             </div>
           </div>
 
+          <!-- 只读公开分享横幅 -->
+          <div id="shareReadonlyBanner" class="share-readonly-banner" hidden></div>
+
           <!-- 极轻手势引导（首次拖拽旋转后自动淡出） -->
           <div id="gestureHint" class="gesture-hint">拖拽旋转 · 滚轮缩放</div>
 
@@ -331,11 +334,39 @@
                   <div id="v2PresetChips" class="chip-wrap"></div>
                   <button type="button" id="v2OpenBodyGenBtn" class="text-action">+ 自定义五围</button>
                 </div>
+                <div id="v2SlotSizeBar" class="v2-slot-size-bar">
+                  <div class="v2-slot-size-head">
+                    <span id="v2ActiveSlotLabel"><strong>独立尺码</strong> · 正在加载…</span>
+                    <div class="v2-size-chips" role="group" aria-label="选择调整槽位">
+                      <button type="button" class="chip-btn is-active" data-v2-slot="inner_top">上衣</button>
+                      <button type="button" class="chip-btn" data-v2-slot="bottom">下装</button>
+                      <button type="button" class="chip-btn" data-v2-slot="outerwear">外套</button>
+                    </div>
+                  </div>
+                  <div id="v2SizeChips" class="v2-size-chips"></div>
+                  <div id="v2AdaptDetail" class="v2-adapt-detail" hidden></div>
+                </div>
                 <div id="v2FitStatus" class="v2-fit-status" hidden></div>
                 <div class="v2-bar-row">
+                  <button type="button" id="v2CompareBtnA" class="text-action">锁定对比 A</button>
+                  <button type="button" id="v2CompareBtnB" class="text-action">对比当前 B</button>
+                  <button type="button" id="v2CompareClearBtn" class="text-action" hidden>清除对比</button>
                   <button type="button" id="v2ShareOutfitBtn" class="text-action">分享当前搭配</button>
                   <button type="button" id="v2CancelShareBtn" class="text-action" hidden>取消分享</button>
                   <span id="v2ShareHint" class="muted-note"></span>
+                </div>
+                <div id="v2CompareBox" class="v2-compare-box" hidden>
+                  <div class="v2-compare-grid">
+                    <div class="v2-compare-card">
+                      <img id="v2CompareImgA" alt="对比视图 A" />
+                      <span id="v2CompareMetaA">—</span>
+                    </div>
+                    <div class="v2-compare-card">
+                      <img id="v2CompareImgB" alt="对比视图 B" />
+                      <span id="v2CompareMetaB">—</span>
+                    </div>
+                  </div>
+                  <div id="v2CompareDelta" class="muted-note"></div>
                 </div>
               </div>
               <dialog id="v2BodyGenDialog" class="server-dialog" closedby="any" aria-labelledby="v2BodyGenTitle">
