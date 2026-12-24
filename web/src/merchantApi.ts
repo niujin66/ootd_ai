@@ -98,6 +98,13 @@ export interface StoreProductQuery {
   q?: string;
 }
 
+export interface MerchantProductListQuery {
+  merchantId?: string;
+  listingStatus?: ListingStatus | "";
+  slot?: SlotName | "";
+  personId?: string;
+}
+
 export interface MerchantOverview {
   merchant_id?: string | null;
   merchants_count?: number;
@@ -280,6 +287,25 @@ export async function upsertMerchant(
   });
   const data = await readJsonOrThrow<MerchantRecord | { merchant?: MerchantRecord }>(res, "保存商家店铺失败");
   return (data as { merchant?: MerchantRecord }).merchant ?? (data as MerchantRecord);
+}
+
+/** GET /v1/merchant/products（返回商家全状态商品：draft / published / offline） */
+export async function fetchMerchantProducts(
+  baseUrl: string,
+  token: string,
+  query: MerchantProductListQuery = {},
+): Promise<MerchantProduct[]> {
+  const params = new URLSearchParams();
+  if (query.merchantId && query.merchantId.trim()) params.set("merchant_id", query.merchantId.trim());
+  if (query.listingStatus) params.set("listing_status", query.listingStatus);
+  if (query.slot) params.set("slot", query.slot);
+  if (query.personId && query.personId.trim()) params.set("person_id", query.personId.trim());
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchant/products${qs}`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ products?: MerchantProduct[] }>(res, "获取商家商品列表失败");
+  return Array.isArray(data.products) ? data.products : [];
 }
 
 /** POST /v1/merchant/products */
