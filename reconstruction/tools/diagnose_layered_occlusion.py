@@ -274,6 +274,8 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=240, help="离线光栅渲染宽度")
     parser.add_argument("--height", type=int, default=320, help="离线光栅渲染高度")
     parser.add_argument("--depth-tol-mm", type=float, default=1.5, help="深度领先容差（mm）")
+    parser.add_argument("--geom-only", action="store_true", help="跳过全量 8 方位软光栅，仅跑真实链式 GLB 适配与双向几何+物理冲突检测")
+    parser.add_argument("--raster-suspicious-max", type=int, default=0, help="在 --geom-only 后对非 incompatible 最差 Top-K 疑似漏检样本补跑 8 方位光栅与 PNG")
     args = parser.parse_args()
 
     out_dir = Path(args.output_dir)
@@ -429,24 +431,14 @@ def main() -> int:
                     height=args.height,
                 )
 
-                png_prefix: Path | None = None
-                if args.save_png and args.save_png_threshold < 0:
-                    png_prefix = out_dir / "png" / f"case_{cid}_{preset_id}_{inner_id}_{inner_sz}_{outer_id}_{outer_sz}"
+                mv = None
+                saer_dict: dict[str, Any]
+                views_list: list[dict[str, Any]]
+                if not args.geom_only:
+                    png_prefix: Path | None = None
+                    if args.save_png and args.save_png_threshold < 0:
+                        png_prefix = out_dir / "png" / f"case_{cid}_{preset_id}_{inner_id}_{inner_sz}_{outer_id}_{outer_sz}"
 
-                mv = evaluate_layered_8view(
-                    body_mesh=body_mesh,
-                    inner_mesh=inner_mesh,
-                    outer_mesh=outer_mesh,
-                    bottom_mesh=bottom_mesh,
-                    camera=cam,
-                    depth_tolerance_m=depth_tol_m,
-                    zone_annotation=zone_map.get(outer_id),
-                    save_png_prefix=png_prefix,
-                    title_label=f"{args.tag.upper()} CASE {cid}: {preset_id} {inner_id}({inner_sz})+{outer_id}({outer_sz})",
-                )
-
-                # Conditional PNG save for large batches (e.g., 288 cases)
-                if args.save_png and args.save_png_threshold >= 0 and mv.worst_view_saer >= args.save_png_threshold:
                     mv = evaluate_layered_8view(
                         body_mesh=body_mesh,
                         inner_mesh=inner_mesh,
@@ -455,9 +447,48 @@ def main() -> int:
                         camera=cam,
                         depth_tolerance_m=depth_tol_m,
                         zone_annotation=zone_map.get(outer_id),
-                        save_png_prefix=out_dir / "png" / f"case_{cid}_{preset_id}_{inner_id}_{inner_sz}_{outer_id}_{outer_sz}",
+                        save_png_prefix=png_prefix,
                         title_label=f"{args.tag.upper()} CASE {cid}: {preset_id} {inner_id}({inner_sz})+{outer_id}({outer_sz})",
                     )
+
+                    # Conditional PNG save for large batches (e.g., 288 cases)
+                    if args.save_png and args.save_png_threshold >= 0 and mv.worst_view_saer >= args.save_png_threshold:
+                        mv = evaluate_layered_8view(
+                            body_mesh=body_mesh,
+                            inner_mesh=inner_mesh,
+                            outer_mesh=outer_mesh,
+                            bottom_mesh=bottom_mesh,
+                            camera=cam,
+                            depth_tolerance_m=depth_tol_m,
+                            zone_annotation=zone_map.get(outer_id),
+                            save_png_prefix=out_dir / "png" / f"case_{cid}_{preset_id}_{inner_id}_{inner_sz}_{outer_id}_{outer_sz}",
+                            title_label=f"{args.tag.upper()} CASE {cid}: {preset_id} {inner_id}({inner_sz})+{outer_id}({outer_sz})",
+                        )
+                    saer_dict = {
+                        "mean_8view_saer": mv.mean_8view_saer,
+                        "worst_view_saer": mv.worst_view_saer,
+                        "worst_azimuth_deg": mv.worst_azimuth_deg,
+                        "worst_inner_saer": mv.worst_inner_saer,
+                        "worst_body_saer": mv.worst_body_saer,
+                        "max_connected_patch_px": mv.max_connected_patch_px,
+                        "mean_backface_hole_rate": mv.mean_backface_hole_rate,
+                        "zone_source": mv.zone_source,
+                        "depth_tolerance_mm": args.depth_tol_mm,
+                    }
+                    views_list = [asdict(v) for v in mv.views]
+                else:
+                    saer_dict = {
+                        "mean_8view_saer": None,
+                        "worst_view_saer": None,
+                        "worst_azimuth_deg": None,
+                        "worst_inner_saer": None,
+                        "worst_body_saer": None,
+                        "max_connected_patch_px": None,
+                        "mean_backface_hole_rate": None,
+                        "zone_source": "geom_only_skipped",
+                        "depth_tolerance_mm": args.depth_tol_mm,
+                    }
+                    views_list = []
 
                 glb_paths: dict[str, str] = {}
                 if args.save_glb:
@@ -482,7 +513,7 @@ def main() -> int:
                         "inner": f"{inner_id}:{inner_sz}",
                         "outer": f"{outer_id}:{outer_sz}",
                         "bottom": "bottom-002:L" if adapted_bottom_bytes else None,
-                        "camera": mv.camera,
+                        "camera": mv.camera if mv is not None else cam.to_dict(),
                         "azimuths_deg": [0, 45, 90, 135, 180, 225, 270, 315],
                         "glb_files": glb_paths,
                         "sha256": {
@@ -490,8 +521,8 @@ def main() -> int:
                             "inner": _sha256(adapted_inner_bytes),
                             "outer": _sha256(adapted_outer_bytes),
                         },
-                        "offline_worst_saer": mv.worst_view_saer,
-                        "offline_worst_azimuth_deg": mv.worst_azimuth_deg,
+                        "offline_worst_saer": mv.worst_view_saer if mv is not None else None,
+                        "offline_worst_azimuth_deg": mv.worst_azimuth_deg if mv is not None else None,
                         "note": "请 B 岗在真实 WebGL PBR 场景按以上 camera 与 azimuths 截屏核验，以区分材质/光影与几何问题。",
                     })
 
@@ -530,20 +561,10 @@ def main() -> int:
                     "outer_p95_gap_mm": outer_rep_dict.get("collision_final", {}).get("p95_gap_mm", 0.0),
                     "outer_median_gap_mm": outer_rep_dict.get("collision_final", {}).get("median_gap_mm", 0.0),
                     "geom": geom_metrics,
-                    "saer": {
-                        "mean_8view_saer": mv.mean_8view_saer,
-                        "worst_view_saer": mv.worst_view_saer,
-                        "worst_azimuth_deg": mv.worst_azimuth_deg,
-                        "worst_inner_saer": mv.worst_inner_saer,
-                        "worst_body_saer": mv.worst_body_saer,
-                        "max_connected_patch_px": mv.max_connected_patch_px,
-                        "mean_backface_hole_rate": mv.mean_backface_hole_rate,
-                        "zone_source": mv.zone_source,
-                        "depth_tolerance_mm": args.depth_tol_mm,
-                    },
-                    "views": [asdict(v) for v in mv.views],
-                    "summary_png": mv.summary_image_path,
-                    "strip_png": mv.strip_image_path,
+                    "saer": saer_dict,
+                    "views": views_list,
+                    "summary_png": mv.summary_image_path if mv is not None else None,
+                    "strip_png": mv.strip_image_path if mv is not None else None,
                     "bottom_check": bottom_info,
                 }
                 jf.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -551,14 +572,18 @@ def main() -> int:
                 records.append(rec)
 
                 if len(cases) <= 24 or idx % 24 == 0 or idx == len(cases):
+                    saer_msg = (
+                        f"SAER mean={mv.mean_8view_saer*100:.2f}% worst={mv.worst_view_saer*100:.2f}%@{mv.worst_azimuth_deg}deg patch={mv.max_connected_patch_px}px"
+                        if mv is not None
+                        else f"GEOM_ONLY conflict={rec['layer_conflict_level']} conf={rec['confidence_level']}"
+                    )
                     print(
                         f"[{idx:3d}/{len(cases)}] {cid} {preset_id} {inner_id}({inner_sz})+{outer_id}({outer_sz}) | "
                         f"legacy={geom_metrics['legacy_outer_vs_inner_all_rate']*100:.2f}% "
                         f"extOI={geom_metrics['ext_outer_vs_inner_clip_rate']*100:.2f}% "
                         f"extIO={geom_metrics['ext_inner_outside_outer_rate']*100:.2f}% "
                         f"OBody={geom_metrics['outer_vs_body_clip_rate']*100:.2f}% | "
-                        f"SAER mean={mv.mean_8view_saer*100:.2f}% worst={mv.worst_view_saer*100:.2f}%@{mv.worst_azimuth_deg}deg "
-                        f"patch={mv.max_connected_patch_px}px | {outer_ms:.0f}ms",
+                        f"{saer_msg} | {outer_ms:.0f}ms",
                         flush=True,
                     )
             except Exception as exc:
@@ -628,31 +653,170 @@ def main() -> int:
             encoding="utf-8",
         )
 
-    elapsed_s = round(time.perf_counter() - t_start_all, 2)
-    worst_sorted = sorted(records, key=lambda r: r["saer"]["worst_view_saer"], reverse=True)
-    agg = {
-        "tag": args.tag,
-        "git_commit": git_rev,
-        "requested_cases": len(cases),
-        "completed_cases": len(records),
-        "failed_cases": failures,
-        "elapsed_s": elapsed_s,
-        "mean_8view_saer_avg": round(float(np.mean([r["saer"]["mean_8view_saer"] for r in records])), 4) if records else 0.0,
-        "worst_view_saer_max": worst_sorted[0]["saer"]["worst_view_saer"] if worst_sorted else 0.0,
-        "worst_case_id": worst_sorted[0]["case_id"] if worst_sorted else None,
-        "top5_worst": [
-            {
-                "case_id": r["case_id"],
-                "combo": f"{r['preset']} {r['inner']}({r['inner_size']})+{r['outer']}({r['outer_size']})",
-                "worst_view_saer": r["saer"]["worst_view_saer"],
-                "worst_azimuth_deg": r["saer"]["worst_azimuth_deg"],
-                "mean_8view_saer": r["saer"]["mean_8view_saer"],
-                "ext_inner_outside_outer_rate": r["geom"]["ext_inner_outside_outer_rate"],
-                "outer_vs_body_clip_rate": r["geom"]["outer_vs_body_clip_rate"],
+    # Optional post-pass: 8-view rasterize Top-K worst non-incompatible suspicious combos
+    suspicious_results: list[dict[str, Any]] = []
+    if args.geom_only and args.raster_suspicious_max > 0 and records:
+        candidates = [r for r in records if r.get("layer_conflict_level") != "incompatible"]
+        candidates.sort(
+            key=lambda r: max(
+                float(r["geom"]["ext_inner_outside_outer_rate"]),
+                float(r["geom"]["ext_outer_vs_inner_clip_rate"]),
+                float(r["geom"]["outer_vs_body_clip_rate"]),
+            ),
+            reverse=True,
+        )
+        top_k = candidates[: args.raster_suspicious_max]
+        print(f"Running 8-view suspicious raster check on Top-{len(top_k)} non-incompatible cases...", flush=True)
+        for s_idx, rec in enumerate(top_k, start=1):
+            pid = rec["preset"]
+            iid, isz = rec["inner"], rec["inner_size"]
+            oid, osz = rec["outer"], rec["outer_size"]
+            cid = rec["case_id"]
+            b_bytes = body_cache[pid]
+            b_meas = presets[pid]
+            b_mesh = body_mesh_cache[pid]
+            in_all = products[iid]["size_chart"]
+            out_all = products[oid]["size_chart"]
+            ikey = (pid, iid, isz)
+            if ikey in inner_memo:
+                ad_in, _, _ = inner_memo[ikey]
+            else:
+                ad_in, _ = _call_adapt_compat(
+                    garment_cache[iid], b_bytes, slot="inner_top",
+                    body_meas=b_meas, target_size=isz, target_chart=in_all[isz],
+                    ref_chart=in_all["M"], chart_all=in_all,
+                )
+                inner_memo[ikey] = (ad_in, None, 0.0)
+            ad_out, _ = _call_adapt_compat(
+                garment_cache[oid], b_bytes, slot="outerwear",
+                body_meas=b_meas, target_size=osz, target_chart=out_all[osz],
+                ref_chart=out_all["M"], chart_all=out_all,
+                inner_bytes=ad_in, inner_size_chart=in_all[isz],
+            )
+            im = _extract_mesh(ad_in, ID_INNER)
+            om = _extract_mesh(ad_out, ID_OUTER)
+            b_min = b_mesh.positions.min(axis=0).astype(np.float64)
+            b_max = b_mesh.positions.max(axis=0).astype(np.float64)
+            cam_s = build_default_camera((b_min, b_max), include_bottom=False, width=args.width, height=args.height)
+            prefix_s = out_dir / "png_suspicious" / f"susp_{s_idx}_{cid}_{pid}_{iid}_{isz}_{oid}_{osz}"
+            mv_s = evaluate_layered_8view(
+                body_mesh=b_mesh, inner_mesh=im, outer_mesh=om, camera=cam_s,
+                depth_tolerance_m=depth_tol_m, zone_annotation=zone_map.get(oid),
+                save_png_prefix=prefix_s,
+                title_label=f"SUSP-{s_idx} {cid}: {pid} {iid}({isz})+{oid}({osz})",
+            )
+            s_entry = {
+                "rank": s_idx,
+                "case_id": cid,
+                "combo": f"{pid} {iid}({isz})+{oid}({osz})",
+                "layer_conflict_level": rec["layer_conflict_level"],
+                "confidence_level": rec["confidence_level"],
+                "geom": rec["geom"],
+                "saer": {
+                    "mean_8view_saer": mv_s.mean_8view_saer,
+                    "worst_view_saer": mv_s.worst_view_saer,
+                    "worst_azimuth_deg": mv_s.worst_azimuth_deg,
+                    "worst_inner_saer": mv_s.worst_inner_saer,
+                    "worst_body_saer": mv_s.worst_body_saer,
+                    "max_connected_patch_px": mv_s.max_connected_patch_px,
+                    "mean_backface_hole_rate": mv_s.mean_backface_hole_rate,
+                },
+                "summary_png": mv_s.summary_image_path,
+                "strip_png": mv_s.strip_image_path,
             }
-            for r in worst_sorted[:5]
-        ],
-    }
+            suspicious_results.append(s_entry)
+            print(
+                f"  [SUSP {s_idx}/{len(top_k)}] {cid} {s_entry['combo']} | conflict={rec['layer_conflict_level']} | "
+                f"SAER mean={mv_s.mean_8view_saer*100:.2f}% worst={mv_s.worst_view_saer*100:.2f}%@{mv_s.worst_azimuth_deg}deg "
+                f"(in={mv_s.worst_inner_saer*100:.2f}% bd={mv_s.worst_body_saer*100:.2f}%) patch={mv_s.max_connected_patch_px}px",
+                flush=True,
+            )
+        (out_dir / "suspicious_raster.json").write_text(
+            json.dumps({"tag": args.tag, "git_commit": git_rev, "top_k": suspicious_results}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    elapsed_s = round(time.perf_counter() - t_start_all, 2)
+    conflict_counts: dict[str, int] = {}
+    for r in records:
+        lv = str(r.get("layer_conflict_level", "unknown"))
+        conflict_counts[lv] = conflict_counts.get(lv, 0) + 1
+    raster_records = [r for r in records if r["saer"]["worst_view_saer"] is not None]
+    if raster_records:
+        worst_sorted = sorted(raster_records, key=lambda r: r["saer"]["worst_view_saer"], reverse=True)
+        agg = {
+            "tag": args.tag,
+            "git_commit": git_rev,
+            "mode": "full_8view_raster",
+            "requested_cases": len(cases),
+            "completed_cases": len(records),
+            "failed_cases": failures,
+            "conflict_counts": conflict_counts,
+            "elapsed_s": elapsed_s,
+            "mean_8view_saer_avg": round(float(np.mean([r["saer"]["mean_8view_saer"] for r in raster_records])), 4),
+            "worst_view_saer_max": worst_sorted[0]["saer"]["worst_view_saer"],
+            "worst_case_id": worst_sorted[0]["case_id"],
+            "top5_worst": [
+                {
+                    "case_id": r["case_id"],
+                    "combo": f"{r['preset']} {r['inner']}({r['inner_size']})+{r['outer']}({r['outer_size']})",
+                    "worst_view_saer": r["saer"]["worst_view_saer"],
+                    "worst_azimuth_deg": r["saer"]["worst_azimuth_deg"],
+                    "mean_8view_saer": r["saer"]["mean_8view_saer"],
+                    "ext_inner_outside_outer_rate": r["geom"]["ext_inner_outside_outer_rate"],
+                    "outer_vs_body_clip_rate": r["geom"]["outer_vs_body_clip_rate"],
+                }
+                for r in worst_sorted[:5]
+            ],
+        }
+    else:
+        geom_sorted = sorted(
+            records,
+            key=lambda r: max(
+                float(r["geom"]["ext_inner_outside_outer_rate"]),
+                float(r["geom"]["ext_outer_vs_inner_clip_rate"]),
+                float(r["geom"]["outer_vs_body_clip_rate"]),
+            ),
+            reverse=True,
+        )
+        non_incomp = [r for r in geom_sorted if r.get("layer_conflict_level") != "incompatible"]
+        agg = {
+            "tag": args.tag,
+            "git_commit": git_rev,
+            "mode": "geom_only_plus_suspicious_raster",
+            "requested_cases": len(cases),
+            "completed_cases": len(records),
+            "failed_cases": failures,
+            "conflict_counts": conflict_counts,
+            "elapsed_s": elapsed_s,
+            "suspicious_raster_count": len(suspicious_results),
+            "mean_ext_oi_pct": round(float(np.mean([r["geom"]["ext_outer_vs_inner_clip_rate"] for r in records])) * 100, 2) if records else 0.0,
+            "mean_ext_io_pct": round(float(np.mean([r["geom"]["ext_inner_outside_outer_rate"] for r in records])) * 100, 2) if records else 0.0,
+            "mean_obody_pct": round(float(np.mean([r["geom"]["outer_vs_body_clip_rate"] for r in records])) * 100, 2) if records else 0.0,
+            "seam_exceed_total": sum(int(r.get("seam_exceed_05mm_count", 0)) for r in records),
+            "top5_worst_all": [
+                {
+                    "case_id": r["case_id"],
+                    "combo": f"{r['preset']} {r['inner']}({r['inner_size']})+{r['outer']}({r['outer_size']})",
+                    "conflict": r["layer_conflict_level"],
+                    "ext_oi": r["geom"]["ext_outer_vs_inner_clip_rate"],
+                    "ext_io": r["geom"]["ext_inner_outside_outer_rate"],
+                    "obody": r["geom"]["outer_vs_body_clip_rate"],
+                }
+                for r in geom_sorted[:5]
+            ],
+            "top5_worst_non_incompatible": [
+                {
+                    "case_id": r["case_id"],
+                    "combo": f"{r['preset']} {r['inner']}({r['inner_size']})+{r['outer']}({r['outer_size']})",
+                    "conflict": r["layer_conflict_level"],
+                    "ext_oi": r["geom"]["ext_outer_vs_inner_clip_rate"],
+                    "ext_io": r["geom"]["ext_inner_outside_outer_rate"],
+                    "obody": r["geom"]["outer_vs_body_clip_rate"],
+                }
+                for r in non_incomp[:5]
+            ],
+        }
     (out_dir / "aggregate.json").write_text(json.dumps(agg, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"DONE tag={args.tag} completed={len(records)}/{len(cases)} failed={len(failures)} elapsed={elapsed_s}s out={out_dir}")
     return 1 if failures else 0
