@@ -1,21 +1,40 @@
-"""End-to-end pure-NumPy GLB garment adaptation pipeline (P0-09 & P0-10)."""
+"""End-to-end pure-NumPy/SciPy GLB garment adaptation pipeline (V2.1).
+
+Strictly measures quality on the FINAL exported GLB geometry so reported
+metrics match independent post-export reparsing within rounding error.
+Supports ``ablation_mode`` ("A".."E") for reproducible ablation studies.
+"""
 
 from __future__ import annotations
 
 import json
 import struct
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
 
-from .collision import CollisionMetrics, detect_and_resolve_collisions
+from .collision import (
+    CollisionMetrics,
+    detect_and_resolve_collisions,
+    measure_signed_distance_metrics,
+    resolve_residual_collisions,
+)
 from .deformation import apply_regional_deformation, build_deformation_plan
 from .quality import QualityMetrics, assess_geometry_quality
-from .regions import compute_region_weights
-from .smoothing import compute_welded_normals, laplacian_smooth_with_anchors
+from .regions import compute_region_weights, extract_body_cross_sections
+from .smoothing import (
+    build_position_weld_groups,
+    compute_welded_normals,
+    constrained_taubin_tangential_smooth,
+    enforce_seam_continuity,
+    laplacian_smooth_with_anchors,
+    measure_seam_continuity,
+    pack_seam_index,
+)
 
-ADAPTATION_ALGO_VERSION = "garment-adapt-v1.0"
+ADAPTATION_ALGO_VERSION = "garment-adapt-v2.1"
+METRIC_VERSION = "metric-v2.1"
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = b"JSON"
 _CHUNK_BIN = b"BIN\x00"
@@ -37,6 +56,15 @@ class AdaptationReport:
     collision_iters: int
     quality: dict[str, Any]
     disclaimer: str
+    metric_version: str = METRIC_VERSION
+    measurement_method: str = "nearest_vertex_normal_projection_approx"
+    fit_category: str = "comfortable"
+    collision_after_initial: dict[str, Any] = field(default_factory=dict)
+    collision_after_smoothing: dict[str, Any] = field(default_factory=dict)
+    collision_final: dict[str, Any] = field(default_factory=dict)
+    quality_final: dict[str, Any] = field(default_factory=dict)
+    geometry_digest: str = ""
+    validation_warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -130,7 +158,6 @@ def _read_indices(gltf: dict[str, Any], bin_buf: bytearray, prim: dict[str, Any]
 
 
 def _extract_reference_surface(glb_bytes: bytes) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray]]:
-    """Extract combined (points, normals, (bbox_min, bbox_max)) from a GLB."""
     gltf, bin_buf = _parse_glb(glb_bytes)
     pts_all: list[np.ndarray] = []
     nrm_all: list[np.ndarray] = []
@@ -168,10 +195,19 @@ def adapt_garment_glb(
     reference_size_chart: dict[str, Any] | None = None,
     size_chart_all: dict[str, dict[str, float]] | None = None,
     inner_garment_glb_bytes: bytes | None = None,
-    clearance_m: float = 0.004,
+    clearance_m: float = 0.0045,
+    ablation_mode: str = "E",
+    reparse_final: bool = True,
 ) -> tuple[bytes, AdaptationReport]:
-    """Adapt a garment GLB regionally for target body & size with unified collision correction."""
+    """Adapt a garment GLB regionally for target body & size with final-GLB quality re-measurement."""
+    mode = (ablation_mode or "E").strip().upper()
+    if mode not in ("A", "B", "C", "D", "E"):
+        raise ValueError(f"不支持的 ablation_mode：{ablation_mode}")
+
     body_pts, body_nrm, body_bounds = _extract_reference_surface(body_glb_bytes)
+    cross_sections = extract_body_cross_sections(body_pts, body_bounds)
+    body_center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
+
     inner_pts = inner_nrm = None
     if inner_garment_glb_bytes:
         inner_pts, inner_nrm, _ = _extract_reference_surface(inner_garment_glb_bytes)
@@ -199,7 +235,6 @@ def adapt_garment_glb(
     if not prim_entries:
         raise ValueError("服装 GLB 不含可用网格")
 
-    # Concatenate for unified collision/quality assessment while mapping back cleanly
     slices: list[tuple[int, int, int, int | None, int, int, np.ndarray]] = []
     orig_chunks: list[np.ndarray] = []
     nrm_chunks: list[np.ndarray] = []
@@ -212,7 +247,11 @@ def adapt_garment_glb(
         faces = _read_indices(gltf, bin_buf, prim, len(pos))
         if nrm_idx is not None:
             no, ns, nc, _ = _acc_layout(gltf, nrm_idx)
-            nrm = _read_vec3(bin_buf, no, ns, nc).astype(np.float64) if nc == len(pos) else compute_welded_normals(pos, faces).astype(np.float64)
+            nrm = (
+                _read_vec3(bin_buf, no, ns, nc).astype(np.float64)
+                if nc == len(pos)
+                else compute_welded_normals(pos, faces).astype(np.float64)
+            )
         else:
             nrm = compute_welded_normals(pos, faces).astype(np.float64)
         orig_chunks.append(pos)
@@ -226,41 +265,102 @@ def adapt_garment_glb(
     nrm_all = np.vstack(nrm_chunks)
     faces_all = np.vstack(face_chunks) if face_chunks else np.zeros((0, 3), dtype=np.int64)
 
-    region_names, region_weights = compute_region_weights(orig_all, body_bounds, slot)
-    deformed = apply_regional_deformation(orig_all, region_names, region_weights, plan, body_bounds)
+    # Identify UV-seam coincident vertex groups (normal-compatible only so inner linings stay distinct)
+    weld_groups = build_position_weld_groups(orig_all, nrm_all)
+    seam_index = pack_seam_index(weld_groups) if weld_groups else None
 
-    # Protect collar/hem/waistband extremes lightly during smoothing
-    g_min_y = float(deformed[:, 1].min())
-    g_max_y = float(deformed[:, 1].max())
-    anchor_mask = (deformed[:, 1] <= g_min_y + 0.015) | (deformed[:, 1] >= g_max_y - 0.015)
+    if mode == "A":
+        final_pts = orig_all.copy()
+        col_before = measure_signed_distance_metrics(final_pts, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz)
+        col_after_initial = col_before
+        col_after_smoothing = col_before
+        iters_run = 0
+    else:
+        # B/C/D/E: cross-section-aware regional deformation
+        use_cs = cross_sections if mode == "E" else None
+        region_names, region_weights = compute_region_weights(
+            orig_all, body_bounds, slot, cross_sections=use_cs
+        )
+        deformed = apply_regional_deformation(
+            orig_all, region_names, region_weights, plan, body_bounds, cross_sections=use_cs
+        )
+        if mode == "E" and seam_index is not None:
+            deformed = enforce_seam_continuity(deformed, seam_index)
 
-    # Resolve collisions against body (+ optional inner garment layer)
-    resolved, col_before, col_after, iters_run = detect_and_resolve_collisions(
-        deformed,
-        nrm_all,
-        body_pts,
-        body_nrm,
-        inner_garment_pts=inner_pts,
-        inner_garment_normals=inner_nrm,
-        clearance_m=clearance_m,
-    )
-    smoothed = laplacian_smooth_with_anchors(
-        resolved, faces_all, iterations=1, strength=0.18, anchor_mask=anchor_mask
-    )
-    new_normals = compute_welded_normals(smoothed, faces_all)
+        # Protect collar/hem/waistband extremes during smoothing
+        g_min_y = float(deformed[:, 1].min())
+        g_max_y = float(deformed[:, 1].max())
+        anchor_mask = (deformed[:, 1] <= g_min_y + 0.015) | (deformed[:, 1] >= g_max_y - 0.015)
 
-    quality = assess_geometry_quality(
-        orig_all,
-        smoothed,
-        faces_all,
-        collision_after=col_after,
-        fit_warnings=plan.fit_warnings,
-        clamped_regions=plan.clamped_regions,
-    )
+        if mode == "B":
+            col_before = measure_signed_distance_metrics(deformed, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz)
+            final_pts = deformed
+            col_after_initial = col_before
+            col_after_smoothing = col_before
+            iters_run = 0
+        else:
+            # Stage-1 collision resolution (preserve physical cap on incompatible sizes)
+            total_cap = 0.018 if plan.fit_category == "incompatible" else 0.024
+            resolved, col_before, col_after_initial, iters_run = detect_and_resolve_collisions(
+                deformed,
+                nrm_all,
+                body_pts,
+                body_nrm,
+                inner_garment_pts=inner_pts,
+                inner_garment_normals=inner_nrm,
+                clearance_m=clearance_m,
+                max_total_disp_m=total_cap,
+            )
+            if mode == "E" and seam_index is not None:
+                resolved = enforce_seam_continuity(resolved, seam_index)
+
+            if mode == "C":
+                final_pts = resolved
+                col_after_smoothing = col_after_initial
+            elif mode == "D":
+                smoothed = laplacian_smooth_with_anchors(
+                    resolved, faces_all, iterations=1, strength=0.18, anchor_mask=anchor_mask
+                )
+                snrm = compute_welded_normals(smoothed, faces_all).astype(np.float64)
+                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz)
+                final_pts = smoothed
+            else:
+                # Mode E (full V2.1): shrinkage-resistant Taubin tangential smoothing + seam sync + stage-2 polish
+                cur_nrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
+                smoothed = constrained_taubin_tangential_smooth(
+                    resolved,
+                    faces_all,
+                    cur_nrm,
+                    iterations=2,
+                    lam=0.28,
+                    mu=-0.29,
+                    tangent_weight=0.75,
+                    anchor_mask=anchor_mask,
+                    weld_groups=seam_index,
+                )
+                snrm = compute_welded_normals(smoothed, faces_all).astype(np.float64)
+                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz)
+
+                polished = resolve_residual_collisions(
+                    smoothed,
+                    snrm,
+                    body_pts,
+                    body_nrm,
+                    inner_garment_pts=inner_pts,
+                    inner_garment_normals=inner_nrm,
+                    clearance_m=0.0028,
+                    max_step_m=0.0025,
+                    max_total_disp_m=(0.006 if plan.fit_category == "incompatible" else 0.010),
+                )
+                if seam_index is not None:
+                    polished = enforce_seam_continuity(polished, seam_index)
+                final_pts = polished
+
+    new_normals = compute_welded_normals(final_pts, faces_all)
 
     # Write updated positions & normals back in place (zero dead bytes)
     for start, end, pos_idx, nrm_idx, po, ps, _ in slices:
-        sub_pos = smoothed[start:end].astype(np.float32)
+        sub_pos = final_pts[start:end].astype(np.float32)
         _write_vec3(bin_buf, po, ps, sub_pos)
         if len(sub_pos) > 0:
             gltf["accessors"][pos_idx]["min"] = [round(float(v), 6) for v in sub_pos.min(axis=0)]
@@ -271,23 +371,53 @@ def adapt_garment_glb(
                 _write_vec3(bin_buf, no, ns, new_normals[start:end])
 
     out_bytes = _pack_glb(gltf, bin_buf)
+
+    # P0-05: Always evaluate final quality against the FINAL exported GLB geometry!
+    if reparse_final:
+        eval_pts, eval_nrm, _ = _extract_reference_surface(out_bytes)
+    else:
+        eval_pts, eval_nrm = final_pts.astype(np.float32).astype(np.float64), new_normals.astype(np.float64)
+
+    col_final = measure_signed_distance_metrics(eval_pts, eval_nrm, body_pts, body_nrm, body_center_xz=body_center_xz)
+    seam_metrics = measure_seam_continuity(eval_pts, eval_nrm, weld_groups)
+    quality_final = assess_geometry_quality(
+        orig_all,
+        eval_pts,
+        faces_all,
+        collision_after=col_final,
+        fit_warnings=plan.fit_warnings,
+        clamped_regions=plan.clamped_regions,
+        seam_metrics=seam_metrics,
+    )
+
+    col_final_dict = asdict(col_final)
+    quality_final_dict = asdict(quality_final)
     report = AdaptationReport(
         algo_version=ADAPTATION_ALGO_VERSION,
+        metric_version=METRIC_VERSION,
+        measurement_method="nearest_vertex_normal_projection_approx",
         slot=(slot or "inner_top").strip().lower(),
         target_size=target_size,
-        confidence_level=quality.confidence_level,
+        fit_category=plan.fit_category,
+        confidence_level=quality_final.confidence_level,
         estimated_mode=plan.estimated_mode,
         ease_cm=plan.ease_cm,
         fit_warnings=plan.fit_warnings,
         recommended_alternative=plan.recommended_alternative,
         clamped_regions=plan.clamped_regions,
         collision_before=asdict(col_before),
-        collision_after=asdict(col_after),
+        collision_after_initial=asdict(col_after_initial),
+        collision_after_smoothing=asdict(col_after_smoothing),
+        collision_final=col_final_dict,
+        collision_after=col_final_dict,
         collision_iters=iters_run,
-        quality=asdict(quality),
+        quality=quality_final_dict,
+        quality_final=quality_final_dict,
+        geometry_digest=quality_final.geometry_digest,
+        validation_warnings=quality_final.validation_warnings,
         disclaimer=(
-            "基于分区域非均匀参数变形与阻尼碰撞修正生成（非动态布料物理仿真），"
-            "仅作多体型/多尺码上身轮廓参考；穿模指标同时报告全顶点与可见外表面两套口径。"
+            "基于截面驱动分区域变形、防收缩约束平滑与两阶段轻量碰撞复查生成（非动态布料物理仿真），"
+            "最终质量报告严格基于导出 GLB 重新解析测量；穿透指标为最近顶点法线投影近似值。"
         ),
     )
     return out_bytes, report

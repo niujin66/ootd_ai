@@ -1,14 +1,15 @@
-"""Unified signed-distance clipping detection and damped multi-layer collision resolution.
+"""Unified signed-distance clipping detection and damped two-stage collision resolution.
 
-Unified sign convention (P0-10):
+Unified sign convention:
 - ``d(v) > 0``: outside the reference body/inner surface (safe gap).
 - ``d(v) < 0``: inside / penetrating the reference surface (clipping).
 
-Always reports BOTH metrics transparently so inner shells of double-sided
-garments are never conflated with visible outer-surface penetration:
-- ``all_vertex_penetration_rate``: fraction of all garment vertices with ``d < 0``.
-- ``outer_surface_visible_clip_rate``: fraction of outward-facing visible vertices
-  (normal dot radial outward > -0.1) with ``d < 0``.
+Honesty boundary:
+This module computes a lightweight **nearest-vertex + normal-projection
+approximation** (NOT an exact global SDF, screen-space visible clipping area,
+or real-world physical try-on accuracy). Both ``all_vertex_penetration_rate``
+and ``outer_surface_visible_clip_rate`` (approximate outward-facing vertex
+penetration ratio) are always reported alongside gap & penetration quantiles.
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ class _NearestNeighborIndex:
     def __init__(self, ref_pts: np.ndarray):
         self._ref = np.asarray(ref_pts, dtype=np.float32)
         self._tree = _SciPyKDTree(self._ref) if _SciPyKDTree is not None else None
-        # Spatial grid/stride subsampling if reference cloud is huge on pure-NumPy fallback
         if self._tree is None and len(self._ref) > 6000:
             step = max(1, len(self._ref) // 6000)
             self._ref = self._ref[::step]
@@ -64,11 +64,17 @@ class CollisionMetrics:
     min_signed_distance_m: float
     p05_signed_distance_m: float
     penetrating_count: int
+    max_penetration_mm: float = 0.0
+    p95_penetration_mm: float = 0.0
+    mean_penetration_mm: float = 0.0
+    median_gap_mm: float = 0.0
+    p95_gap_mm: float = 0.0
+    max_gap_mm: float = 0.0
     sign_convention: str = "positive_outside_negative_inside"
+    measurement_method: str = "nearest_vertex_normal_projection_approx"
 
 
 def _outer_surface_mask(vertices: np.ndarray, normals: np.ndarray, body_center_xz: np.ndarray) -> np.ndarray:
-    """Identify outward-facing garment vertices to separate double-sided inner shells."""
     if len(vertices) == 0:
         return np.zeros(0, dtype=bool)
     radial = np.zeros_like(vertices, dtype=np.float64)
@@ -78,7 +84,6 @@ def _outer_surface_mask(vertices: np.ndarray, normals: np.ndarray, body_center_x
     valid = r_len[:, 0] > 1e-4
     radial[valid] = radial[valid] / r_len[valid]
     dots = np.sum(normals * radial, axis=1)
-    # Keep top/shoulder/horizontal caps and outward sides; exclude clearly inward lining
     return (~valid) | (dots > -0.10) | (np.abs(normals[:, 1]) > 0.65)
 
 
@@ -124,7 +129,10 @@ def measure_signed_distance_metrics(
     outer_count = int(outer_mask.sum())
 
     all_pen = sd < 0.0
-    outer_pen = all_pen & outer_mask
+    outer_sd = sd[outer_mask]
+    outer_pen = outer_sd < 0.0
+    pen_mm = -outer_sd[outer_pen] * 1000.0
+    gap_mm = outer_sd[~outer_pen] * 1000.0
     return CollisionMetrics(
         total_vertices=int(len(garment_pts)),
         outer_vertices=outer_count,
@@ -133,6 +141,12 @@ def measure_signed_distance_metrics(
         min_signed_distance_m=round(float(sd.min()), 5),
         p05_signed_distance_m=round(float(np.percentile(sd, 5)), 5),
         penetrating_count=int(all_pen.sum()),
+        max_penetration_mm=round(float(pen_mm.max()), 2) if len(pen_mm) else 0.0,
+        p95_penetration_mm=round(float(np.percentile(pen_mm, 95)), 2) if len(pen_mm) else 0.0,
+        mean_penetration_mm=round(float(pen_mm.mean()), 2) if len(pen_mm) else 0.0,
+        median_gap_mm=round(float(np.median(gap_mm)), 2) if len(gap_mm) else 0.0,
+        p95_gap_mm=round(float(np.percentile(gap_mm, 95)), 2) if len(gap_mm) else 0.0,
+        max_gap_mm=round(float(gap_mm.max()), 2) if len(gap_mm) else 0.0,
     )
 
 
@@ -144,19 +158,15 @@ def detect_and_resolve_collisions(
     *,
     inner_garment_pts: np.ndarray | None = None,
     inner_garment_normals: np.ndarray | None = None,
-    clearance_m: float = 0.004,
-    inner_clearance_m: float = 0.003,
+    clearance_m: float = 0.0045,
+    inner_clearance_m: float = 0.0035,
     damping: float = 0.65,
-    max_iters: int = 6,
-    max_step_m: float = 0.004,
-    max_total_disp_m: float = 0.018,
+    max_iters: int = 8,
+    max_step_m: float = 0.0045,
+    max_total_disp_m: float = 0.022,
     only_outer_surface: bool = True,
 ) -> tuple[np.ndarray, CollisionMetrics, CollisionMetrics, int]:
-    """Iteratively push penetrating garment vertices outside body (+ optional inner layer).
-
-    Enforces strict per-step and cumulative displacement caps to avoid ballooning
-    or spikes on seams, cuffs, or collars.
-    """
+    """Iteratively push penetrating garment vertices outside body (+ optional inner layer)."""
     pts = np.asarray(garment_pts, dtype=np.float64).copy()
     g_nrm = np.asarray(garment_normals, dtype=np.float64)
     if len(pts) == 0 or len(body_pts) == 0:
@@ -178,7 +188,6 @@ def detect_and_resolve_collisions(
     iters_run = 0
     for _ in range(max(1, max_iters)):
         moved_any = False
-        # 1. Body clearance pass
         sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
         hit = outer_mask & (sd < clearance_m) & (sd > -0.06)
         if np.any(hit):
@@ -186,7 +195,6 @@ def detect_and_resolve_collisions(
             pts[hit] += push * nn_nrm[hit]
             moved_any = True
 
-        # 2. Optional inner-layer clearance pass (e.g., outerwear over inner_top)
         if inner_tree is not None and inner_garment_pts is not None and inner_garment_normals is not None:
             isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_garment_pts, inner_garment_normals)
             ihit = outer_mask & (isd < inner_clearance_m) & (isd > -0.05)
@@ -195,7 +203,6 @@ def detect_and_resolve_collisions(
                 pts[ihit] += ipush * inrm[ihit]
                 moved_any = True
 
-        # Clamp cumulative displacement
         disp = pts - orig
         disp_len = np.linalg.norm(disp, axis=1, keepdims=True)
         too_far = disp_len[:, 0] > max_total_disp_m
@@ -208,3 +215,55 @@ def detect_and_resolve_collisions(
 
     after = measure_signed_distance_metrics(pts, g_nrm, body_pts, body_normals, body_center_xz=center_xz)
     return pts, before, after, iters_run
+
+
+def resolve_residual_collisions(
+    garment_pts: np.ndarray,
+    garment_normals: np.ndarray,
+    body_pts: np.ndarray,
+    body_normals: np.ndarray,
+    *,
+    inner_garment_pts: np.ndarray | None = None,
+    inner_garment_normals: np.ndarray | None = None,
+    clearance_m: float = 0.0025,
+    max_iters: int = 3,
+    max_step_m: float = 0.003,
+    max_total_disp_m: float = 0.010,
+) -> np.ndarray:
+    """Gentle stage-2 collision polish after smoothing to eliminate pullback clips."""
+    pts = np.asarray(garment_pts, dtype=np.float64).copy()
+    g_nrm = np.asarray(garment_normals, dtype=np.float64)
+    if len(pts) == 0 or len(body_pts) == 0:
+        return pts
+    center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
+    outer_mask = _outer_surface_mask(pts, g_nrm, center_xz)
+    body_tree = _NearestNeighborIndex(body_pts)
+    inner_tree = (
+        _NearestNeighborIndex(inner_garment_pts)
+        if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0
+        else None
+    )
+    orig = pts.copy()
+    for _ in range(max_iters):
+        moved = False
+        sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
+        hit = outer_mask & (sd < clearance_m) & (sd > -0.05)
+        if np.any(hit):
+            push = np.clip(0.58 * (clearance_m - sd[hit]), 0.0, max_step_m)[:, None]
+            pts[hit] += push * nn_nrm[hit]
+            moved = True
+        if inner_tree is not None and inner_garment_pts is not None and inner_garment_normals is not None:
+            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_garment_pts, inner_garment_normals)
+            ihit = outer_mask & (isd < 0.002) & (isd > -0.04)
+            if np.any(ihit):
+                ipush = np.clip(0.55 * (0.002 - isd[ihit]), 0.0, max_step_m)[:, None]
+                pts[ihit] += ipush * inrm[ihit]
+                moved = True
+        disp = pts - orig
+        dl = np.linalg.norm(disp, axis=1, keepdims=True)
+        over = dl[:, 0] > max_total_disp_m
+        if np.any(over):
+            pts[over] = orig[over] + disp[over] * (max_total_disp_m / dl[over])
+        if not moved:
+            break
+    return pts

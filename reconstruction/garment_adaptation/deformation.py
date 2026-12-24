@@ -1,4 +1,4 @@
-"""Size-chart-driven regional non-uniform garment deformation with physical sanity clamps."""
+"""Size-chart-driven cross-section-aware regional deformation with physical sanity clamps."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+
+from .regions import BodyCrossSections
 
 MIN_REGION_SCALE = 0.78
 MAX_REGION_SCALE = 1.32
@@ -30,6 +32,7 @@ class DeformationPlan:
     recommended_alternative: str | None = None
     estimated_mode: bool = False
     clamped_regions: list[str] = field(default_factory=list)
+    fit_category: str = "comfortable"  # comfortable | snug_warning | incompatible
 
 
 def _clamp_scale(val: float, region: str, clamped: list[str]) -> float:
@@ -72,6 +75,7 @@ def build_deformation_plan(
     warnings: list[str] = []
     ease_cm: dict[str, float] = {}
     estimated = reference_dims is None or not isinstance(reference_dims, dict)
+    fit_category = "comfortable"
 
     b_h = _f(body_measurements, "height_cm") or _BASE_BODY["height_cm"]
     b_chest = _f(body_measurements, "chest_cm") or _BASE_BODY["chest_cm"]
@@ -93,10 +97,14 @@ def build_deformation_plan(
         ease_cm["waist_cm"] = e_waist
         ease_cm["hip_cm"] = e_hip
         if e_waist < 0:
+            fit_category = "incompatible"
             warnings.append(f"腰围余量为负（{e_waist} cm），{target_size} 码无法舒适系扣，建议升码")
         elif e_waist < 1.5:
+            fit_category = "snug_warning"
             warnings.append(f"腰围余量偏紧（{e_waist} cm），坐姿可能勒腰")
         if e_hip < 2.0:
+            if fit_category != "incompatible":
+                fit_category = "snug_warning"
             warnings.append(f"臀围余量偏紧（{e_hip} cm），跨步活动受限")
 
         s_waist = _clamp_scale(g_waist / r_waist, "waistband", clamped)
@@ -127,33 +135,45 @@ def build_deformation_plan(
         ease_cm["chest_cm"] = e_chest
         ease_cm["shoulder_cm"] = e_sh
         if e_chest < 0:
+            fit_category = "incompatible"
             warnings.append(f"胸围余量为负（{e_chest} cm），{target_size} 码明显偏紧，建议升码")
         elif e_chest < (8.0 if norm_slot == "outerwear" else 2.5):
+            fit_category = "snug_warning"
             warnings.append(f"胸围余量偏紧（{e_chest} cm），活动空间有限")
         if e_sh < -1.0:
+            if fit_category != "incompatible":
+                fit_category = "snug_warning"
             warnings.append(f"肩宽不足（{e_sh} cm），肩线可能偏窄")
 
         s_chest = _clamp_scale(g_chest / r_chest, "chest", clamped)
         s_sh = _clamp_scale(g_sh / r_sh, "shoulder", clamped)
         s_len = _clamp_scale((g_len / r_len) if g_len else height_ratio, "length", clamped)
-        s_waist = _clamp_scale(0.65 * s_chest + 0.35 * (b_waist / _BASE_BODY["waist_cm"]), "waist", clamped)
+        # Differentiate chest vs waist/abdomen expansion using target body waist ratio
+        waist_body_ratio = b_waist / _BASE_BODY["waist_cm"]
+        s_waist_raw = 0.55 * s_chest + 0.45 * waist_body_ratio
+        # Do NOT secretly expand incompatible/negative-ease sizes to hide clipping
+        if fit_category == "incompatible":
+            s_waist_raw = min(s_waist_raw, max(s_chest, 1.0))
+        s_waist = _clamp_scale(s_waist_raw, "waist", clamped)
         s_collar = _clamp_scale(1.0 + 0.35 * (s_sh - 1.0), "collar", clamped)
         s_sleeve = _clamp_scale(0.55 * s_chest + 0.45 * height_ratio, "sleeve", clamped)
-        # Depth (Z) responds with milder sqrt curve so chest changes stay elliptical, not boxy
-        sz_chest = math.sqrt(s_chest)
-        sz_waist = math.sqrt(s_waist)
+        # Z depth follows body fullness smoothly (avoiding boxy uniform XYZ scaling)
+        sz_chest = 0.55 * s_chest + 0.45 * math.sqrt(s_chest)
+        sz_waist = 0.50 * s_waist + 0.50 * math.sqrt(s_waist)
+        if fit_category == "incompatible":
+            sz_chest = min(sz_chest, math.sqrt(max(s_chest, 0.78)))
+            sz_waist = min(sz_waist, math.sqrt(max(s_waist, 0.78)))
 
         scales = {
             "collar": (s_collar, s_len, s_collar),
             "shoulder": (s_sh, s_len, 0.5 * s_sh + 0.5 * sz_chest),
             "chest": (s_chest, s_len, sz_chest),
             "waist": (s_waist, s_len, sz_waist),
-            "hem": (0.85 * s_waist + 0.15 * s_chest, s_len, 0.85 * sz_waist + 0.15 * sz_chest),
+            "hem": (0.82 * s_waist + 0.18 * s_chest, s_len, 0.82 * sz_waist + 0.18 * sz_chest),
             "sleeve_left": (s_sleeve, s_len, 0.5 * s_sleeve + 0.5 * sz_chest),
             "sleeve_right": (s_sleeve, s_len, 0.5 * s_sleeve + 0.5 * sz_chest),
         }
 
-    # Suggest a larger/better size when warnings occurred
     alt_size: str | None = None
     if warnings and size_chart_all:
         ordered = list(size_chart_all.keys())
@@ -171,6 +191,7 @@ def build_deformation_plan(
         recommended_alternative=alt_size,
         estimated_mode=estimated,
         clamped_regions=clamped,
+        fit_category=fit_category,
     )
 
 
@@ -180,17 +201,28 @@ def apply_regional_deformation(
     region_weights: np.ndarray,
     plan: DeformationPlan,
     body_bounds_yup: tuple[np.ndarray, np.ndarray],
+    *,
+    cross_sections: BodyCrossSections | None = None,
 ) -> np.ndarray:
-    """Apply smooth Linear Blend regional transforms: ``v'_i = sum_r w_ir * T_r(v_i)``."""
+    """Apply smooth Linear Blend regional transforms in local torso coordinates C(y)."""
     pts = np.asarray(vertices_yup, dtype=np.float64)
     if len(pts) == 0:
         return pts.copy()
 
     b_min = np.asarray(body_bounds_yup[0], dtype=np.float64)
     b_max = np.asarray(body_bounds_yup[1], dtype=np.float64)
-    cx = 0.5 * float(b_min[0] + b_max[0])
-    cz = 0.5 * float(b_min[2] + b_max[2])
-    y_anchor = float(pts[:, 1].max()) if plan.slot != "bottom" else float(pts[:, 1].max())
+    global_cx = 0.5 * float(b_min[0] + b_max[0])
+    global_cz = 0.5 * float(b_min[2] + b_max[2])
+    y_anchor = float(pts[:, 1].max())
+
+    if cross_sections is not None:
+        local_cx, local_cz, _, _ = cross_sections.eval_at(pts[:, 1])
+        # Blend gently with global axis so sleeves & collar don't shear vertically
+        cx = 0.65 * local_cx + 0.35 * global_cx
+        cz = 0.65 * local_cz + 0.35 * global_cz
+    else:
+        cx = np.full(len(pts), global_cx, dtype=np.float64)
+        cz = np.full(len(pts), global_cz, dtype=np.float64)
 
     scale_matrix = np.ones((len(region_names), 3), dtype=np.float64)
     for ri, rname in enumerate(region_names):

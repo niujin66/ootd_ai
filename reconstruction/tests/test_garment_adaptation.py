@@ -138,6 +138,54 @@ class TestGarmentAdaptation(unittest.TestCase):
         self.assertTrue(np.allclose(nrm[0], nrm[3], atol=1e-6))
         self.assertTrue(np.allclose(nrm[2], nrm[4], atol=1e-6))
 
+    def test_v21_final_glb_remeasure_matches_report_and_ablation(self):
+        from reconstruction.garment_adaptation.pipeline import _extract_reference_surface
+        from reconstruction.garment_adaptation.collision import measure_signed_distance_metrics
+
+        body_glb = _make_cylinder_glb(0.0, 1.72, 0.145)
+        garment_glb = _make_cylinder_glb(0.85, 1.48, 0.150)
+        body_meas = {"height_cm": 175.0, "chest_cm": 96.0, "waist_cm": 80.0, "hip_cm": 95.0, "shoulder_cm": 45.0}
+        chart = {
+            "S": {"chest_cm": 88.0, "shoulder_cm": 42.0, "length_cm": 64.0},
+            "M": {"chest_cm": 98.0, "shoulder_cm": 45.0, "length_cm": 68.0},
+            "L": {"chest_cm": 108.0, "shoulder_cm": 48.0, "length_cm": 72.0},
+        }
+        bpts, bnrm, _ = _extract_reference_surface(body_glb)
+        out_e, rep_e = adapt_garment_glb(
+            garment_glb, body_glb, slot="inner_top", body_measurements=body_meas,
+            target_size="L", target_size_chart=chart["L"], reference_size_chart=chart["M"],
+            size_chart_all=chart, ablation_mode="E", reparse_final=True,
+        )
+        gpts, gnrm, _ = _extract_reference_surface(out_e)
+        reparsed = measure_signed_distance_metrics(gpts, gnrm, bpts, bnrm)
+        self.assertAlmostEqual(
+            rep_e.collision_final["outer_surface_visible_clip_rate"],
+            reparsed.outer_surface_visible_clip_rate,
+            places=4,
+        )
+        self.assertEqual(rep_e.collision_after, rep_e.collision_final)
+        self.assertEqual(rep_e.quality["seam_exceed_05mm_count"], 0)
+        self.assertTrue(len(rep_e.geometry_digest) == 24)
+
+        # Ensure incompatible negative-ease size preserves warning and category
+        _, rep_s = adapt_garment_glb(
+            garment_glb, body_glb, slot="inner_top", body_measurements=body_meas,
+            target_size="S", target_size_chart=chart["S"], reference_size_chart=chart["M"],
+            size_chart_all=chart, ablation_mode="E",
+        )
+        self.assertEqual(rep_s.fit_category, "incompatible")
+        self.assertTrue(len(rep_s.fit_warnings) > 0)
+
+        # Ablation modes A..E all produce valid outputs deterministically
+        for m in ("A", "B", "C", "D", "E"):
+            ob, rm = adapt_garment_glb(
+                garment_glb, body_glb, slot="inner_top", body_measurements=body_meas,
+                target_size="L", target_size_chart=chart["L"], reference_size_chart=chart["M"],
+                size_chart_all=chart, ablation_mode=m,
+            )
+            self.assertEqual(ob[:4], b"glTF")
+            self.assertTrue(rm.quality["all_finite"])
+
 
 if __name__ == "__main__":
     unittest.main()

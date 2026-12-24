@@ -1,12 +1,14 @@
-"""Geometry quality verification and confidence grading for adapted garments."""
+"""Geometry quality verification, seam continuity audit, and honest confidence grading."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from .collision import CollisionMetrics
+from .smoothing import SeamMetrics
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,12 @@ class QualityMetrics:
     p95_edge_stretch_ratio: float
     confidence_level: str  # high | medium | low
     issues: list[str]
+    geometry_digest: str = ""
+    seam_max_gap_mm: float = 0.0
+    seam_mean_gap_mm: float = 0.0
+    seam_max_normal_angle_deg: float = 0.0
+    seam_exceed_05mm_count: int = 0
+    validation_warnings: list[str] = field(default_factory=list)
 
 
 def _tri_normals(pts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -35,6 +43,15 @@ def _edge_lengths(pts: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return np.concatenate([e0, e1, e2])
 
 
+def compute_geometry_digest(pts: np.ndarray, faces: np.ndarray) -> str:
+    h = hashlib.sha256()
+    if len(pts) > 0:
+        h.update(np.asarray(pts, dtype=np.float32).tobytes())
+    if len(faces) > 0:
+        h.update(np.asarray(faces, dtype=np.int32).tobytes())
+    return h.hexdigest()[:24]
+
+
 def assess_geometry_quality(
     orig_pts: np.ndarray,
     new_pts: np.ndarray,
@@ -43,10 +60,12 @@ def assess_geometry_quality(
     collision_after: CollisionMetrics,
     fit_warnings: list[str],
     clamped_regions: list[str],
+    seam_metrics: SeamMetrics | None = None,
 ) -> QualityMetrics:
     preserved = len(orig_pts) == len(new_pts)
     finite = bool(np.all(np.isfinite(new_pts)))
     issues: list[str] = []
+    val_warnings: list[str] = []
 
     if not preserved:
         issues.append("顶点数发生变化")
@@ -82,9 +101,12 @@ def assess_geometry_quality(
     if p95_stretch > 1.45:
         issues.append(f"局部拉伸较大（p95={p95_stretch}x）")
     if collision_after.outer_surface_visible_clip_rate > 0.08:
-        issues.append(f"可见外表面穿模率仍偏高（{collision_after.outer_surface_visible_clip_rate:.1%}）")
+        issues.append(f"外向表面近似穿透比例仍偏高（{collision_after.outer_surface_visible_clip_rate:.1%}）")
+    if seam_metrics and seam_metrics.exceed_05mm_count > 0:
+        val_warnings.append(f"存在 {seam_metrics.exceed_05mm_count} 组接缝位置差 > 0.5mm")
+    if collision_after.p95_gap_mm > 65.0:
+        val_warnings.append(f"P95 间隙偏大（{collision_after.p95_gap_mm} mm），需核查异常膨胀")
 
-    # Honest confidence grading
     if not preserved or not finite or fit_warnings or len(issues) >= 2:
         confidence = "low"
     elif clamped_regions or issues or collision_after.outer_surface_visible_clip_rate > 0.03:
@@ -101,4 +123,10 @@ def assess_geometry_quality(
         p95_edge_stretch_ratio=p95_stretch,
         confidence_level=confidence,
         issues=issues,
+        geometry_digest=compute_geometry_digest(new_pts, faces) if finite else "",
+        seam_max_gap_mm=seam_metrics.max_gap_mm if seam_metrics else 0.0,
+        seam_mean_gap_mm=seam_metrics.mean_gap_mm if seam_metrics else 0.0,
+        seam_max_normal_angle_deg=seam_metrics.max_normal_angle_deg if seam_metrics else 0.0,
+        seam_exceed_05mm_count=seam_metrics.exceed_05mm_count if seam_metrics else 0,
+        validation_warnings=val_warnings,
     )
