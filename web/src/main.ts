@@ -22,6 +22,7 @@ import {
   uploadAssetToServer,
 } from "./catalog";
 import { createMerchantUploadController } from "./merchantUpload";
+import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import {
   DEFAULT_FIT_OFFSET,
   FitOffset,
@@ -942,6 +943,8 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   renderGarmentGrid();
   renderLookbook();
   renderCustomPersonList();
+  merchantWorkbench.syncCatalog(merged);
+  scanRemoteNotice.hidden = merged.source === "remote";
 
   const hdrs: Record<string, string> | undefined =
     merged.source === "remote"
@@ -992,14 +995,23 @@ async function refreshPhotoBakePreview(): Promise<void> {
   }
 }
 
-function openUploadDialog(tab: "photo" | "glb" | "scan" = "photo"): void {
+function switchSidebarTab(targetTab: string): void {
+  document.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((b) => {
+    const active = b.dataset.tab === targetTab;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll<HTMLElement>(".tab-panel").forEach((panel) => {
+    panel.hidden = panel.id !== `tab-${targetTab}`;
+  });
+}
+
+function openUploadDialog(tab: "photo" | "glb" = "photo"): void {
   const isRemote = activeCatalog?.source === "remote";
   photoSyncRemoteRow.hidden = !isRemote;
   glbSyncRemoteRow.hidden = !isRemote;
-  scanRemoteNotice.hidden = isRemote;
   photoUploadErr.hidden = true;
   glbUploadErr.hidden = true;
-  scanUploadErr.hidden = true;
   renderCustomPersonList();
 
   document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
@@ -1007,7 +1019,6 @@ function openUploadDialog(tab: "photo" | "glb" | "scan" = "photo"): void {
   });
   document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
   document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
-  document.getElementById("uploadTabScan")!.hidden = tab !== "scan";
 
   uploadDialog.showModal();
 }
@@ -1042,24 +1053,35 @@ autoRotateBtn.addEventListener("click", () => {
   viewer.setAutoRotate(next);
 });
 
+document.getElementById("resetViewBtn")!.addEventListener("click", () => {
+  viewer.resetView();
+  document.querySelectorAll("[data-cam]").forEach((b) => {
+    b.classList.toggle("is-active", (b as HTMLButtonElement).dataset.cam === "full");
+  });
+});
+
 document.getElementById("randomLookBtn")!.addEventListener("click", pickRandomOutfit);
 
 document.getElementById("openUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
 document.getElementById("inlineUploadBtn")!.addEventListener("click", () => openUploadDialog("photo"));
+document.getElementById("jumpPhotoGlbBtn")!.addEventListener("click", () => openUploadDialog("photo"));
 document.getElementById("closeUploadX")!.addEventListener("click", () => void closeTopLayer(uploadDialog));
 
+document.getElementById("uploadJumpScanTabBtn")!.addEventListener("click", () => {
+  void closeTopLayer(uploadDialog);
+  switchSidebarTab("merchant");
+  document.getElementById("merchantScanCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
 document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((btn) => {
+  if (!btn.dataset.uploadTab) return;
   btn.addEventListener("click", () => {
-    const tab = (btn.dataset.uploadTab || "photo") as "photo" | "glb" | "scan";
+    const tab = (btn.dataset.uploadTab || "photo") as "photo" | "glb";
     document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((b) => {
       b.classList.toggle("is-active", b === btn);
     });
     document.getElementById("uploadTabPhoto")!.hidden = tab !== "photo";
     document.getElementById("uploadTabGlb")!.hidden = tab !== "glb";
-    document.getElementById("uploadTabScan")!.hidden = tab !== "scan";
-    if (tab === "scan") {
-      scanRemoteNotice.hidden = activeCatalog?.source === "remote";
-    }
   });
 });
 
@@ -1300,6 +1322,52 @@ importGlbBtn.addEventListener("click", async () => {
   }
 });
 
+// --------- 商家 3D 上新工作台控制器（B-2） ---------
+const merchantWorkbench = createMerchantWorkbenchController({
+  elements: {
+    modeBadge: document.getElementById("merchantModeBadge")!,
+    shopNameLabel: document.getElementById("merchantShopNameLabel")!,
+    toggleShopEditBtn: document.getElementById("toggleShopEditBtn") as HTMLButtonElement,
+    refreshBtn: document.getElementById("refreshMerchantBtn") as HTMLButtonElement,
+    shopEditBox: document.getElementById("merchantShopEditBox")!,
+    merchantIdInput: document.getElementById("merchantIdInput") as HTMLInputElement,
+    shopNameInput: document.getElementById("shopNameInput") as HTMLInputElement,
+    shopContactInput: document.getElementById("shopContactInput") as HTMLInputElement,
+    saveShopBtn: document.getElementById("saveShopBtn") as HTMLButtonElement,
+    kpiPublished: document.getElementById("kpiPublished")!,
+    kpiDraftOffline: document.getElementById("kpiDraftOffline")!,
+    kpiTryons: document.getElementById("kpiTryons")!,
+    kpiPendingJobs: document.getElementById("kpiPendingJobs")!,
+    formCard: document.getElementById("merchantFormCard")!,
+    formTitle: document.getElementById("merchantFormTitle")!,
+    productIdInput: document.getElementById("merchantProductIdInput") as HTMLInputElement,
+    assetSelect: document.getElementById("merchantAssetSelect") as HTMLSelectElement,
+    brandInput: document.getElementById("merchantBrandInput") as HTMLInputElement,
+    priceYuanInput: document.getElementById("merchantPriceYuanInput") as HTMLInputElement,
+    fabricInput: document.getElementById("merchantFabricInput") as HTMLInputElement,
+    careTipInput: document.getElementById("merchantCareTipInput") as HTMLInputElement,
+    styleTipInput: document.getElementById("merchantStyleTipInput") as HTMLInputElement,
+    sizePresetBtns: document.querySelectorAll<HTMLButtonElement>("[data-size-preset]"),
+    sizeChartInput: document.getElementById("merchantSizeChartInput") as HTMLTextAreaElement,
+    formError: document.getElementById("merchantFormErr")!,
+    saveDraftBtn: document.getElementById("merchantSaveDraftBtn") as HTMLButtonElement,
+    savePublishBtn: document.getElementById("merchantSavePublishBtn") as HTMLButtonElement,
+    cancelEditBtn: document.getElementById("merchantCancelEditBtn") as HTMLButtonElement,
+    statusFilterBtns: document.querySelectorAll<HTMLButtonElement>("[data-merchant-filter]"),
+    productCountNote: document.getElementById("merchantProductCount")!,
+    productList: document.getElementById("merchantProductList")!,
+  },
+  getThumbUrl: (assetId) => thumbUrls.get(assetId),
+  onPreviewGarment: (garment) => {
+    const slotKey = (garment.slot in SLOT_SHORT_LABELS ? garment.slot : "inner_top") as SlotName;
+    selection[slotKey] = garment.assetId;
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    void syncStageScene();
+  },
+  onToast: (msg) => showToast(msg),
+});
+
 // --------- 3DGS 环拍视频重建并自动入库试穿（已抽离至 merchantUpload.ts） ---------
 createMerchantUploadController({
   getBaseCatalog: () => baseCatalog,
@@ -1344,7 +1412,11 @@ createMerchantUploadController({
     }
     renderActiveOutfitStrip();
     renderGarmentGrid();
-    await closeTopLayer(uploadDialog);
+    merchantWorkbench.syncCatalog(activeCatalog);
+    if (latest.mode === "garment" && latest.published_asset_id) {
+      switchSidebarTab("merchant");
+      merchantWorkbench.onAssetPublished(latest.published_asset_id, slot, cleanName);
+    }
     await syncStageScene();
     showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
   },
@@ -1421,15 +1493,7 @@ document.getElementById("saveAiLookBtn")!.addEventListener("click", saveCurrentO
 
 document.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const targetTab = btn.dataset.tab!;
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      const active = b === btn;
-      b.classList.toggle("is-active", active);
-      b.setAttribute("aria-selected", String(active));
-    });
-    document.querySelectorAll<HTMLElement>(".tab-panel").forEach((panel) => {
-      panel.hidden = panel.id !== `tab-${targetTab}`;
-    });
+    switchSidebarTab(btn.dataset.tab!);
   });
 });
 
