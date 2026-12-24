@@ -30,6 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fit_evaluator import evaluate_fit
+from garment_fit_service import adapt_and_cache
 from importer import (
     MAX_UPLOAD_GLB_BYTES,
     PackageInvalidError,
@@ -132,6 +133,22 @@ class FitEvaluateRequest(BaseModel):
     product_id: str = Field(min_length=1, max_length=64)
     body_measurements: dict[str, Any] | None = None
     preset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    fit_type: Literal["slim", "regular", "relaxed", "oversized"] | None = None
+    stretch: Literal["none", "low", "medium", "high"] = "none"
+    fit_preference: Literal["修身", "合身", "微宽松", "宽松", "slim", "regular", "relaxed", "loose"] | None = None
+
+
+class GarmentAdaptRequest(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    size: str = Field(min_length=1, max_length=12)
+    preset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    person_id: str | None = Field(default=None, min_length=1, max_length=64)
+    body_measurements: dict[str, Any] | None = None
+    inner_asset_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class TryOnEventRequest(BaseModel):
+    event_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RecommendationRequest(BaseModel):
@@ -161,6 +178,7 @@ class OutfitShareCreateRequest(BaseModel):
     reason: str = Field(default="", max_length=300)
     weather_context: dict[str, Any] | None = None
     ttl_hours: int = Field(default=168, ge=1, le=720)
+    allow_personal_body: bool = False
 
 
 class CaptureGuideRequest(BaseModel):
@@ -567,6 +585,29 @@ def create_app(
             "assets": assets,
         }
 
+    @app.delete("/v1/persons/{person_id}", dependencies=[Depends(require_auth)])
+    def delete_custom_person(person_id: str):
+        pid = _check_safe_id(person_id, "person_id")
+        if pid.lower() in (_RESERVED_PRESET_IDS | {"person-001"}):
+            raise HTTPException(400, f"不允许删除系统保留人台：{pid}")
+        conn = db.connect(db_location)
+        try:
+            deleted_count, dirs = db.delete_person_data(conn, pid)
+            if deleted_count == 0:
+                raise HTTPException(404, f"人物不存在：{pid}")
+        finally:
+            conn.close()
+        import shutil
+        root_resolved = storage_root.resolve()
+        for d in dirs:
+            p = Path(d).resolve()
+            if p.is_relative_to(root_resolved) and p != root_resolved and p.exists():
+                shutil.rmtree(p, ignore_errors=True)
+        person_dir = (root_resolved / pid).resolve()
+        if person_dir.is_relative_to(root_resolved) and person_dir != root_resolved and person_dir.exists():
+            shutil.rmtree(person_dir, ignore_errors=True)
+        return {"deleted": True, "person_id": pid, "deleted_versions": deleted_count}
+
     @app.get("/v1/catalog", dependencies=[Depends(require_auth)])
     def catalog(
         person_id: str = Query(..., min_length=1),
@@ -860,6 +901,14 @@ def create_app(
                 if gid not in dedup_ids:
                     dedup_ids.append(gid)
             share_id = secrets.token_hex(6)
+            public_preset_ids = {"preset-s", "preset-m", "preset-l", "person-001"}
+            share_body_mode = (
+                "personal_authorized"
+                if body.allow_personal_body
+                else ("public_preset" if pid.lower() in public_preset_ids else "public_preset_fallback")
+            )
+            weather_meta = dict(body.weather_context) if isinstance(body.weather_context, dict) else {}
+            weather_meta["_share_body_mode"] = share_body_mode
             share = db.create_outfit_share(
                 conn,
                 share_id=share_id,
@@ -868,7 +917,7 @@ def create_app(
                 garment_ids=dedup_ids,
                 title=body.title,
                 reason=body.reason,
-                weather_context=body.weather_context,
+                weather_context=weather_meta,
                 ttl_hours=body.ttl_hours,
             )
             return JSONResponse(
@@ -877,9 +926,22 @@ def create_app(
                     "share_id": share["share_id"],
                     "share_url": f"/share/{share['share_id']}",
                     "api_url": f"/v1/share/{share['share_id']}",
+                    "share_body_mode": share_body_mode,
                     "expires_at": share["expires_at"],
                 },
             )
+        finally:
+            conn.close()
+
+    @app.delete("/v1/share/{share_id}", dependencies=[Depends(require_auth)])
+    def delete_outfit_share_endpoint(share_id: str):
+        sid = _check_safe_id(share_id, "share_id")
+        conn = db.connect(db_location)
+        try:
+            deleted = db.delete_outfit_share(conn, sid)
+            if not deleted:
+                raise HTTPException(404, f"分享链接不存在：{sid}")
+            return {"deleted": True, "share_id": sid}
         finally:
             conn.close()
 
@@ -1143,14 +1205,22 @@ def create_app(
             conn.close()
 
     @app.post("/v1/store/products/{product_id}/tryon", dependencies=[Depends(require_auth)])
-    def record_product_tryon(product_id: str):
+    def record_product_tryon(
+        product_id: str,
+        body: TryOnEventRequest | None = None,
+    ):
         pid = _check_safe_id(product_id, "product_id")
+        event_id = body.event_id if body is not None else None
         conn = db.connect(db_location)
         try:
-            count = db.increment_product_tryon_count(conn, pid)
+            count, deduplicated = db.increment_product_tryon_count(conn, pid, event_id=event_id)
             if count is None:
                 raise HTTPException(404, f"已上架商品不存在：{pid}")
-            return {"product_id": pid, "tryon_count": count}
+            return {
+                "product_id": pid,
+                "tryon_count": count,
+                "deduplicated": deduplicated,
+            }
         finally:
             conn.close()
 
@@ -1241,12 +1311,23 @@ def create_app(
             conn.close()
 
     @app.patch("/v1/merchant/products/{product_id}", dependencies=[Depends(require_auth)])
-    def patch_merchant_product(product_id: str, body: MerchantProductPatchRequest):
+    def patch_merchant_product(
+        request: Request,
+        product_id: str,
+        body: MerchantProductPatchRequest,
+    ):
         pid = _check_safe_id(product_id, "product_id")
+        caller_merchant = (request.headers.get("x-merchant-id") or "").strip() or None
         fields_set = body.model_fields_set
         updates: dict[str, Any] = {k: getattr(body, k) for k in fields_set}
         conn = db.connect(db_location)
         try:
+            if caller_merchant is not None:
+                existing = db.get_merchant_product(conn, pid)
+                if existing is None:
+                    raise HTTPException(404, f"商品不存在：{pid}")
+                if existing["merchant_id"] != caller_merchant:
+                    raise HTTPException(403, f"无权编辑其他店铺商品：{pid}")
             updated = db.update_merchant_product(conn, pid, **updates)
             if updated is None:
                 raise HTTPException(404, f"商品不存在：{pid}")
@@ -1301,6 +1382,9 @@ def create_app(
                 body_measurements=body_meas,
                 tags=product.get("tags") or [],
                 display_name=product.get("display_name") or "",
+                fit_type=body.fit_type,
+                stretch=body.stretch,
+                fit_preference=body.fit_preference,
             )
             if used_preset_id is not None:
                 result["preset_id"] = used_preset_id
@@ -1309,6 +1393,110 @@ def create_app(
             raise HTTPException(422, str(exc))
         finally:
             conn.close()
+
+    @app.post("/v1/garments/adapt", dependencies=[Depends(require_auth)])
+    def adapt_garment_endpoint(body: GarmentAdaptRequest):
+        pid = _check_safe_id(body.product_id, "product_id")
+        conn = db.connect(db_location)
+        try:
+            product = db.get_merchant_product(conn, pid)
+            if product is None:
+                raise HTTPException(404, f"商品不存在：{pid}")
+            g_ver = db.get_version(conn, product["person_id"], product["catalog_version"])
+            g_row = db.get_asset(conn, product["person_id"], product["catalog_version"], product["asset_id"])
+            if g_ver is None or g_row is None:
+                raise HTTPException(404, f"商品三维资产缺失：{pid}")
+            g_path = (Path(g_ver["storage_dir"]).resolve() / g_row["relative_file"]).resolve()
+            if not g_path.is_file():
+                raise HTTPException(404, f"商品三维文件缺失：{product['asset_id']}")
+
+            # Resolve target body GLB + measurements
+            body_path: Path | None = None
+            body_meas = body.body_measurements
+            if body.preset_id:
+                preset_id = _check_safe_id(body.preset_id, "preset_id")
+                preset = db.get_body_preset(conn, preset_id)
+                if preset is None:
+                    raise HTTPException(404, f"体型预设不存在：{preset_id}")
+                body_pid = preset["body_person_id"]
+                if body_meas is None:
+                    body_meas = {
+                        "height_cm": preset["height_cm"],
+                        "weight_kg": preset["weight_kg"],
+                        "chest_cm": preset["chest_cm"],
+                        "waist_cm": preset["waist_cm"],
+                        "hip_cm": preset["hip_cm"],
+                        "shoulder_cm": preset["shoulder_cm"],
+                    }
+                pv = db.get_current_version(conn, body_pid)
+                pa = db.get_asset(conn, body_pid, pv["catalog_version"], body_pid) if pv else None
+                if pv and pa:
+                    cand = (Path(pv["storage_dir"]).resolve() / pa["relative_file"]).resolve()
+                    if cand.is_file():
+                        body_path = cand
+                if body_path is None:
+                    body_path = _resolve_preset_glb(body_pid)
+            else:
+                target_pid = _check_safe_id(body.person_id or product["person_id"], "person_id")
+                pv = db.get_current_version(conn, target_pid)
+                pa = db.get_asset(conn, target_pid, pv["catalog_version"], target_pid) if pv else None
+                if pv and pa:
+                    cand = (Path(pv["storage_dir"]).resolve() / pa["relative_file"]).resolve()
+                    if cand.is_file():
+                        body_path = cand
+                if body_meas is None and pv is not None:
+                    raw_m = json.loads(pv["body_measurements"] or "{}")
+                    body_meas = raw_m.get("measured") or raw_m.get("target") or raw_m
+
+            if body_path is None or not body_path.is_file():
+                raise HTTPException(404, "未找到目标人体 GLB 文件")
+            if not isinstance(body_meas, dict) or not body_meas:
+                body_meas = {"height_cm": 168.0, "chest_cm": 88.0, "waist_cm": 74.0, "hip_cm": 90.0, "shoulder_cm": 43.0}
+
+            inner_bytes: bytes | None = None
+            if body.inner_asset_id:
+                inner_id = _check_safe_id(body.inner_asset_id, "inner_asset_id")
+                iv = db.get_current_version(conn, product["person_id"])
+                ia = db.get_asset(conn, product["person_id"], iv["catalog_version"], inner_id) if iv else None
+                if iv and ia:
+                    ip = (Path(iv["storage_dir"]).resolve() / ia["relative_file"]).resolve()
+                    if ip.is_file():
+                        inner_bytes = ip.read_bytes()
+
+            cache_dir = (storage_root.resolve() / ".adapted_cache")
+            res = adapt_and_cache(
+                cache_dir=cache_dir,
+                garment_glb_bytes=g_path.read_bytes(),
+                body_glb_bytes=body_path.read_bytes(),
+                product_id=pid,
+                slot=product["slot"],
+                body_measurements=body_meas,
+                target_size=body.size,
+                size_chart=product.get("size_chart") or {},
+                inner_garment_glb_bytes=inner_bytes,
+            )
+            rep = res["report"]
+            return {
+                **res,
+                "confidence_level": rep["confidence_level"],
+                "fit_warnings": rep["fit_warnings"],
+                "disclaimer": rep["disclaimer"],
+            }
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        finally:
+            conn.close()
+
+    @app.get("/v1/garments/adapted/{cache_key}", dependencies=[Depends(require_auth)])
+    def get_adapted_garment_glb(cache_key: str):
+        key = (cache_key or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{24}", key):
+            raise HTTPException(400, "无效的适配缓存键")
+        cache_dir = (storage_root.resolve() / ".adapted_cache").resolve()
+        path = (cache_dir / f"{key}.glb").resolve()
+        if not path.is_relative_to(cache_dir) or not path.is_file():
+            raise HTTPException(404, f"适配模型缓存不存在：{key}")
+        return FileResponse(path, media_type="model/gltf-binary")
 
     @app.post("/v1/reconstruct/jobs", dependencies=[Depends(require_auth)])
     async def submit_reconstruct_job(
