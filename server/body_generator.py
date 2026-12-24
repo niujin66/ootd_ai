@@ -506,6 +506,141 @@ def _run_smplx_builder(spec: BodySpec, repo_dir: Path, model_dir: Path) -> tuple
         return person_glb.read_bytes(), {"measured_height_cm": target["height_cm"], "neck_seam_max_gap_m": 0.0}
 
 
+def _convex_hull_2d(points: np.ndarray) -> np.ndarray:
+    """Monotone chain 2D convex hull returning ordered vertices (CCW)."""
+    pts = np.unique(np.round(points, 5), axis=0)
+    if len(pts) <= 2:
+        return pts
+    pts = pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.asarray(lower[:-1] + upper[:-1], dtype=np.float64)
+
+
+def _slice_plane_xz_points(tris_xyz: np.ndarray, y_plane: float) -> np.ndarray:
+    """Intersect triangles with horizontal plane ``y = y_plane`` returning XZ intersection points."""
+    y = tris_xyz[:, :, 1] - y_plane
+    above = y > 0
+    hits: list[np.ndarray] = []
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        cross = above[:, i] != above[:, j]
+        if not np.any(cross):
+            continue
+        yi = y[cross, i]
+        yj = y[cross, j]
+        denom = yi - yj
+        valid = np.abs(denom) > 1e-12
+        if not np.any(valid):
+            continue
+        t = (yi[valid] / denom[valid])[:, None]
+        p_i = tris_xyz[cross, i][valid]
+        p_j = tris_xyz[cross, j][valid]
+        pts = p_i + t * (p_j - p_i)
+        hits.append(pts[:, [0, 2]])
+    if not hits:
+        return np.zeros((0, 2), dtype=np.float64)
+    return np.vstack(hits)
+
+
+def _filter_torso_xz_points(xz_pts: np.ndarray, torso_half_width_m: float = 0.20) -> np.ndarray:
+    """Keep center torso slice points, excluding detached arm cross-sections if present."""
+    if len(xz_pts) < 6:
+        return xz_pts
+    center_mask = np.abs(xz_pts[:, 0]) <= torso_half_width_m
+    filtered = xz_pts[center_mask]
+    return filtered if len(filtered) >= 6 else xz_pts
+
+
+def measure_body_circumferences(glb_bytes: bytes) -> dict[str, Any]:
+    """Estimate torso chest/waist/hip circumferences via triangle-plane slicing (approx).
+
+    Uses real triangle-horizontal-plane intersections + center torso filtering +
+    2D convex-hull perimeter. Explicitly labels results as approximate and marks
+    unavailable slices honestly instead of fabricating numbers.
+    """
+    gltf, bin_buf = _parse_glb(glb_bytes)
+    tri_chunks: list[np.ndarray] = []
+    for mesh in gltf.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            attrs = prim.get("attributes") or {}
+            if "POSITION" not in attrs:
+                continue
+            po, ps, pc = _accessor_layout(gltf, int(attrs["POSITION"]))
+            pos = _read_vec3(bin_buf, po, ps, pc).astype(np.float64)
+            if "indices" in prim:
+                idx_acc = gltf["accessors"][int(prim["indices"])]
+                bv = gltf["bufferViews"][idx_acc["bufferView"]]
+                ioff = int(bv.get("byteOffset", 0)) + int(idx_acc.get("byteOffset", 0))
+                icnt = int(idx_acc["count"])
+                ctype = int(idx_acc["componentType"])
+                dtype = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32}.get(ctype)
+                if dtype is None or icnt < 3:
+                    continue
+                idx_arr = np.frombuffer(bin_buf, dtype=dtype, count=icnt, offset=ioff).astype(np.int64)
+                idx_arr = idx_arr[: (len(idx_arr) // 3) * 3].reshape(-1, 3)
+            else:
+                if len(pos) < 3:
+                    continue
+                idx_arr = np.arange((len(pos) // 3) * 3, dtype=np.int64).reshape(-1, 3)
+            if len(idx_arr) > 0:
+                tri_chunks.append(pos[idx_arr])
+
+    if not tri_chunks:
+        return {
+            "method": "torso_plane_slice_approx",
+            "slices": {},
+            "note": "网格无可用三角面，无法执行截面周长测量",
+        }
+
+    all_tris = np.vstack(tri_chunks)
+    y_min = float(all_tris[:, :, 1].min())
+    y_max = float(all_tris[:, :, 1].max())
+    height_m = max(y_max - y_min, 1e-6)
+
+    specs = (
+        ("chest_cm", 0.72, 0.21),
+        ("waist_cm", 0.58, 0.19),
+        ("hip_cm", 0.49, 0.22),
+    )
+    slices: dict[str, Any] = {}
+    for key, ratio, half_w in specs:
+        y_plane = y_min + ratio * height_m
+        pts = _filter_torso_xz_points(_slice_plane_xz_points(all_tris, y_plane), half_w)
+        if len(pts) < 6:
+            slices[key] = {"status": "unavailable", "reason": "截面交点不足", "value_cm": None}
+            continue
+        hull = _convex_hull_2d(pts)
+        if len(hull) < 3:
+            slices[key] = {"status": "unavailable", "reason": "截面退化", "value_cm": None}
+            continue
+        diffs = np.roll(hull, -1, axis=0) - hull
+        perim_cm = float(np.linalg.norm(diffs, axis=1).sum() * 100.0)
+        slices[key] = {
+            "status": "available",
+            "height_m": round(y_plane, 4),
+            "sample_points": int(len(pts)),
+            "value_cm": round(perim_cm, 1),
+        }
+    return {
+        "method": "torso_plane_slice_approx",
+        "height_cm": round(height_m * 100.0, 2),
+        "slices": slices,
+        "note": "基于躯干水平面三角形求交与二维凸包周长近似估算，仅作几何自检参考，不等同真实人体量体。",
+    }
+
+
 def generate_person_body(
     spec: BodySpec,
     *,
@@ -552,9 +687,11 @@ def generate_person_body(
 
     base_path = resolve_base_body_glb(repo_dir, base_body_glb)
     glb_bytes, meta = deform_body_glb(base_path.read_bytes(), spec)
+    slice_check = measure_body_circumferences(glb_bytes)
     measured = {
         **target,
         "height_cm": meta["measured_height_cm"],
+        "slice_check": slice_check,
     }
     return GeneratedBodyResult(
         glb_bytes=glb_bytes,

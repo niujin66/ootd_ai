@@ -118,6 +118,11 @@ CREATE TABLE IF NOT EXISTS outfit_shares (
     FOREIGN KEY (person_id, catalog_version)
         REFERENCES catalog_versions(person_id, catalog_version) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS product_tryon_events (
+    event_id         TEXT PRIMARY KEY,
+    product_id       TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
 """
 
 # Indexes created AFTER column migrations so legacy V5 DBs lacking
@@ -643,19 +648,43 @@ def update_merchant_product(
     return get_merchant_product(conn, product_id)
 
 
-def increment_product_tryon_count(conn: sqlite3.Connection, product_id: str) -> int | None:
-    """Atomically increment try-on count for a published merchant SKU."""
-    cur = conn.execute(
+def increment_product_tryon_count(
+    conn: sqlite3.Connection,
+    product_id: str,
+    *,
+    event_id: str | None = None,
+) -> tuple[int | None, bool]:
+    """Atomically increment try-on count for a published merchant SKU.
+
+    When ``event_id`` is provided, repeated calls with the same event ID are
+    deduplicated idempotently and return ``(current_count, True)``.
+    """
+    clean_event = (event_id or "").strip() or None
+    row_pub = conn.execute(
+        "SELECT tryon_count FROM merchant_products WHERE product_id = ? AND listing_status = 'published'",
+        (product_id,),
+    ).fetchone()
+    if row_pub is None:
+        return None, False
+
+    if clean_event is not None:
+        cur_ev = conn.execute(
+            "INSERT OR IGNORE INTO product_tryon_events (event_id, product_id, created_at) "
+            "VALUES (?, ?, ?)",
+            (clean_event, product_id, _utc_now()),
+        )
+        if cur_ev.rowcount == 0:
+            return int(row_pub["tryon_count"]), True
+
+    conn.execute(
         "UPDATE merchant_products SET tryon_count = tryon_count + 1 "
         "WHERE product_id = ? AND listing_status = 'published'",
         (product_id,),
     )
-    if cur.rowcount == 0:
-        return None
     row = conn.execute(
         "SELECT tryon_count FROM merchant_products WHERE product_id = ?", (product_id,)
     ).fetchone()
-    return int(row["tryon_count"]) if row is not None else None
+    return (int(row["tryon_count"]) if row is not None else None), False
 
 
 def get_merchant_overview(
@@ -913,3 +942,25 @@ def get_outfit_share(conn: sqlite3.Connection, share_id: str) -> dict[str, Any] 
         "created_at": row["created_at"],
         "expires_at": row["expires_at"],
     }
+
+
+def delete_outfit_share(conn: sqlite3.Connection, share_id: str) -> bool:
+    cur = conn.execute("DELETE FROM outfit_shares WHERE share_id=?", (share_id,))
+    return cur.rowcount > 0
+
+
+def delete_person_data(conn: sqlite3.Connection, person_id: str) -> tuple[int, list[str]]:
+    """Delete all catalog versions, assets, and presets for a custom person_id.
+
+    Returns ``(deleted_versions_count, storage_dirs_to_cleanup)``.
+    """
+    rows = conn.execute(
+        "SELECT storage_dir FROM catalog_versions WHERE person_id=?", (person_id,)
+    ).fetchall()
+    storage_dirs = [str(r["storage_dir"]) for r in rows if r["storage_dir"]]
+    conn.execute("DELETE FROM outfit_shares WHERE person_id=?", (person_id,))
+    conn.execute("DELETE FROM merchant_products WHERE person_id=?", (person_id,))
+    conn.execute("DELETE FROM assets WHERE person_id=?", (person_id,))
+    cur = conn.execute("DELETE FROM catalog_versions WHERE person_id=?", (person_id,))
+    conn.execute("DELETE FROM body_presets WHERE preset_id=? OR body_person_id=?", (person_id, person_id))
+    return int(cur.rowcount), storage_dirs
