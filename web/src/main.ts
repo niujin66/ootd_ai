@@ -41,6 +41,7 @@ import {
 } from "./garmentMaker";
 import { PosterTheme, renderEditorialPoster } from "./poster";
 import { escapeHtml, safeImageUrl, setFileSummary } from "./dom";
+import { createV2ConsumerBar } from "./v2ConsumerBar";
 import { CameraPreset, LayerMeshSpec, OotdStageViewer, StudioBackdrop } from "./viewer";
 
 const SLOT_SHORT_LABELS: Record<SlotName, string> = {
@@ -569,6 +570,10 @@ function renderGarmentGrid(): void {
       renderActiveOutfitStrip();
       renderGarmentGrid();
       void syncStageScene();
+      void v2ConsumerBar.refreshFitForSelection();
+      if (selection[slotKey] === g.assetId) {
+        void v2ConsumerBar.recordTryOnOnce(g.assetId);
+      }
     });
 
     card.addEventListener("keydown", (e) => {
@@ -944,6 +949,7 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   renderLookbook();
   renderCustomPersonList();
   merchantWorkbench.syncCatalog(merged);
+  void v2ConsumerBar.syncCatalog(merged);
   scanRemoteNotice.hidden = merged.source === "remote";
 
   const hdrs: Record<string, string> | undefined =
@@ -1638,6 +1644,24 @@ async function bootstrap(): Promise<void> {
   }
   const localCat = await fetchLocalCatalog();
   renderCatalogInfo(localCat);
+  void v2ConsumerBar.inspectShareFromUrl();
 }
+
+const v2ConsumerBar = createV2ConsumerBar({
+  getCatalog: () => activeCatalog,
+  getSelectedGarmentIds: () =>
+    [selection.inner_top, selection.bottom, selection.outerwear].filter((id): id is string => Boolean(id)),
+  onSwitchPerson: async (personId: string) => {
+    const cat = activeCatalog;
+    if (!cat || cat.source !== "remote") return;
+    await setActiveCustomPerson(null);
+    customStoredAssets = await listCustomAssets();
+    const cfg = loadServerConfig();
+    const nextCat = await fetchRemoteCatalog(cat.baseUrl, cat.token, personId);
+    saveServerConfig({ ...cfg, mode: "remote", baseUrl: cat.baseUrl, token: cat.token, personId });
+    renderCatalogInfo(nextCat);
+  },
+  onToast: (msg: string) => showToast(msg),
+});
 
 void bootstrap();

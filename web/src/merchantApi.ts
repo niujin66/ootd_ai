@@ -115,6 +115,9 @@ export interface FitEvaluateInput {
   product_id: string;
   body_measurements?: Partial<BodyMeasurementsPayload> & { shoulder_cm?: number };
   preset_id?: string;
+  fit_type?: "slim" | "regular" | "relaxed" | "oversized";
+  stretch?: "none" | "low" | "medium" | "high";
+  fit_preference?: "修身" | "合身" | "微宽松" | "宽松";
 }
 
 export interface FitDetailItem {
@@ -125,9 +128,23 @@ export interface FitDetailItem {
 export interface FitEvaluateResult {
   product_id?: string;
   recommended_size: string;
+  alternative_size?: string | null;
   fit_summary: string;
+  explanation?: string;
+  risks?: string[];
+  missing_measurements?: string[];
+  data_completeness?: number;
   details: Record<string, FitDetailItem>;
   disclaimer: string;
+}
+
+export class MerchantApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "MerchantApiError";
+    this.status = status;
+  }
 }
 
 export interface OutfitShareCreateInput {
@@ -173,7 +190,7 @@ async function readJsonOrThrow<T>(res: Response, fallbackMsg: string): Promise<T
     } catch {
       // Ignore non-JSON error body.
     }
-    throw new Error(msg);
+    throw new MerchantApiError(res.status, msg);
   }
   return (await res.json()) as T;
 }
@@ -248,21 +265,43 @@ export async function fetchStoreProducts(
   return Array.isArray(data.products) ? data.products : [];
 }
 
-/** POST /v1/store/products/{product_id}/tryon */
+/** GET /v1/merchant/products（商家工作台权威数据源，含草稿/已发布/已下架） */
+export async function fetchMerchantProducts(
+  baseUrl: string,
+  token: string,
+  options: { merchantId?: string; listingStatus?: ListingStatus | ""; slot?: SlotName | ""; personId?: string } = {},
+): Promise<MerchantProduct[]> {
+  const params = new URLSearchParams();
+  if (options.merchantId && options.merchantId.trim()) params.set("merchant_id", options.merchantId.trim());
+  if (options.listingStatus) params.set("listing_status", options.listingStatus);
+  if (options.slot) params.set("slot", options.slot);
+  if (options.personId && options.personId.trim()) params.set("person_id", options.personId.trim());
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchant/products${qs}`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ products?: MerchantProduct[] }>(res, "获取商家商品列表失败");
+  return Array.isArray(data.products) ? data.products : [];
+}
+
+/** POST /v1/store/products/{product_id}/tryon（支持 event_id 幂等防重复计数） */
 export async function recordProductTryOn(
   catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
   productId: string,
-): Promise<void> {
+  eventId?: string,
+): Promise<{ product_id: string; tryon_count: number; deduplicated?: boolean }> {
   const res = await fetch(
     `${endpointBase(catalog)}/v1/store/products/${encodeURIComponent(productId)}/tryon`,
     {
       method: "POST",
-      headers: buildHeaders(catalog.token),
+      headers: {
+        ...buildHeaders(catalog.token),
+        ...(eventId ? { "Content-Type": "application/json" } : {}),
+      },
+      body: eventId ? JSON.stringify({ event_id: eventId }) : undefined,
     },
   );
-  if (!res.ok) {
-    throw new Error(`记录试穿次数失败（HTTP ${res.status}）`);
-  }
+  return readJsonOrThrow(res, "记录试穿次数失败");
 }
 
 /** POST /v1/merchants */
@@ -386,6 +425,55 @@ export async function fetchPublicOutfitShare(
     },
   );
   return readJsonOrThrow<OutfitShareRecord>(res, "读取分享造型失败");
+}
+
+/** DELETE /v1/share/{share_id}（主动取消/失效分享链接） */
+export async function deleteOutfitShare(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  shareId: string,
+): Promise<{ deleted: boolean; share_id: string }> {
+  const res = await fetch(
+    `${endpointBase(catalog)}/v1/share/${encodeURIComponent(shareId)}`,
+    {
+      method: "DELETE",
+      headers: buildHeaders(catalog.token),
+    },
+  );
+  return readJsonOrThrow(res, "取消分享失败");
+}
+
+export interface GarmentAdaptRequest {
+  product_id: string;
+  size: string;
+  preset_id?: string;
+  person_id?: string;
+  inner_asset_id?: string;
+}
+
+export interface GarmentAdaptResponse {
+  cache_key: string;
+  cached: boolean;
+  adapted_asset_url: string;
+  size_bytes: number;
+  confidence_level: "high" | "medium" | "low";
+  fit_warnings: string[];
+  disclaimer: string;
+}
+
+/** POST /v1/garments/adapt（按体型与尺码生成并缓存适配服装 GLB） */
+export async function adaptGarmentForBody(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  payload: GarmentAdaptRequest,
+): Promise<GarmentAdaptResponse> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/garments/adapt`, {
+    method: "POST",
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  return readJsonOrThrow<GarmentAdaptResponse>(res, "服装自适应变形失败");
 }
 
 export interface GenerateBodyPayload {

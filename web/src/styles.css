@@ -1225,6 +1225,32 @@ input:focus-visible {
 }
 
 /* 轻提示条 */
+.v2-consumer-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #f7f7f5;
+  border: 1px solid #e7e9ec;
+  border-radius: 12px;
+}
+.v2-bar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.v2-fit-status {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #365b7d;
+  background: #ffffff;
+  border: 1px solid #dde6ee;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
 .toast-banner {
   position: fixed;
   top: 66px;

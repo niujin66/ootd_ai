@@ -18,9 +18,10 @@
 import { resolveGarmentMeta, type ActiveCatalog, type CatalogAsset, type SlotName } from "./catalog";
 import { escapeHtml, safeImageUrl } from "./dom";
 import {
+  MerchantApiError,
   createMerchantProduct,
   fetchMerchantOverview,
-  fetchStoreProducts,
+  fetchMerchantProducts,
   formatPriceYuan,
   parseSizeChartInput,
   patchMerchantProduct,
@@ -566,23 +567,22 @@ export function createMerchantWorkbenchController(
 
   async function loadRemoteWorkbenchData(cat: ActiveCatalog): Promise<void> {
     try {
-      const [ov, publishedItems] = await Promise.all([
+      const [ov, authoritativeItems] = await Promise.all([
         fetchMerchantOverview(cat.baseUrl, cat.token, shop.merchant_id),
-        fetchStoreProducts(cat.baseUrl, cat.token, { merchantId: shop.merchant_id }),
+        fetchMerchantProducts(cat.baseUrl, cat.token, { merchantId: shop.merchant_id }),
       ]);
-      const cached = readRemoteDraftCache(remoteCacheKey(cat));
-      const publishedIds = new Set(publishedItems.map((p) => p.product_id));
-      const merged = [
-        ...publishedItems,
-        ...cached.filter((c) => !publishedIds.has(c.product_id)),
-      ];
       useRemoteApi = true;
-      products = merged;
+      products = authoritativeItems;
       overview = ov;
       renderAll();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("404") || msg.includes("Not Found")) {
+      const status = err instanceof MerchantApiError ? err.status : 0;
+      const msg = err instanceof Error ? err.message : "刷新商家看板失败";
+      if (status === 401 || status === 403) {
+        deps.onToast(`鉴权失败（HTTP ${status}）：请检查访问令牌或店铺权限`);
+        return;
+      }
+      if (status === 404 && msg.includes("Not Found")) {
         useRemoteApi = false;
         const demo = readLocalDemo(cat);
         shop = demo.shop;
@@ -590,12 +590,16 @@ export function createMerchantWorkbenchController(
         overview = recomputeLocalOverview(products);
         if (!remoteFallbackNotified) {
           remoteFallbackNotified = true;
-          deps.onToast("当前远端尚未部署 2.0 商家接口，已自动切至本地演示工作台");
+          deps.onToast("当前远端尚未部署 2.0 商家接口（HTTP 404），已切至离线演示工作台（仅本地缓存）");
         }
         renderAll();
-      } else {
-        deps.onToast(msg || "刷新商家看板失败");
+        return;
       }
+      if (status >= 500) {
+        deps.onToast(`服务端异常（HTTP ${status}）：${msg}（未回退覆盖）`);
+        return;
+      }
+      deps.onToast(`连接远端失败：${msg}`);
     }
   }
 
