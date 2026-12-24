@@ -22,5 +22,5 @@
 | P0-14 | P0 | 构建与核心自动化测试全绿 | VERIFIED | CI / Server / Recon / Asset / Web / Android | 敏感扫描 474 文件 0 命中 | — |
 | P1-01 | P1 | AI 推荐真实在线大模型评测 | BLOCKED | `server/recommender.py`, `docs/ai-eval-v2-live.md` | mock 规则评测已过 | 缺少线上 `OOTD_AI_API_KEY` |
 | P1-02 | P1 | Android 真机 30 FPS / 10 分钟稳定性压测 | BLOCKED | `android/` | JVM 单测与 Debug APK 通过 | 当前无连接 Android 真机 |
-| P1-03 | P1 | 2–10 家真实商家访谈与 30–50 人网购对照实验 | BLOCKED | `docs/v2-ecommerce/interviews/`, `docs/v2-ecommerce/user-study/` | 空白模板与零依赖统计脚本就绪 | 需真人线下实地采集 |
+| P1-03 | P1 | 2–3 家真实商家访谈（已移交 A 岗 `@VowVole` 主责 / C 岗 `@uniquebugle-stack` 协助）与 30–50 人网购对照实验 | BLOCKED | `docs/v2-ecommerce/interviews/`, `docs/v2-ecommerce/user-study/` | 空白模板与零依赖统计脚本就绪（店主访谈 2026-12-24 移交 A/C 岗） | 需真人线下实地采集 |
 | P2-01 | P2 | SMPL-X 真实权重拟合人体替换 `preset-standin` | BLOCKED | `server/body_generator.py` | 双轨接口已实现 | 受限权重 `SMPLX_NEUTRAL_2020.npz` 不入库 |
