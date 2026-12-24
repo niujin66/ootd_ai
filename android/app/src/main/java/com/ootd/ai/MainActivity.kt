@@ -432,20 +432,15 @@ private fun OotdAppRoot() {
                 MainTab.STORE -> StoreScreen(
                     currentPresetId = selectedPersonId,
                     onTryOnProduct = { prod ->
-                        val eventId = "android-${prod.productId}-${System.currentTimeMillis()}"
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-                                    CatalogApi(endpoint.baseUrl, endpoint.token).recordProductTryOn(prod.productId, eventId)
-                                }
-                            }
-                        }
+                        // V2.1 P0-09/P0-10：传递完整 StoreGarmentRef（保留商家/来源/尺码表），
+                        // 禁止点击瞬间提前上报试穿事件，统一交由 TryOnScreen 在 Filament 首帧确认后以稳定 event_id 幂等上报。
+                        val ref = com.ootd.ai.data.StoreGarmentRef.fromStoreProduct(prod)
                         launchTryOnSafely(
                             TryOnLaunchConfig(
                                 initialPersonId = selectedPersonId,
                                 initialGarmentIds = listOf(prod.assetId),
-                                openAiTab = false
+                                openAiTab = false,
+                                initialStoreGarments = listOf(ref)
                             )
                         )
                     },

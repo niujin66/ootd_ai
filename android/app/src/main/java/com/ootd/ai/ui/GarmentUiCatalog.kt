@@ -1,9 +1,10 @@
 package com.ootd.ai.ui
 
 import com.ootd.ai.data.GarmentOption
+import com.ootd.ai.data.StoreGarmentRef
 
 /**
- * 试衣页启动参数：从首页场景卡片、衣橱单品卡、或灵感集一键跳转时传入。
+ * 试衣页启动参数：从首页场景卡片、衣橱单品卡、商城商品卡或灵感集一键跳转时传入。
  * 保持所有参数带默认值，确保 `TryOnScreen(onBack = ...)` 向后兼容。
  */
 data class TryOnLaunchConfig(
@@ -12,7 +13,8 @@ data class TryOnLaunchConfig(
     val autoRecommend: Boolean = false,
     val initialGarmentIds: List<String> = emptyList(),
     val openAiTab: Boolean = false,
-    val initialPersonId: String? = null
+    val initialPersonId: String? = null,
+    val initialStoreGarments: List<StoreGarmentRef> = emptyList()
 )
 
 /** 单品视觉元数据（极简买手短名、4字槽位缩写、面料描述与色点），与 Web 端完全同步。 */

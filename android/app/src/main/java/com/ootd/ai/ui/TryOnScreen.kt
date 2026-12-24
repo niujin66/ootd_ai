@@ -69,9 +69,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.ootd.ai.BuildConfig
 import com.ootd.ai.data.ActiveAssets
+import com.ootd.ai.data.AdaptiveAssetCache
 import com.ootd.ai.data.ApiException
 import com.ootd.ai.data.CatalogApi
 import com.ootd.ai.data.CustomAssetStore
+import com.ootd.ai.data.GarmentAdaptRequest
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.LocalAssetRepository
 import com.ootd.ai.data.OutfitLookbookStore
@@ -84,8 +86,13 @@ import com.ootd.ai.data.SavedOutfit
 import com.ootd.ai.data.ServerEndpoint
 import com.ootd.ai.data.ServerEndpointConfig
 import com.ootd.ai.data.ServerEndpointPrefs
+import com.ootd.ai.data.StoreGarmentRef
+import com.ootd.ai.data.StoreProduct
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import java.io.File
 import com.ootd.ai.ui.components.FilamentTryOnStage
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdBookmarkIcon
@@ -501,11 +508,156 @@ private fun TryOnContent(
     val garmentError = viewModel.garmentError
 
     var sceneRetry by remember { mutableIntStateOf(0) }
-    var stageSnapshot by remember(assets, sceneRetry) { mutableStateOf(TryOnStageSnapshot()) }
+    var stageSnapshot by remember(sceneRetry) { mutableStateOf(TryOnStageSnapshot()) }
     var resetViewAction by remember { mutableStateOf<() -> Unit>({}) }
     var showWornDetailsDialog by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var justBookmarked by remember(stageSnapshot.appliedSelection) { mutableStateOf(false) }
+
+    val localCtx = LocalContext.current
+    val barScope = rememberCoroutineScope()
+    val adaptiveCache = remember(localCtx) { AdaptiveAssetCache(File(localCtx.filesDir, "v21_cache")) }
+    var storeProducts by remember { mutableStateOf<List<StoreProduct>>(emptyList()) }
+    var activeAdaptJob by remember { mutableStateOf<Job?>(null) }
+    var extraGarmentOptions by remember { mutableStateOf<List<GarmentOption>>(emptyList()) }
+
+    fun buildApi(): CatalogApi {
+        val ep = ServerEndpointPrefs.load(localCtx, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+        return CatalogApi(ep.baseUrl, ep.token)
+    }
+
+    // 拉取远端商品目录用于 asset_id -> product_id 真实映射（不依赖个人目录存在同名资产）
+    LaunchedEffect(assets.personId, assets.catalogVersion) {
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching { buildApi().storeProducts() }.getOrDefault(emptyList())
+        }
+        storeProducts = fetched
+        // 确保初始商城试穿商品即便不在个人目录里也有 GarmentOption 占位
+        val extra = viewModel.storeGarmentRefBySlot.values.map { ref ->
+            GarmentOption(
+                assetId = ref.assetId,
+                label = ref.displayName,
+                path = ref.assetUrl.ifBlank { assets.garments.firstOrNull { it.assetId == ref.assetId }?.path.orEmpty() },
+                slot = ref.slot,
+                layer = if (ref.slot == LayeredOutfitState.SLOT_OUTERWEAR) 2 else 1,
+                coversSlots = if (ref.slot == LayeredOutfitState.SLOT_OUTERWEAR) listOf(LayeredOutfitState.SLOT_INNER_TOP) else emptyList()
+            )
+        }
+        if (extra.isNotEmpty()) {
+            extraGarmentOptions = extra
+        }
+    }
+
+    fun resolveRefForSlot(slot: String): StoreGarmentRef? {
+        val aid = viewModel.selection.idFor(slot) ?: return null
+        viewModel.storeGarmentRefBySlot[slot]?.takeIf { it.assetId == aid }?.let { return it }
+        val matched = storeProducts.firstOrNull { it.assetId == aid } ?: return null
+        return StoreGarmentRef.fromStoreProduct(matched, viewModel.sizeForSlot(slot))
+    }
+
+    fun scheduleAdaptivePipeline(
+        targetBodyId: String = viewModel.selectedPresetId,
+        explicitBodyUrl: String? = null,
+        focusSlot: String? = null
+    ) {
+        activeAdaptJob?.cancel()
+        val gen = viewModel.nextAdaptationGeneration()
+        val snapshotSizes = viewModel.selectedSizeBySlot.toMap()
+        val isPreset = targetBodyId.lowercase().startsWith("preset-")
+        val apiClient = buildApi()
+
+        activeAdaptJob = barScope.launch {
+            // 1. 确保目标人体 GLB 就绪（preset-s/m/l 下载预设 GLB；自定义人台下载 explicitBodyUrl）
+            val needBodyDownload = explicitBodyUrl != null || (isPreset && targetBodyId != assets.personId)
+            if (needBodyDownload) {
+                val bodyUrl = explicitBodyUrl ?: "/v1/presets/bodies/${targetBodyId.lowercase()}/asset"
+                val cachedBody = adaptiveCache.getValidFile(adaptiveCache.bodyFile(targetBodyId))
+                val resolvedBodyFile = if (cachedBody != null && explicitBodyUrl == null) {
+                    cachedBody
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val bytes = apiClient.downloadGlbBytes(bodyUrl)
+                            adaptiveCache.commitAtomic(adaptiveCache.bodyFile(targetBodyId), bytes)
+                        }.getOrNull()
+                    }
+                }
+                if (gen != viewModel.adaptationGeneration) return@launch
+                if (resolvedBodyFile != null) {
+                    viewModel.applyBodyOverride(targetBodyId, resolvedBodyFile.absolutePath)
+                } else {
+                    toastMessage = "切换人台 $targetBodyId 失败，保留当前人台"
+                }
+            } else if (targetBodyId == assets.personId && explicitBodyUrl == null) {
+                viewModel.applyBodyOverride(targetBodyId, null)
+            }
+
+            // 2. 适配辅助函数（并行内搭与下装，随后外套携带 innerAdaptationKey）
+            suspend fun adaptSingleSlot(slot: String, innerAdaptKey: String? = null): String? {
+                val ref = resolveRefForSlot(slot) ?: return null
+                val targetSize = snapshotSizes[slot] ?: ref.selectedSize
+                viewModel.beginTryOnEvent(ref.productId, slot, targetBodyId, gen)
+                viewModel.updateSlotAdaptationState(
+                    slot,
+                    SlotAdaptationState(status = SlotAdaptStatus.ADAPTING, size = targetSize, productId = ref.productId)
+                )
+                return try {
+                    val req = GarmentAdaptRequest(
+                        productId = ref.productId,
+                        size = targetSize,
+                        presetId = if (isPreset) targetBodyId else null,
+                        personId = if (!isPreset) targetBodyId else null,
+                        innerAdaptationKey = if (slot == LayeredOutfitState.SLOT_OUTERWEAR) innerAdaptKey else null
+                    )
+                    val resp = withContext(Dispatchers.IO) { apiClient.adaptGarment(req) }
+                    if (gen != viewModel.adaptationGeneration) return null
+                    val cachedGlb = adaptiveCache.getValidFile(adaptiveCache.adaptiveFile(resp.cacheKey), resp.glbSha256)
+                    val glbFile = if (cachedGlb != null) {
+                        cachedGlb
+                    } else {
+                        viewModel.updateSlotAdaptationState(
+                            slot,
+                            SlotAdaptationState(status = SlotAdaptStatus.DOWNLOADING, size = targetSize, productId = ref.productId, cacheKey = resp.cacheKey)
+                        )
+                        withContext(Dispatchers.IO) {
+                            val bytes = apiClient.downloadGlbBytes(resp.adaptedAssetUrl)
+                            adaptiveCache.commitAtomic(adaptiveCache.adaptiveFile(resp.cacheKey), bytes, resp.glbSha256)
+                        }
+                    }
+                    if (gen != viewModel.adaptationGeneration) return null
+                    viewModel.applyAdaptedSlotPath(slot, gen, glbFile.absolutePath, resp)
+                    resp.cacheKey
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    viewModel.markSlotAdaptationError(slot, gen, readableSyncError(e))
+                    null
+                }
+            }
+
+            val innerDef = async { adaptSingleSlot(LayeredOutfitState.SLOT_INNER_TOP) }
+            val bottomDef = async { adaptSingleSlot(LayeredOutfitState.SLOT_BOTTOM) }
+            val innerKey = innerDef.await()
+            bottomDef.await()
+            if (gen != viewModel.adaptationGeneration) return@launch
+
+            adaptSingleSlot(LayeredOutfitState.SLOT_OUTERWEAR, innerKey)
+            if (gen != viewModel.adaptationGeneration) return@launch
+
+            val focusState = focusSlot?.let { viewModel.slotAdaptationState[it] }
+            if (focusSlot != null && focusState?.status == SlotAdaptStatus.READY) {
+                viewModel.updateFitEvaluationSummary(
+                    "已更新${LayeredOutfitState.slotDisplayTitle(focusSlot)} ${focusState.size} 码（${focusState.cacheKey?.take(8).orEmpty()}）"
+                )
+            }
+        }
+    }
+
+    // 首次进入且带有商城试穿商品引用时立即执行真实适配
+    LaunchedEffect(launchConfig, storeProducts.isNotEmpty()) {
+        if (viewModel.storeGarmentRefBySlot.isNotEmpty() || storeProducts.isNotEmpty()) {
+            scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId)
+        }
+    }
 
     val isDarkStage = lightPreset.isDark
     val chromeInk = if (isDarkStage) Color(0xFFF4F2EE) else OotdInk
@@ -638,7 +790,7 @@ private fun TryOnContent(
             onResetOutfit = { viewModel.resetOutfit(garments) }
         )
 
-        // 2. 独立 3D 展示台（已抽离至 FilamentTryOnStage.kt）
+        // 2. 独立 3D 展示台（已抽离至 FilamentTryOnStage.kt，V2.1 无闪烁单层 GLB 替换）
         FilamentTryOnStage(
             assets = assets,
             selection = selection,
@@ -646,6 +798,24 @@ private fun TryOnContent(
             autoRotateEnabled = autoRotateEnabled,
             isDarkStage = isDarkStage,
             modifier = Modifier.weight(1f),
+            personPathOverride = viewModel.activeBodyLocalPathOverride,
+            slotPathOverrides = viewModel.slotPathOverrides,
+            extraGarmentOptions = extraGarmentOptions,
+            adaptationGeneration = viewModel.adaptationGeneration,
+            onLayerRenderConfirmed = { slotKey, path, gen ->
+                val confirmedEvent = viewModel.confirmTryOnEventRendered(slotKey, path, gen)
+                if (confirmedEvent != null) {
+                    barScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                buildApi().recordProductTryOn(confirmedEvent.productId, confirmedEvent.eventId)
+                                true
+                            }.getOrDefault(false)
+                        }
+                        viewModel.markTryOnEventResult(confirmedEvent, ok)
+                    }
+                }
+            },
             onRetry = { sceneRetry++ },
             onBack = onBack,
             onSceneReady = onSceneReady,
@@ -689,24 +859,38 @@ private fun TryOnContent(
                         onRetrySync = onSyncRemote
                     )
 
-                    val localCtx = androidx.compose.ui.platform.LocalContext.current
-                    val barScope = androidx.compose.runtime.rememberCoroutineScope()
+                    val activeSlotSizes = resolveRefForSlot(activeSlot)?.availableSizes()
+                        ?: listOf("S", "M", "L", "XL")
+                    val activeSlotShort = when (activeSlot) {
+                        LayeredOutfitState.SLOT_BOTTOM -> "下装"
+                        LayeredOutfitState.SLOT_OUTERWEAR -> "外套"
+                        else -> "上衣"
+                    }
                     TryOnV2ControlsBar(
                         selectedPresetId = viewModel.selectedPresetId,
-                        selectedSize = viewModel.selectedSize,
+                        selectedSize = viewModel.sizeForSlot(activeSlot),
                         canUndo = viewModel.canUndo,
                         fitSummary = viewModel.fitEvaluationSummary,
+                        activeSlotLabel = activeSlotShort,
+                        availableSizes = activeSlotSizes,
+                        slotAdaptState = viewModel.slotAdaptationState[activeSlot],
+                        onRetryAdapt = {
+                            scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
+                        },
                         onSelectPreset = { pid ->
                             viewModel.selectBodyPreset(pid)
-                            viewModel.updateFitEvaluationSummary("已选择体型 $pid（${viewModel.selectedSize} 码参考）")
+                            viewModel.updateFitEvaluationSummary("正在切换人台 $pid 并重适配当前衣物…")
+                            scheduleAdaptivePipeline(targetBodyId = pid)
                         },
                         onSelectSize = { sz ->
-                            viewModel.selectSize(sz)
-                            viewModel.updateFitEvaluationSummary("已切换 $sz 码（体型 ${viewModel.selectedPresetId}）")
+                            viewModel.selectSize(sz, activeSlot)
+                            viewModel.updateFitEvaluationSummary("正在适配 $activeSlotShort $sz 码（体型 ${viewModel.selectedPresetId}）…")
+                            scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
                         },
                         onUndo = {
                             if (viewModel.undoLastSelection()) {
                                 toastMessage = "已撤销上一步换衣"
+                                scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId)
                             }
                         },
                         onClearAll = {
@@ -721,8 +905,7 @@ private fun TryOnContent(
                                 barScope.launch {
                                     val res = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            val ep = ServerEndpointPrefs.load(localCtx, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-                                            CatalogApi(ep.baseUrl, ep.token).createOutfitShare(
+                                            buildApi().createOutfitShare(
                                                 personId = assets.personId,
                                                 catalogVersion = assets.catalogVersion,
                                                 garmentIds = ids,
@@ -742,14 +925,17 @@ private fun TryOnContent(
                                 toastMessage = "正在按五围生成专属全身人台…"
                                 val res = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        val ep = ServerEndpointPrefs.load(localCtx, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-                                        CatalogApi(ep.baseUrl, ep.token).generateCustomBody(req)
+                                        buildApi().generateCustomBody(req)
                                     }
                                 }
                                 res.onSuccess { gen ->
-                                    viewModel.selectBodyPreset(gen.personId)
-                                    viewModel.updateFitEvaluationSummary("已生成人台 ${gen.personId}（${gen.generationEngine}）")
+                                    viewModel.updateFitEvaluationSummary("已生成人台 ${gen.personId}，正在载入并重适配…")
                                     toastMessage = "专属人台生成成功：${gen.personId}"
+                                    // V2.1：自动下载 gen.assetUrl 并切换 Filament 人台，随后重适配已有衣物
+                                    scheduleAdaptivePipeline(
+                                        targetBodyId = gen.personId,
+                                        explicitBodyUrl = gen.assetUrl
+                                    )
                                 }.onFailure { err ->
                                     toastMessage = "生成失败：${err.message ?: "请检查服务端状态"}"
                                 }
@@ -791,6 +977,7 @@ private fun TryOnContent(
                                 onSelectGarment = { g ->
                                     val wearing = viewModel.selectGarment(g)
                                     if (!wearing) toastMessage = "已脱掉外套"
+                                    scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = g.slot)
                                 },
                                 onClickSummary = { showWornDetailsDialog = true },
                                 onPickRandomLook = { pickRandomLook() }

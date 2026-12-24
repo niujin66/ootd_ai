@@ -1253,16 +1253,16 @@ input:focus-visible {
 
 .v2-slot-size-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
   font-size: 12px;
 }
 
 .v2-size-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   align-items: center;
 }
 
@@ -1369,9 +1369,8 @@ input:focus-visible {
 
 .toast-banner {
   position: fixed;
-  top: 66px;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 24px;
+  left: 24px;
   padding: 8px 16px;
   border-radius: 999px;
   background: var(--ink-primary);
@@ -1380,6 +1379,7 @@ input:focus-visible {
   font-weight: 500;
   box-shadow: 0 8px 24px rgba(20, 20, 20, 0.16);
   z-index: 20;
+  pointer-events: none;
 }
 
 .toast-banner[hidden] {

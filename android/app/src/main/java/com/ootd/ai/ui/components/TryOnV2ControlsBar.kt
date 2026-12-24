@@ -32,16 +32,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ootd.ai.data.GenerateBodyRequest
 import com.ootd.ai.data.StoreParser
+import com.ootd.ai.ui.SlotAdaptStatus
+import com.ootd.ai.ui.SlotAdaptationState
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
 
 /**
- * 试衣间 2.0 轻量控件条（P0-05 / P0-06 / P0-07 / P0-08）：
+ * 试衣间 2.1 真实自适应控制条：
  * - 体型预设切换（S / M / L / 我的形象）+ 自定义五围生成弹窗；
- * - 尺码胶囊（S / M / L / XL）+ 撤销 / 清空 / 分享操作；
- * - 可选尺码推荐摘要条。
+ * - 按当前激活槽位独立展示实际可用尺码（S / M / L / XL）+ 真实服务端适配状态与可展开松量详情；
+ * - 撤销 / 清空 / 分享操作；失败时提供明确重试入口。
  */
 @Composable
 fun TryOnV2ControlsBar(
@@ -55,9 +57,14 @@ fun TryOnV2ControlsBar(
     onClearAll: () -> Unit,
     onShare: () -> Unit,
     onGenerateCustomBody: (GenerateBodyRequest) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeSlotLabel: String = "上衣",
+    availableSizes: List<String> = listOf("S", "M", "L", "XL"),
+    slotAdaptState: SlotAdaptationState? = null,
+    onRetryAdapt: (() -> Unit)? = null
 ) {
     var showBodyDialog by remember { mutableStateOf(false) }
+    var expandDetails by remember { mutableStateOf(false) }
 
     val presets = listOf(
         "preset-s" to "偏瘦 S",
@@ -65,7 +72,7 @@ fun TryOnV2ControlsBar(
         "preset-l" to "微胖 L",
         "person-001" to "我的形象"
     )
-    val sizes = listOf("S", "M", "L", "XL")
+    val sizes = if (availableSizes.isNotEmpty()) availableSizes else listOf("S", "M", "L", "XL")
 
     Column(
         modifier = modifier
@@ -96,7 +103,16 @@ fun TryOnV2ControlsBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$activeSlotLabel:",
+                    fontSize = 11.sp,
+                    color = OotdInkMuted,
+                    fontWeight = FontWeight.Medium
+                )
                 sizes.forEach { sz ->
                     CapsuleChip(
                         label = sz,
@@ -138,16 +154,64 @@ fun TryOnV2ControlsBar(
             }
         }
 
-        if (!fitSummary.isNullOrBlank()) {
+        val detailBanner = when (slotAdaptState?.status) {
+            SlotAdaptStatus.ADAPTING -> "正在按 $activeSlotLabel ${selectedSize} 码计算三维网格…"
+            SlotAdaptStatus.DOWNLOADING -> "正在下载并校验 ${selectedSize} 码 GLB…"
+            SlotAdaptStatus.ERROR -> "适配失败：${slotAdaptState.errorMessage ?: "请检查网络"}"
+            else -> fitSummary
+        }
+        val isError = slotAdaptState?.status == SlotAdaptStatus.ERROR
+        if (!detailBanner.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFF3F6FA))
-                    .border(1.dp, Color(0xFFDDE6EE), RoundedCornerShape(8.dp))
+                    .background(if (isError) Color(0xFFFFF4F4) else Color(0xFFF3F6FA))
+                    .border(1.dp, if (isError) Color(0xFFF0C7C7) else Color(0xFFDDE6EE), RoundedCornerShape(8.dp))
+                    .clickable {
+                        if (isError && onRetryAdapt != null) onRetryAdapt()
+                        else expandDetails = !expandDetails
+                    }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                Text(text = fitSummary, fontSize = 11.sp, color = Color(0xFF365B7D))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = detailBanner,
+                            fontSize = 11.sp,
+                            color = if (isError) Color(0xFFA63434) else Color(0xFF365B7D),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isError && onRetryAdapt != null) {
+                            Text("重试", fontSize = 11.sp, color = Color(0xFFA63434), fontWeight = FontWeight.SemiBold)
+                        } else if (slotAdaptState?.status == SlotAdaptStatus.READY) {
+                            Text(if (expandDetails) "收起" else "详情", fontSize = 10.sp, color = OotdAccentIndigo)
+                        }
+                    }
+                    if (expandDetails && slotAdaptState?.status == SlotAdaptStatus.READY) {
+                        val easeText = slotAdaptState.easeCm.entries.joinToString(" · ") { (k, v) ->
+                            val lbl = when (k) {
+                                "chest_cm" -> "胸围"
+                                "shoulder_cm" -> "肩宽"
+                                "waist_cm" -> "腰围"
+                                "hip_cm" -> "臀围"
+                                else -> k
+                            }
+                            "$lbl ${if (v >= 0) "+" else ""}${v}cm"
+                        }
+                        val clipText = slotAdaptState.outerClipRate?.let { " · 外表面近似穿模 ${(it * 100).toInt()}%" }.orEmpty()
+                        val warnText = if (slotAdaptState.fitWarnings.isNotEmpty()) "\n提示：${slotAdaptState.fitWarnings.joinToString("；")}" else ""
+                        Text(
+                            text = "松量：$easeText$clipText（计算质量：${slotAdaptState.confidenceLevel ?: "medium"}）$warnText",
+                            fontSize = 10.sp,
+                            color = OotdInkMuted
+                        )
+                    }
+                }
             }
         }
     }

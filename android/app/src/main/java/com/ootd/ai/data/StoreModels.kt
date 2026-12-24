@@ -101,6 +101,97 @@ data class OutfitShareResponse(
     val shareBodyMode: String
 )
 
+/**
+ * 衣序 2.1 商城商品完整试穿引用（跨目录 / 跨店混搭不丢失商家与尺码表信息）。
+ */
+data class StoreGarmentRef(
+    val productId: String,
+    val merchantId: String,
+    val shopName: String,
+    val personId: String,
+    val catalogVersion: String,
+    val assetId: String,
+    val displayName: String,
+    val slot: String,
+    val assetUrl: String = "",
+    val sizeChart: Map<String, Map<String, Double>> = emptyMap(),
+    val selectedSize: String = "M",
+    val catalogSource: String = "merchant",
+    val tags: List<String> = emptyList()
+) {
+    fun availableSizes(): List<String> =
+        if (sizeChart.isNotEmpty()) sizeChart.keys.map { it.uppercase() } else listOf("S", "M", "L", "XL")
+
+    companion object {
+        fun fromStoreProduct(prod: StoreProduct, initialSize: String = "M"): StoreGarmentRef {
+            val sizes = prod.sizeChart.keys.map { it.uppercase() }
+            val safeSize = if (sizes.isEmpty() || sizes.contains(initialSize.uppercase())) {
+                initialSize.uppercase()
+            } else {
+                sizes.first()
+            }
+            return StoreGarmentRef(
+                productId = prod.productId,
+                merchantId = prod.merchantId,
+                shopName = prod.shopName,
+                personId = prod.personId,
+                catalogVersion = prod.catalogVersion,
+                assetId = prod.assetId,
+                displayName = prod.displayName,
+                slot = prod.slot,
+                assetUrl = prod.assetUrl,
+                sizeChart = prod.sizeChart,
+                selectedSize = safeSize,
+                catalogSource = "merchant",
+                tags = prod.tags
+            )
+        }
+    }
+}
+
+data class GarmentAdaptRequest(
+    val productId: String,
+    val size: String,
+    val presetId: String? = null,
+    val personId: String? = null,
+    val innerAdaptationKey: String? = null,
+    val referenceSize: String? = null
+)
+
+data class GarmentAdaptResponse(
+    val cacheKey: String,
+    val cached: Boolean,
+    val adaptedAssetUrl: String,
+    val sizeBytes: Long,
+    val glbSha256: String? = null,
+    val bodyDigest: String? = null,
+    val confidenceLevel: String = "medium",
+    val fitWarnings: List<String> = emptyList(),
+    val easeCm: Map<String, Double> = emptyMap(),
+    val recommendedAlternative: String? = null,
+    val outerClipRate: Double? = null,
+    val disclaimer: String = ""
+)
+
+enum class TryOnEventState {
+    CREATED,
+    LOADING,
+    RENDERED,
+    REPORTED,
+    FAILED,
+    CANCELLED,
+    STALE
+}
+
+data class TryOnEventRecord(
+    val eventId: String,
+    val productId: String,
+    val slot: String,
+    val bodyId: String,
+    val generation: Long,
+    val state: TryOnEventState = TryOnEventState.CREATED
+)
+
 object StoreParser {
 
     fun parseProducts(json: String): List<StoreProduct> {
@@ -212,6 +303,56 @@ object StoreParser {
             shareUrl = obj.optString("share_url"),
             expiresAt = obj.optString("expires_at"),
             shareBodyMode = obj.optString("share_body_mode", "public_preset")
+        )
+    }
+
+    fun serializeGarmentAdaptRequest(req: GarmentAdaptRequest): String {
+        val obj = JSONObject()
+            .put("product_id", req.productId)
+            .put("size", req.size.trim().uppercase())
+        if (!req.presetId.isNullOrBlank()) obj.put("preset_id", req.presetId.trim())
+        if (!req.personId.isNullOrBlank()) obj.put("person_id", req.personId.trim())
+        if (!req.innerAdaptationKey.isNullOrBlank()) obj.put("inner_adaptation_key", req.innerAdaptationKey.trim())
+        if (!req.referenceSize.isNullOrBlank()) obj.put("reference_size", req.referenceSize.trim().uppercase())
+        return obj.toString()
+    }
+
+    fun parseGarmentAdaptResponse(json: String): GarmentAdaptResponse {
+        val obj = JSONObject(json)
+        val report = obj.optJSONObject("report")
+        val easeObj = report?.optJSONObject("ease_cm")
+        val easeMap = linkedMapOf<String, Double>()
+        if (easeObj != null) {
+            val keys = easeObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = easeObj.optDouble(k, Double.NaN)
+                if (v.isFinite()) easeMap[k] = v
+            }
+        }
+        val colFinal = report?.optJSONObject("collision_final") ?: report?.optJSONObject("collision_after")
+        val clipRate = colFinal?.let {
+            if (it.has("outer_surface_visible_clip_rate") && !it.isNull("outer_surface_visible_clip_rate")) {
+                it.optDouble("outer_surface_visible_clip_rate", Double.NaN).takeIf { d -> d.isFinite() }
+            } else null
+        }
+        val warnings = parseStringList(obj.optJSONArray("fit_warnings"))
+            .ifEmpty { parseStringList(report?.optJSONArray("fit_warnings")) }
+        return GarmentAdaptResponse(
+            cacheKey = obj.optString("cache_key"),
+            cached = obj.optBoolean("cached", false),
+            adaptedAssetUrl = obj.optString("adapted_asset_url"),
+            sizeBytes = obj.optLong("size_bytes", 0L),
+            glbSha256 = obj.optString("glb_sha256").ifBlank { null },
+            bodyDigest = obj.optString("body_digest").ifBlank { null },
+            confidenceLevel = obj.optString("confidence_level").ifBlank {
+                report?.optString("confidence_level") ?: "medium"
+            },
+            fitWarnings = warnings,
+            easeCm = easeMap,
+            recommendedAlternative = report?.optString("recommended_alternative")?.ifBlank { null },
+            outerClipRate = clipRate,
+            disclaimer = obj.optString("disclaimer").ifBlank { report?.optString("disclaimer").orEmpty() }
         )
     }
 

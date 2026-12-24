@@ -393,6 +393,72 @@ class CatalogApi(
         }
     }
 
+    /** POST /v1/garments/adapt（按体型与尺码生成并缓存适配服装 GLB） */
+    fun adaptGarment(req: GarmentAdaptRequest): GarmentAdaptResponse {
+        val payload = StoreParser.serializeGarmentAdaptRequest(req)
+        val conn = open("/v1/garments/adapt", "POST", connectTimeout = 10000)
+        conn.readTimeout = 45000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseGarmentAdaptResponse(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 下载二进制 GLB 模型字节并校验魔数（供适配服装 / 预设人台 / 自定义人台 / 商城商品复用） */
+    fun downloadGlbBytes(relativeOrFullUrl: String, maxBytes: Long = 80L * 1024L * 1024L): ByteArray {
+        val targetPath = if (relativeOrFullUrl.startsWith("http://") || relativeOrFullUrl.startsWith("https://")) {
+            relativeOrFullUrl
+        } else {
+            val clean = if (relativeOrFullUrl.startsWith("/")) relativeOrFullUrl else "/$relativeOrFullUrl"
+            clean
+        }
+        val conn = if (targetPath.startsWith("http://") || targetPath.startsWith("https://")) {
+            (java.net.URL(targetPath).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 60000
+                setRequestProperty("ngrok-skip-browser-warning", "true")
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+        } else {
+            open(targetPath, "GET", connectTimeout = 10000).apply { readTimeout = 60000 }
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw ApiException(code, errBody.ifBlank { "模型下载失败（HTTP $code）" })
+            }
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        throw IllegalStateException("模型文件超过允许上限")
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            val bytes = out.toByteArray()
+            if (!AdaptiveAssetCache.hasGlbMagic(bytes)) {
+                throw IllegalStateException("服务端返回的数据不是有效的 glTF 2.0 二进制 GLB")
+            }
+            return bytes
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     companion object {
         const val MAX_RECONSTRUCT_VIDEO_BYTES: Long = 512L * 1024L * 1024L
         private const val STREAM_CHUNK_BYTES = 64 * 1024

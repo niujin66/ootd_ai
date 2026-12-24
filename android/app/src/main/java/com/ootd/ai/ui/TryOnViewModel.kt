@@ -6,10 +6,37 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.ootd.ai.data.ActiveAssets
+import com.ootd.ai.data.GarmentAdaptResponse
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.RecommendationGuard
 import com.ootd.ai.data.RecommendationResult
+import com.ootd.ai.data.StoreGarmentRef
+import com.ootd.ai.data.TryOnEventRecord
+import com.ootd.ai.data.TryOnEventState
 import java.util.UUID
+
+enum class SlotAdaptStatus {
+    IDLE,
+    ADAPTING,
+    DOWNLOADING,
+    READY,
+    ERROR
+}
+
+data class SlotAdaptationState(
+    val status: SlotAdaptStatus = SlotAdaptStatus.IDLE,
+    val size: String = "M",
+    val productId: String? = null,
+    val cacheKey: String? = null,
+    val localGlbPath: String? = null,
+    val glbSha256: String? = null,
+    val confidenceLevel: String? = null,
+    val easeCm: Map<String, Double> = emptyMap(),
+    val fitWarnings: List<String> = emptyList(),
+    val recommendedAlternative: String? = null,
+    val outerClipRate: Double? = null,
+    val errorMessage: String? = null
+)
 
 enum class StudioPanelMode(val title: String) {
     LAYERS("试衣间"),
@@ -94,8 +121,42 @@ class TryOnViewModel : ViewModel() {
     var fitEvaluationSummary by mutableStateOf<String?>(null)
         private set
 
-    var selectedSize by mutableStateOf("M")
+    // V2.1：按槽位独立管理尺码（禁止全局单值控制全部衣物）
+    var selectedSizeBySlot by mutableStateOf<Map<String, String>>(
+        mapOf(
+            LayeredOutfitState.SLOT_INNER_TOP to "M",
+            LayeredOutfitState.SLOT_BOTTOM to "M",
+            LayeredOutfitState.SLOT_OUTERWEAR to "M"
+        )
+    )
         private set
+
+    /** 兼容只读属性：返回当前激活槽位对应的独立尺码 */
+    val selectedSize: String
+        get() = selectedSizeBySlot[activeSlot] ?: "M"
+
+    // V2.1：跨店商城商品完整引用表（不随人台切换而丢失商家与尺码表）
+    var storeGarmentRefBySlot by mutableStateOf<Map<String, StoreGarmentRef>>(emptyMap())
+        private set
+
+    // V2.1：各槽位实时适配状态与本地 GLB 覆盖路径
+    var slotAdaptationState by mutableStateOf<Map<String, SlotAdaptationState>>(emptyMap())
+        private set
+
+    var slotPathOverrides by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    // V2.1：真实人体 GLB 覆盖路径与摘要
+    var activeBodyLocalPathOverride by mutableStateOf<String?>(null)
+        private set
+
+    var activeBodyDigest by mutableStateOf<String?>(null)
+        private set
+
+    var adaptationGeneration by mutableStateOf(0L)
+        private set
+
+    private val tryOnEventLedger = linkedMapOf<String, TryOnEventRecord>()
 
     var bodySwitchSeq by mutableIntStateOf(0)
         private set
@@ -107,7 +168,8 @@ class TryOnViewModel : ViewModel() {
 
     fun sessionKeyFor(assets: ActiveAssets, launchConfig: TryOnLaunchConfig): String {
         val ids = launchConfig.initialGarmentIds.joinToString(",")
-        return "${assets.personId}|${assets.catalogVersion}|$ids|${launchConfig.openAiTab}"
+        val storeIds = launchConfig.initialStoreGarments.joinToString(",") { "${it.productId}:${it.selectedSize}" }
+        return "${assets.personId}|${assets.catalogVersion}|$ids|$storeIds|${launchConfig.openAiTab}"
     }
 
     /**
@@ -122,16 +184,40 @@ class TryOnViewModel : ViewModel() {
         val garments = assets.garments
         val garmentsById = garments.associateBy { it.assetId }
         val availableSlots = LayeredOutfitState.SLOT_ORDER.filter { slot -> garments.any { it.slot == slot } }
-        val presetSlot = launchConfig.initialGarmentIds.firstNotNullOfOrNull { garmentsById[it]?.slot }
+        val presetSlot = launchConfig.initialStoreGarments.firstOrNull()?.slot
+            ?: launchConfig.initialGarmentIds.firstNotNullOfOrNull { garmentsById[it]?.slot }
 
-        boundSessionKey = nextKey
-        boundPersonId = assets.personId
-        boundCatalogVersion = assets.catalogVersion
-        selection = GarmentUiCatalog.applyPresetGarmentIds(
+        var initialSel = GarmentUiCatalog.applyPresetGarmentIds(
             base = LayeredOutfitState.initialSelection(garments),
             garmentIds = launchConfig.initialGarmentIds,
             garments = garments
         )
+        val refs = linkedMapOf<String, StoreGarmentRef>()
+        val sizes = linkedMapOf(
+            LayeredOutfitState.SLOT_INNER_TOP to "M",
+            LayeredOutfitState.SLOT_BOTTOM to "M",
+            LayeredOutfitState.SLOT_OUTERWEAR to "M"
+        )
+        launchConfig.initialStoreGarments.forEach { ref ->
+            refs[ref.slot] = ref
+            sizes[ref.slot] = ref.selectedSize.uppercase()
+            val nextSlots = initialSel.slotAssignments.toMutableMap()
+            nextSlots[ref.slot] = ref.assetId
+            initialSel = LayeredOutfitSelection(nextSlots)
+        }
+
+        boundSessionKey = nextKey
+        boundPersonId = assets.personId
+        boundCatalogVersion = assets.catalogVersion
+        selection = initialSel
+        storeGarmentRefBySlot = refs
+        selectedSizeBySlot = sizes
+        slotAdaptationState = emptyMap()
+        slotPathOverrides = emptyMap()
+        activeBodyLocalPathOverride = null
+        activeBodyDigest = null
+        adaptationGeneration = 0L
+        tryOnEventLedger.clear()
         activeSlot = presetSlot ?: availableSlots.firstOrNull() ?: LayeredOutfitState.SLOT_INNER_TOP
         panelMode = if (launchConfig.openAiTab) StudioPanelMode.AI_STYLIST else StudioPanelMode.LAYERS
         panelCollapsed = false
@@ -172,6 +258,13 @@ class TryOnViewModel : ViewModel() {
             if (!isCurrent) {
                 undoStack.addLast(prev)
                 if (undoStack.size > 20) undoStack.removeFirst()
+                // 若该槽位切换了另一件成衣，同步移除旧商城引用与旧适配路径覆盖，避免串模
+                if (storeGarmentRefBySlot[garment.slot]?.assetId != garment.assetId) {
+                    storeGarmentRefBySlot = storeGarmentRefBySlot - garment.slot
+                }
+                if (slotPathOverrides.containsKey(garment.slot)) {
+                    slotPathOverrides = slotPathOverrides - garment.slot
+                }
                 selection = LayeredOutfitState.selectGarment(selection, garment)
             }
             true
@@ -181,7 +274,11 @@ class TryOnViewModel : ViewModel() {
     fun clearSlot(slot: String) {
         if (selection.idFor(slot) == null) return
         operationSeq++
+        adaptationGeneration++
         garmentError = null
+        storeGarmentRefBySlot = storeGarmentRefBySlot - slot
+        slotPathOverrides = slotPathOverrides - slot
+        slotAdaptationState = slotAdaptationState - slot
         selection = LayeredOutfitState.clearSlot(selection, slot)
     }
 
@@ -285,20 +382,146 @@ class TryOnViewModel : ViewModel() {
         if (presetId.isNotBlank()) {
             selectedPresetId = presetId
             bodySwitchSeq++
+            adaptationGeneration++
         }
         return bodySwitchSeq
     }
 
-    fun selectSize(size: String) {
+    fun applyBodyOverride(bodyId: String, localGlbPath: String?, digest: String? = null) {
+        selectedPresetId = bodyId
+        activeBodyLocalPathOverride = localGlbPath
+        activeBodyDigest = digest
+    }
+
+    fun sizeForSlot(slot: String): String = selectedSizeBySlot[slot] ?: "M"
+
+    fun selectSize(size: String, slot: String = activeSlot): Long {
         if (size.isNotBlank()) {
-            selectedSize = size.trim().uppercase()
+            val norm = size.trim().uppercase()
+            val next = selectedSizeBySlot.toMutableMap()
+            next[slot] = norm
+            selectedSizeBySlot = next
+            storeGarmentRefBySlot[slot]?.let { ref ->
+                val refs = storeGarmentRefBySlot.toMutableMap()
+                refs[slot] = ref.copy(selectedSize = norm)
+                storeGarmentRefBySlot = refs
+            }
+            adaptationGeneration++
         }
+        return adaptationGeneration
+    }
+
+    fun bindStoreGarment(ref: StoreGarmentRef): Long {
+        val refs = storeGarmentRefBySlot.toMutableMap()
+        refs[ref.slot] = ref
+        storeGarmentRefBySlot = refs
+        val sizes = selectedSizeBySlot.toMutableMap()
+        sizes[ref.slot] = ref.selectedSize.uppercase()
+        selectedSizeBySlot = sizes
+        val prev = selection
+        undoStack.addLast(prev)
+        if (undoStack.size > 20) undoStack.removeFirst()
+        val nextSlots = selection.slotAssignments.toMutableMap()
+        nextSlots[ref.slot] = ref.assetId
+        selection = LayeredOutfitSelection(nextSlots)
+        activeSlot = ref.slot
+        operationSeq++
+        return ++adaptationGeneration
+    }
+
+    fun updateSlotAdaptationState(slot: String, state: SlotAdaptationState) {
+        val next = slotAdaptationState.toMutableMap()
+        next[slot] = state
+        slotAdaptationState = next
+    }
+
+    fun applyAdaptedSlotPath(slot: String, expectedGen: Long, localGlbPath: String, resp: GarmentAdaptResponse): Boolean {
+        if (expectedGen != adaptationGeneration) return false
+        val overrides = slotPathOverrides.toMutableMap()
+        overrides[slot] = localGlbPath
+        slotPathOverrides = overrides
+        updateSlotAdaptationState(
+            slot,
+            SlotAdaptationState(
+                status = SlotAdaptStatus.READY,
+                size = sizeForSlot(slot),
+                productId = storeGarmentRefBySlot[slot]?.productId,
+                cacheKey = resp.cacheKey,
+                localGlbPath = localGlbPath,
+                glbSha256 = resp.glbSha256,
+                confidenceLevel = resp.confidenceLevel,
+                easeCm = resp.easeCm,
+                fitWarnings = resp.fitWarnings,
+                recommendedAlternative = resp.recommendedAlternative,
+                outerClipRate = resp.outerClipRate,
+                errorMessage = null
+            )
+        )
+        return true
+    }
+
+    fun markSlotAdaptationError(slot: String, expectedGen: Long, errorMsg: String): Boolean {
+        if (expectedGen != adaptationGeneration) return false
+        // 失败时严格保留上一份有效 localGlbPath，不清空旧模型
+        val prev = slotAdaptationState[slot]
+        updateSlotAdaptationState(
+            slot,
+            (prev ?: SlotAdaptationState(size = sizeForSlot(slot))).copy(
+                status = SlotAdaptStatus.ERROR,
+                errorMessage = errorMsg
+            )
+        )
+        return true
+    }
+
+    fun nextAdaptationGeneration(): Long {
+        adaptationGeneration++
+        return adaptationGeneration
+    }
+
+    fun beginTryOnEvent(productId: String, slot: String, bodyId: String, gen: Long): TryOnEventRecord {
+        val ledgerKey = "$productId|$bodyId|$slot"
+        val existing = tryOnEventLedger[ledgerKey]
+        if (existing != null && (existing.state == TryOnEventState.REPORTED || existing.state == TryOnEventState.FAILED)) {
+            return existing
+        }
+        val rec = TryOnEventRecord(
+            eventId = "android-$productId-$bodyId-${UUID.randomUUID().toString().take(8)}",
+            productId = productId,
+            slot = slot,
+            bodyId = bodyId,
+            generation = gen,
+            state = TryOnEventState.LOADING
+        )
+        tryOnEventLedger[ledgerKey] = rec
+        return rec
+    }
+
+    fun confirmTryOnEventRendered(slot: String, renderedPath: String, gen: Long): TryOnEventRecord? {
+        if (gen != adaptationGeneration) return null
+        val ref = storeGarmentRefBySlot[slot] ?: return null
+        val expectedPath = slotPathOverrides[slot]
+        if (expectedPath != null && expectedPath != renderedPath) return null
+        val ledgerKey = "${ref.productId}|$selectedPresetId|$slot"
+        val rec = tryOnEventLedger[ledgerKey] ?: return null
+        if (rec.state == TryOnEventState.REPORTED) return null
+        val updated = rec.copy(state = TryOnEventState.RENDERED)
+        tryOnEventLedger[ledgerKey] = updated
+        return updated
+    }
+
+    fun markTryOnEventResult(rec: TryOnEventRecord, success: Boolean) {
+        val ledgerKey = "${rec.productId}|${rec.bodyId}|${rec.slot}"
+        tryOnEventLedger[ledgerKey] = rec.copy(
+            state = if (success) TryOnEventState.REPORTED else TryOnEventState.FAILED
+        )
     }
 
     fun undoLastSelection(): Boolean {
         if (undoStack.isEmpty()) return false
         selection = undoStack.removeLast()
         operationSeq++
+        adaptationGeneration++
         garmentError = null
         return true
     }
@@ -307,7 +530,10 @@ class TryOnViewModel : ViewModel() {
         undoStack.addLast(selection)
         if (undoStack.size > 20) undoStack.removeFirst()
         selection = LayeredOutfitSelection()
+        slotPathOverrides = emptyMap()
+        slotAdaptationState = emptyMap()
         operationSeq++
+        adaptationGeneration++
         garmentError = null
     }
 
