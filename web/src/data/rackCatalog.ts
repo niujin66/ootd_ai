@@ -2,18 +2,16 @@
  * OOTD ATELIER — On-the-Rack Digital Showroom Catalog & 2D Asset Drop-In Contract
  * ================================================================================
  *
- * 【后续用户提供 2D 衣服图无缝接入规范（无需改动任何交互代码）】
- * 1. 每件衣物（RackItem）的每个配色（RackColorway）均预留了透明 PNG / 2D 图片插槽：
+ * 【2D 衣服图无缝接入规范（无需改动任何交互代码）】
+ * 1. 每件衣物（RackItem）的每个配色（RackColorway）均绑定透明背景 2D PNG：
  *      assets?: {
- *        sideUrl?: string;   // 侧面窄挂图（推荐透明 PNG，画布 160x560，挂钩顶点位于 x=80, y=26）
- *        frontUrl: string;   // 正面挂衣图（推荐透明 PNG，画布 420x560，挂钩顶点 x=210, y=26，肩线 y=14%，下摆 y=92%）
- *        backUrl?: string;   // 背面挂衣图（同 420x560 对齐，保证 3D Y 轴翻转与自下而上渐变换色严丝合缝）
+ *        sideUrl?: string;       // 侧面窄挂透明 PNG（推荐 180x720，挂钩顶点位于顶部居中 y=26）
+ *        frontUrl: string;       // 正面挂衣透明 PNG（推荐 540x720，挂钩顶点顶部居中 y=26）
+ *        backUrl?: string;       // 背面挂衣透明 PNG（同 540x720 像素对齐，保证 3D 翻面与羽化换色 100% 锁定）
+ *        includesHanger?: boolean; // true 表示图片已自带实拍衣架与挂钩；false（如用户裸衣平铺图）则自动配金属衣架
  *      }
- * 2. 若仅提供单张正面 2D 透明图（frontUrl）：
- *      - 未提供 sideUrl 时，展厅自动对该正面图做优雅侧面窄切与光影收敛；
- *      - 未提供 backUrl 时，翻转背面自动展示同轮廓净面背影与材质标签；
- *      - 同一件衣服的多配色 PNG 只要共享相同轮廓尺寸（420x560），自下而上羽化换色幕布即 100% 像素锁定。
- * 3. 用户也可直接在展厅右上角点击「+ 2D 挂衣」现场上传本地 PNG/JPG 衣服图，立即挂载到金属衣架上体验全部交互。
+ * 2. 本版已全部内置由生图模型生成的影棚级实拍透明 PNG（正/背/侧 + 多配色像素锁定版），
+ *    同时支持用户点右上角「+ 2D 挂衣」随时上传自己的 2D 衣服图立即挂架体验。
  */
 
 import type { SlotName } from "../catalog";
@@ -31,6 +29,8 @@ export interface RackAssetUrls {
   frontUrl: string;
   backUrl?: string;
   sideUrl?: string;
+  /** 若为自带实拍衣架与挂钩的透明抠图 PNG 设为 true；纯衣服无衣架图设为 false 会自动配衣架 */
+  includesHanger?: boolean;
 }
 
 export interface RackColorway {
@@ -41,7 +41,6 @@ export interface RackColorway {
   secondaryHex: string;
   inkHex: string;
   accentHex?: string;
-  /** 可选：替换为真实透明 2D PNG 时仅需填入此处，留空则使用像素对齐的内置工作室级 SVG 视觉 */
   assets?: RackAssetUrls;
 }
 
@@ -53,7 +52,6 @@ export interface RackItem {
   category: string;
   price: string;
   silhouette: GarmentSilhouette;
-  /** 与衣序后端 / 3D 试衣间 GLB 资产 ID 联动，实现展厅一键 3D 上身试穿 */
   linkedAssetId: string;
   linkedSlot: SlotName;
   sizes: string[];
@@ -62,11 +60,20 @@ export interface RackItem {
   isUserUploaded?: boolean;
 }
 
+function photoSet(slug: string, cw: string): RackAssetUrls {
+  return {
+    frontUrl: `/rack-assets/${slug}_${cw}_front.png`,
+    backUrl: `/rack-assets/${slug}_${cw}_back.png`,
+    sideUrl: `/rack-assets/${slug}_${cw}_side.png`,
+    includesHanger: true,
+  };
+}
+
 export const RACK_MARQUEE_PHRASES: string[] = [
-  "OOTD ATELIER SHOWROOM",
-  "ON-THE-RACK DIGITAL GARMENT ARCHIVE",
-  "HOVER RAIL TO PART • CLICK TO INSPECT • 3D TRY-ON READY",
-  "2D PNG DROP-IN & REAL-TIME V2.2 FIT ENGINE",
+  "衣序 OOTD ATELIER SHOWROOM",
+  "ON-THE-RACK 实拍数字衣架展厅",
+  "悬停拨开衣架 • 点击 3D 翻面与羽化试色 • 一键 3D 试衣",
+  "支持 2D 透明 PNG 无缝挂架 • V2.2 实时后端驱动",
 ];
 
 export const INITIAL_RACK_CATALOG: RackItem[] = [
@@ -83,37 +90,40 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
     sizes: ["S", "M", "L", "XL"],
     details: [
       "240g 高密精梳纯棉，立体双针罗纹圆领不易变形",
-      "前胸极简工作室编号印记，后背中心明线与工艺尺码标",
+      "前胸极简 OOTD ATELIER 印字，后背中缝与 ARCHIVE 01 工艺标",
       "已接入衣序 V2.2 3D 试衣间（支持与外套分层叠穿校验）",
-      "支持替换 420×560 透明 2D PNG 正反面图无缝换色",
+      "炭黑 / 暖骨白 / 衣序晴川蓝三色像素锁定羽化试色",
     ],
     colorways: [
       {
         id: "carbon",
         name: "CARBON BLACK",
         shortLabel: "CARBON",
-        swatchHex: "#1C1E22",
+        swatchHex: "#1F2227",
         secondaryHex: "#2B2F36",
-        inkHex: "#EDEBE6",
-        accentHex: "#6CE418",
+        inkHex: "#F2EFEA",
+        accentHex: "#8CCCF4",
+        assets: photoSet("tee", "carbon"),
       },
       {
         id: "chalk",
         name: "WARM CHALK",
         shortLabel: "CHALK",
-        swatchHex: "#EAE6DD",
+        swatchHex: "#E9E5DC",
         secondaryHex: "#D4CEC2",
         inkHex: "#181A1E",
-        accentHex: "#1F4278",
+        accentHex: "#172540",
+        assets: photoSet("tee", "chalk"),
       },
       {
-        id: "acid-slate",
-        name: "SLATE / ACID",
-        shortLabel: "SLATE",
-        swatchHex: "#444D55",
-        secondaryHex: "#31383F",
-        inkHex: "#6CE418",
-        accentHex: "#6CE418",
+        id: "glacier",
+        name: "GLACIER BLUE",
+        shortLabel: "GLACIER",
+        swatchHex: "#94C8EC",
+        secondaryHex: "#6FAAD4",
+        inkHex: "#16202E",
+        accentHex: "#172540",
+        assets: photoSet("tee", "glacier"),
       },
     ],
   },
@@ -129,38 +139,41 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
     linkedSlot: "outerwear",
     sizes: ["S", "M", "L", "XL"],
     details: [
-      "460g 重磅毛圈纯棉，立体双层帽型不塌肩",
-      "金属收口抽绳 + 袋鼠兜加固打枣工艺，自然垂坠廓形",
+      "460g 重磅毛圈纯棉，立体双层帽型与金属收口抽绳",
+      "背面 ARCHIVE 02 / OOTD 极简印字，真实 3D Y 轴翻面检视",
       "对应衣序 2DGS 实拍三维重建主推资产（outer-001）",
-      "多配色支持自下而上羽化渐变显色，同步映射正反双面",
+      "深海军蓝 / 石英灰 / 松苔绿三款垂吊色卡自下而上渐变显色",
     ],
     colorways: [
       {
         id: "navy",
         name: "DEEP NAVY",
         shortLabel: "NAVY",
-        swatchHex: "#1D314F",
+        swatchHex: "#1D304E",
         secondaryHex: "#132238",
-        inkHex: "#E8ECF2",
-        accentHex: "#6CE418",
+        inkHex: "#EFF2F7",
+        accentHex: "#8CCCF4",
+        assets: photoSet("hoodie", "navy"),
       },
       {
-        id: "ash",
+        id: "quartz",
         name: "ASH QUARTZ",
         shortLabel: "QUARTZ",
-        swatchHex: "#C7C3BA",
+        swatchHex: "#C9C4BA",
         secondaryHex: "#ADA89E",
-        inkHex: "#181A1E",
-        accentHex: "#181A1E",
+        inkHex: "#1B1E23",
+        accentHex: "#1B1E23",
+        assets: photoSet("hoodie", "quartz"),
       },
       {
         id: "moss",
         name: "PINE MOSS",
         shortLabel: "MOSS",
-        swatchHex: "#2F3E37",
+        swatchHex: "#31443A",
         secondaryHex: "#212D27",
-        inkHex: "#E7E4DC",
+        inkHex: "#ECEAE3",
         accentHex: "#D4E89B",
+        assets: photoSet("hoodie", "moss"),
       },
     ],
   },
@@ -179,26 +192,28 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
       "高密度防泼水哑光锦棉斜纹，挺括防风立领结构",
       "隐藏式门襟拉链 + 插肩微弧袖型，叠穿内搭不臃肿",
       "已内置 V2.2 分区域几何自适应与 2.5% 穿模安全检测",
-      "背后防风覆片与立体省道剪裁，翻转背面清晰可见",
+      "背后防风覆片与立体中缝剪裁，翻转背面清晰可见",
     ],
     colorways: [
       {
         id: "graphite",
         name: "GRAPHITE",
         shortLabel: "GRAPH",
-        swatchHex: "#2E333A",
+        swatchHex: "#32373E",
         secondaryHex: "#1E2228",
-        inkHex: "#ECEAE4",
-        accentHex: "#6CE418",
+        inkHex: "#F0EEE8",
+        accentHex: "#8CCCF4",
+        assets: photoSet("jacket", "graphite"),
       },
       {
-        id: "raw-sand",
+        id: "sand",
         name: "RAW SAND",
         shortLabel: "SAND",
-        swatchHex: "#C6B69F",
+        swatchHex: "#C6B59C",
         secondaryHex: "#AC9B82",
-        inkHex: "#1E1C19",
+        inkHex: "#201D18",
         accentHex: "#2B2823",
+        assets: photoSet("jacket", "sand"),
       },
     ],
   },
@@ -217,35 +232,38 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
       "60 支双股珠地牛津纺，微光泽挺括质感",
       "贝母纽扣门襟 + 左胸几何贴袋 + 后背工字褶活动余量",
       "适配 S / M / L 三档人台与自定义五围尺寸建议",
-      "支持三款经典色系快速挂签切换与正反面 3D 翻阅",
+      "冰川浅蓝 / 暖骨白 / 曜石黑三款经典色系快速挂签切换",
     ],
     colorways: [
       {
-        id: "ice-blue",
+        id: "ice",
         name: "ICE OXFORD",
         shortLabel: "ICE",
-        swatchHex: "#BDD0E4",
+        swatchHex: "#C4D7EB",
         secondaryHex: "#9BB3CE",
-        inkHex: "#16202C",
+        inkHex: "#1A2534",
         accentHex: "#1D3B63",
+        assets: photoSet("shirt", "ice"),
       },
       {
-        id: "bone-white",
+        id: "bone",
         name: "BONE WHITE",
         shortLabel: "BONE",
-        swatchHex: "#F1EFEA",
+        swatchHex: "#F1EEE7",
         secondaryHex: "#DAD6CE",
-        inkHex: "#181A1E",
-        accentHex: "#181A1E",
+        inkHex: "#1C1F24",
+        accentHex: "#1C1F24",
+        assets: photoSet("shirt", "bone"),
       },
       {
         id: "obsidian",
         name: "OBSIDIAN",
         shortLabel: "INK",
-        swatchHex: "#1D2025",
+        swatchHex: "#262B34",
         secondaryHex: "#121418",
-        inkHex: "#E8E6DF",
-        accentHex: "#6CE418",
+        inkHex: "#ECE9E2",
+        accentHex: "#8CCCF4",
+        assets: photoSet("shirt", "obsidian"),
       },
     ],
   },
@@ -262,28 +280,30 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
     sizes: ["S", "M", "L", "XL"],
     details: [
       "水洗斜纹卡其纯棉，双省腰褶塑造干净垂直裤线",
-      "立体风琴侧袋 + 后双嵌线袋，金属夹裤衣架精准垂挂",
+      "立体风琴侧袋 + 金属夹裤衣架精准垂挂",
       "与衣序 3D 试衣间 bottom-001 资产一对一打通",
-      "提供米白与炭黑双色挂签，轻松预览浅深下装搭配",
+      "燕麦卡其与炭黑双色挂签，轻松预览浅深下装搭配",
     ],
     colorways: [
       {
-        id: "oat-khaki",
+        id: "khaki",
         name: "OAT KHAKI",
         shortLabel: "KHAKI",
-        swatchHex: "#D8D0C1",
-        secondaryHex: "#BFB5A3",
-        inkHex: "#201E1A",
+        swatchHex: "#C4B395",
+        secondaryHex: "#A89678",
+        inkHex: "#211E19",
         accentHex: "#3A352C",
+        assets: photoSet("cargo", "khaki"),
       },
       {
         id: "charcoal",
         name: "CHARCOAL",
         shortLabel: "CHAR",
-        swatchHex: "#2A2D32",
+        swatchHex: "#30343B",
         secondaryHex: "#1B1E22",
-        inkHex: "#ECE9E2",
-        accentHex: "#6CE418",
+        inkHex: "#F0EDE6",
+        accentHex: "#8CCCF4",
+        assets: photoSet("cargo", "charcoal"),
       },
     ],
   },
@@ -299,20 +319,21 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
     linkedSlot: "bottom",
     sizes: ["S", "M", "L", "XL"],
     details: [
-      "13.5oz 日本风格竹节靛蓝丹宁，自然落色养牛质感",
+      "13.5oz 日本风格竹节靛蓝丹宁，自然落色质感",
       "赭石色粗线明缝 + 哑光铜铆钉 + 经典五袋与后盾形袋",
       "与衣序 3D 试衣间 bottom-002 靛蓝牛仔实时同步",
-      "翻转背面可检视后腰皮牌与双后袋车线细节",
+      "翻转背面可检视后腰与双后袋车线细节",
     ],
     colorways: [
       {
-        id: "raw-indigo",
+        id: "indigo",
         name: "RAW INDIGO",
         shortLabel: "INDIGO",
-        swatchHex: "#293F61",
+        swatchHex: "#273752",
         secondaryHex: "#1B2B45",
-        inkHex: "#E6C792",
+        inkHex: "#EBD2A7",
         accentHex: "#D49B54",
+        assets: photoSet("denim", "indigo"),
       },
     ],
   },
@@ -331,26 +352,28 @@ export const INITIAL_RACK_CATALOG: RackItem[] = [
       "70% 澳洲美丽奴精纺呢料，挺括方正建筑肩线",
       "三粒天然牛角扣 + 双下贴大口袋 + 后中开衩设计",
       "展厅点击一键直达 3D 影棚试穿并生成 OOTD 海报",
-      "支持咖啡棕与橄榄灰绿双色自下而上渐变预览",
+      "意式浓缩棕与橄榄灰绿双色自下而上渐变预览",
     ],
     colorways: [
       {
         id: "espresso",
         name: "ESPRESSO WOOL",
         shortLabel: "ESPR",
-        swatchHex: "#312722",
+        swatchHex: "#3B2B23",
         secondaryHex: "#211A16",
-        inkHex: "#ECE5DB",
+        inkHex: "#F0E8DE",
         accentHex: "#B8936C",
+        assets: photoSet("coat", "espresso"),
       },
       {
-        id: "olive-drab",
+        id: "olive",
         name: "OLIVE DRAB",
         shortLabel: "OLIVE",
-        swatchHex: "#424A3E",
+        swatchHex: "#454F3E",
         secondaryHex: "#2E352B",
-        inkHex: "#EAE8E1",
-        accentHex: "#6CE418",
+        inkHex: "#EEECE5",
+        accentHex: "#8CCCF4",
+        assets: photoSet("coat", "olive"),
       },
     ],
   },

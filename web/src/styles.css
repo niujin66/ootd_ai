@@ -69,8 +69,18 @@ body {
 .brand-cluster {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+}
+
+.brand-mascot-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--hairline-strong);
+  background: #F3F8FD;
+  flex-shrink: 0;
 }
 
 .brand-name {

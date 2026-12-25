@@ -1,0 +1,1478 @@
+package com.ootd.ai.ui
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ootd.ai.R
+import com.ootd.ai.data.RackBitmapLoader
+import com.ootd.ai.data.RackColorwaySpec
+import com.ootd.ai.data.RackGarmentSpec
+import com.ootd.ai.data.RackShowroomCatalog
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private enum class NativeRackMode {
+    RACK_OVERVIEW,
+    ITEM_FOCUS,
+    PDP_VIEW
+}
+
+// 严格复刻参考视频的旗舰阻尼曲线，色调融合衣序暖白影棚与晴川蓝吉祥物品牌体系
+private val RackEditorialEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val RackWallTop = Color(0xFFF6F5F1)
+private val RackWallMid = Color(0xFFEFEFEC)
+private val RackWallEdge = Color(0xFFE3E1DB)
+private val RackInk = Color(0xFF111317)
+private val RackInkMuted = Color(0xFF6B7078)
+private val RackSkyAccent = Color(0xFF8CCCF4) // 取自衣序小蓝兔卫衣与衣柜门的品牌晴川蓝
+private val RackIndigoInk = Color(0xFF172540)
+
+/**
+ * 衣序「On-the-Rack」原生数字衣架展厅（Jetpack Compose 60/120Hz）：
+ * 1. RACK_OVERVIEW：拉丝银金属挂杆 + 7 件高清影棚抠图成衣侧面垂挂 + 手指点触/扫滑 340ms 手风琴拨开；
+ * 2. ITEM_FOCUS：同画布浅景深虚化（背景衣架 scale 0.92 + blur 14dp + 同步横移）、420ms 真 3D Y 轴正反面翻转、
+ *    错落垂吊配色挂签 + 400ms 自下而上羽化幕布换色（连点零闪烁）；
+ * 3. PDP_VIEW：上下 50/50 高对比分屏详情页（纯黑 #0A0A0A 展示区 + 暖白 #F4F4F2 规格区），一键联动 3D 试衣间；
+ * 4. 内置相册「+ 2D 挂衣」入口，用户可随时挑选手机里的 2D 衣服图即时挂上金属衣架。
+ */
+@Composable
+fun RackShowroomScreen(
+    onBack: () -> Unit,
+    onTryOnGarment: (linkedAssetId: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var items by remember { mutableStateOf(RackShowroomCatalog.defaultItems) }
+    var mode by remember { mutableStateOf(NativeRackMode.RACK_OVERVIEW) }
+    var expandedIndex by remember { mutableStateOf<Int?>(1) }
+    var focusedIndex by remember { mutableIntStateOf(1) }
+    var isBackFace by remember { mutableStateOf(false) }
+    var selectedSize by remember { mutableStateOf("M") }
+    var quantity by remember { mutableIntStateOf(1) }
+    var bagCount by remember { mutableIntStateOf(0) }
+    var addedFeedback by remember { mutableStateOf(false) }
+    var showUpload2dDialog by remember { mutableStateOf(false) }
+    var pendingUploadFrontUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingUploadBackUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingUploadTitle by remember { mutableStateOf("") }
+    var pendingUploadSlot by remember { mutableStateOf("outerwear") }
+
+    // 每件单品当前选中的配色下标
+    val activeColorIndexMap = remember {
+        mutableStateMapOf<String, Int>().apply {
+            RackShowroomCatalog.defaultItems.forEach { put(it.id, 0) }
+        }
+    }
+
+    // 底部自下而上羽化换色状态（支持连点无闪烁）
+    var wipeBaseColorIdx by remember { mutableIntStateOf(0) }
+    var wipeIncomingColorIdx by remember { mutableStateOf<Int?>(null) }
+    val wipeProgress = remember { Animatable(0f) }
+
+    // 轮播侧转 + 景深同步平移状态
+    val carouselTwist = remember { Animatable(0f) }
+    val carouselSlideX = remember { Animatable(0f) }
+    val carouselAlpha = remember { Animatable(1f) }
+    var carouselBusy by remember { mutableStateOf(false) }
+
+    val frontPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingUploadFrontUri = uri
+    }
+    val backPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingUploadBackUri = uri
+    }
+
+    fun currentItem(): RackGarmentSpec = items[focusedIndex.coerceIn(0, items.lastIndex)]
+    fun currentColorIndex(item: RackGarmentSpec): Int = (activeColorIndexMap[item.id] ?: 0).coerceIn(0, item.colorways.lastIndex)
+
+    fun enterFocus(index: Int) {
+        val safe = index.coerceIn(0, items.lastIndex)
+        focusedIndex = safe
+        expandedIndex = safe
+        isBackFace = false
+        val cwIdx = currentColorIndex(items[safe])
+        wipeBaseColorIdx = cwIdx
+        wipeIncomingColorIdx = null
+        scope.launch { wipeProgress.snapTo(0f) }
+        mode = NativeRackMode.ITEM_FOCUS
+    }
+
+    fun triggerColorWipe(targetIdx: Int) {
+        val item = currentItem()
+        val prevIdx = currentColorIndex(item)
+        if (targetIdx == prevIdx || targetIdx !in item.colorways.indices) return
+        scope.launch {
+            // 若上一次羽化尚未结束，先立即提升为底图，保证连续快点零闪烁
+            wipeIncomingColorIdx?.let { inFlight ->
+                wipeBaseColorIdx = inFlight
+            }
+            activeColorIndexMap[item.id] = targetIdx
+            wipeIncomingColorIdx = targetIdx
+            wipeProgress.snapTo(0f)
+            wipeProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 400, easing = RackEditorialEase)
+            )
+            wipeBaseColorIdx = targetIdx
+            wipeIncomingColorIdx = null
+            wipeProgress.snapTo(0f)
+        }
+    }
+
+    fun stepCarousel(direction: Int) {
+        if (mode != NativeRackMode.ITEM_FOCUS || carouselBusy || items.size <= 1) return
+        carouselBusy = true
+        scope.launch {
+            // 1. 当前主单品向侧边微转（±58°）并轻移淡出
+            val exitJob1 = launch { carouselTwist.animateTo(direction * 58f, tween(210, easing = RackEditorialEase)) }
+            val exitJob2 = launch { carouselSlideX.animateTo(-direction * 110f, tween(210, easing = RackEditorialEase)) }
+            val exitJob3 = launch { carouselAlpha.animateTo(0f, tween(180)) }
+            exitJob1.join(); exitJob2.join(); exitJob3.join()
+
+            // 2. 切换焦点索引（背景虚化衣架会自动同步平移一格）
+            val nextIdx = (focusedIndex + direction + items.size) % items.size
+            focusedIndex = nextIdx
+            expandedIndex = nextIdx
+            isBackFace = false
+            val cwIdx = currentColorIndex(items[nextIdx])
+            wipeBaseColorIdx = cwIdx
+            wipeIncomingColorIdx = null
+            wipeProgress.snapTo(0f)
+
+            // 3. 新单品从对侧带倾角滑入并回正对焦
+            carouselTwist.snapTo(-direction * 58f)
+            carouselSlideX.snapTo(direction * 110f)
+            val enterJob1 = launch { carouselTwist.animateTo(0f, tween(340, easing = RackEditorialEase)) }
+            val enterJob2 = launch { carouselSlideX.animateTo(0f, tween(340, easing = RackEditorialEase)) }
+            val enterJob3 = launch { carouselAlpha.animateTo(1f, tween(280)) }
+            enterJob1.join(); enterJob2.join(); enterJob3.join()
+            carouselBusy = false
+        }
+    }
+
+    BackHandler {
+        when (mode) {
+            NativeRackMode.PDP_VIEW -> mode = NativeRackMode.ITEM_FOCUS
+            NativeRackMode.ITEM_FOCUS -> mode = NativeRackMode.RACK_OVERVIEW
+            NativeRackMode.RACK_OVERVIEW -> onBack()
+        }
+    }
+
+    val isFocus = mode == NativeRackMode.ITEM_FOCUS
+    val isPdp = mode == NativeRackMode.PDP_VIEW
+
+    // 共享空间画布动画参数
+    val headerAlpha by animateFloatAsState(if (mode == NativeRackMode.RACK_OVERVIEW) 1f else 0f, tween(340, easing = RackEditorialEase), label = "hdrAlpha")
+    val closeAlpha by animateFloatAsState(if (isFocus) 1f else 0f, tween(340, easing = RackEditorialEase), label = "closeAlpha")
+    val railAlpha by animateFloatAsState(if (mode == NativeRackMode.RACK_OVERVIEW) 1f else 0f, tween(420, easing = RackEditorialEase), label = "railAlpha")
+    val bgRackScale by animateFloatAsState(if (isFocus) 0.92f else 1f, tween(560, easing = RackEditorialEase), label = "bgScale")
+    val bgRackAlpha by animateFloatAsState(if (isFocus) 0.30f else if (isPdp) 0f else 1f, tween(520, easing = RackEditorialEase), label = "bgAlpha")
+    val bgRackBlur by animateDpAsState(if (isFocus) 14.dp else 0.dp, tween(540, easing = RackEditorialEase), label = "bgBlur")
+    val bokehPanDp by animateDpAsState(
+        targetValue = if (isFocus) ((items.lastIndex / 2f - focusedIndex) * 52f).dp else 0.dp,
+        animationSpec = tween(480, easing = RackEditorialEase),
+        label = "bokehPan"
+    )
+    val flipAngle by animateFloatAsState(
+        targetValue = if (isBackFace) 180f else 0f,
+        animationSpec = tween(420, easing = RackEditorialEase),
+        label = "flip3d"
+    )
+
+    // 整个展厅外壳（最底部常驻无限滚动条永不卸载重置！）
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(RackWallTop, RackWallMid, RackWallEdge),
+                    radius = 1600f
+                )
+            )
+    ) {
+        // ================================================================
+        // 主展厅空间画布（底部预留 28.dp 给常驻跑马灯）
+        // ================================================================
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+        ) {
+            // 1. 顶部画廊栏（Overview 可见，Focus 自动淡出）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .alpha(headerAlpha),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    enabled = mode == NativeRackMode.RACK_OVERVIEW,
+                    onClick = onBack
+                ) {
+                    Text(
+                        text = "← 返回",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        color = RackInk
+                    )
+                }
+
+                // 中央品牌徽标 + 小巧精致衣序小蓝兔吉祥物印章
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.mascot_bunny),
+                        contentDescription = "衣序吉祥物",
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, RackInk.copy(alpha = 0.14f), CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                    Surface(
+                        color = RackSkyAccent,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.2.dp, RackIndigoInk)
+                    ) {
+                        Text(
+                            text = "OOTD",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 2.sp,
+                            color = RackIndigoInk,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Text(
+                        text = "ATELIER",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.2.sp,
+                        color = RackInk
+                    )
+                }
+
+                TextButton(
+                    enabled = mode == NativeRackMode.RACK_OVERVIEW,
+                    onClick = { showUpload2dDialog = true }
+                ) {
+                    Text(
+                        text = "+ 2D 挂衣",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = RackIndigoInk
+                    )
+                }
+            }
+
+            // 2. Focus 模式右上角极简「关闭 ×」按钮
+            if (closeAlpha > 0.01f) {
+                TextButton(
+                    onClick = { mode = NativeRackMode.RACK_OVERVIEW },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 10.dp, end = 12.dp)
+                        .alpha(closeAlpha)
+                ) {
+                    Text(
+                        text = "关闭 ×",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                        color = RackInk
+                    )
+                }
+            }
+
+            // 3. 共享衣架横杆 + 悬挂衣物层（在 Focus 态退至后景做真实浅景深虚化 + 同步平移）
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val railTopY = maxHeight * 0.25f
+
+                // 拉丝银圆柱形金属挂杆 + 左右墙面固定法兰
+                if (railAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .offset(y = railTopY)
+                            .height(18.dp)
+                            .alpha(railAlpha)
+                    ) {
+                        // 柔和墙面投影条
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
+                                .offset(y = 11.dp)
+                                .height(6.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.14f), Color.Transparent)
+                                    )
+                                )
+                        )
+                        // 拉丝银金属杆主体
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .align(Alignment.Center)
+                                .height(9.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xFF888C92),
+                                            Color(0xFFF0F2F5),
+                                            Color(0xFFC2C6CC),
+                                            Color(0xFF72767D),
+                                            Color(0xFFA0A4AA)
+                                        )
+                                    )
+                                )
+                        )
+                        // 左右金属法兰座
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .size(width = 10.dp, height = 24.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF6B6F75), Color(0xFFDCE0E5), Color(0xFF5D6168))))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(width = 10.dp, height = 24.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF6B6F75), Color(0xFFDCE0E5), Color(0xFF5D6168))))
+                        )
+                    }
+                }
+
+                // 挂衣队列（支持手指左右横扫拨开 + 点选展开 + 再次点击进入聚焦）
+                val scrollState = rememberScrollState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = railTopY - 6.dp)
+                        .graphicsLayer {
+                            scaleX = bgRackScale
+                            scaleY = bgRackScale
+                            translationX = with(density) { bokehPanDp.toPx() }
+                            alpha = bgRackAlpha
+                        }
+                        .blur(bgRackBlur),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(scrollState)
+                            .padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        items.forEachIndexed { idx, item ->
+                            val cw = item.colorways[currentColorIndex(item)]
+                            val isExpanded = mode == NativeRackMode.RACK_OVERVIEW && expandedIndex == idx
+                            val hideFocusedOnBg = isFocus && focusedIndex == idx
+                            RackSlotItem(
+                                item = item,
+                                colorway = cw,
+                                isExpanded = isExpanded,
+                                hiddenForFocus = hideFocusedOnBg,
+                                onTap = {
+                                    if (mode != NativeRackMode.RACK_OVERVIEW) return@RackSlotItem
+                                    if (expandedIndex == idx) {
+                                        enterFocus(idx)
+                                    } else {
+                                        expandedIndex = idx
+                                        focusedIndex = idx
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Overview 底部操作按钮与引导提示
+                if (mode == NativeRackMode.RACK_OVERVIEW) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 18.dp, start = 20.dp, end = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xCCF4F3EF),
+                                border = BorderStroke(1.dp, RackInk.copy(alpha = 0.30f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        val idx = expandedIndex ?: focusedIndex
+                                        focusedIndex = idx
+                                        val cwIdx = currentColorIndex(items[idx])
+                                        wipeBaseColorIdx = cwIdx
+                                        wipeIncomingColorIdx = null
+                                        mode = NativeRackMode.PDP_VIEW
+                                    }
+                            ) {
+                                Text(
+                                    text = "查看详情与尺码",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp,
+                                    color = RackInk,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = RackInk,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        val idx = expandedIndex ?: focusedIndex
+                                        onTryOnGarment(items[idx].linkedAssetId)
+                                    }
+                            ) {
+                                Text(
+                                    text = "3D 上身试穿 ↗",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "轻点拨开衣架 · 再次点击进入单品 3D 翻面与渐变试色",
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.8.sp,
+                            color = RackInkMuted
+                        )
+                    }
+                }
+            }
+
+            // ================================================================
+            // 4. ITEM_FOCUS 前景主角层（居中放大 + 3D Y轴翻面 + 错落吊牌 + 自下而上羽化换色）
+            // ================================================================
+            if (isFocus) {
+                val item = currentItem()
+                val activeCwIdx = currentColorIndex(item)
+                val activeCw = item.colorways[activeCwIdx]
+                val baseCw = item.colorways[wipeBaseColorIdx.coerceIn(0, item.colorways.lastIndex)]
+                val incomingCw = wipeIncomingColorIdx?.let { item.colorways.getOrNull(it) }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(items.size) {
+                            var totalDrag = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { totalDrag = 0f },
+                                onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                                onDragEnd = {
+                                    if (totalDrag < -72f) stepCarousel(1)
+                                    else if (totalDrag > 72f) stepCarousel(-1)
+                                }
+                            )
+                        }
+                ) {
+                    // 右上方错落垂吊配色挂签（细绳直连屏幕顶边 + 钟摆微摆）
+                    if (item.colorways.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 22.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            val dropHeights = listOf(88.dp, 108.dp, 126.dp)
+                            item.colorways.forEachIndexed { cwIdx, cw ->
+                                HangingSwatchTag(
+                                    colorway = cw,
+                                    selected = cwIdx == activeCwIdx,
+                                    stringHeight = dropHeights[cwIdx % dropHeights.size],
+                                    onClick = { triggerColorWipe(cwIdx) }
+                                )
+                            }
+                        }
+                    }
+
+                    // 左右极简圆形轮播箭头按钮
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xCCF4F3EF),
+                        border = BorderStroke(1.dp, RackInk.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { stepCarousel(-1) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("←", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = RackInk)
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xCCF4F3EF),
+                        border = BorderStroke(1.dp, RackInk.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 12.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { stepCarousel(1) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("→", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = RackInk)
+                        }
+                    }
+
+                    // 中央 3D 翻面单品展示 + 底部错峰控件
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .padding(horizontal = 56.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        val density = LocalDensity.current.density
+                        val showBackContent = flipAngle > 90f
+                        val totalRotY = flipAngle + carouselTwist.value
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(390.dp)
+                                .graphicsLayer {
+                                    rotationY = totalRotY
+                                    translationX = carouselSlideX.value
+                                    alpha = carouselAlpha.value
+                                    cameraDistance = 14f * density
+                                }
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() }
+                                ) { isBackFace = !isBackFace },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // 背面旋转过 90° 时反旋 180° 确保文字与图案非镜像正向显示
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        rotationY = if (showBackContent) 180f else 0f
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FeatheredColorWipeGarment(
+                                    baseColorway = baseCw,
+                                    incomingColorway = incomingCw,
+                                    wipeProgress = wipeProgress.value,
+                                    showBack = showBackContent,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        // 标题 + 配色
+                        Text(
+                            text = "${item.title}\n${activeCw.name} · ${item.price}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp,
+                            lineHeight = 20.sp,
+                            color = RackInk,
+                            textAlign = TextAlign.Center
+                        )
+
+                        // FRONT / BACK 滑块胶囊
+                        FrontBackSegmentedPill(
+                            isBack = isBackFace,
+                            onSelectBack = { isBackFace = it }
+                        )
+
+                        // SEE AVAILABILITY & 3D TRY-ON 操作链接
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "查看详情 ↗",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = RackInk,
+                                modifier = Modifier
+                                    .clickable { mode = NativeRackMode.PDP_VIEW }
+                                    .padding(vertical = 4.dp)
+                            )
+                            Text(
+                                text = "3D 上身试穿 ↗",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = RackIndigoInk,
+                                modifier = Modifier
+                                    .clickable { onTryOnGarment(item.linkedAssetId) }
+                                    .padding(vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // 5. PDP_VIEW 50/50 高对比分屏单品详情页（纯黑 #0A0A0A + 暖白 #F4F4F2）
+            // ================================================================
+            if (isPdp) {
+                val item = currentItem()
+                val activeCwIdx = currentColorIndex(item)
+                val activeCw = item.colorways[activeCwIdx]
+                val baseCw = item.colorways[wipeBaseColorIdx.coerceIn(0, item.colorways.lastIndex)]
+                val incomingCw = wipeIncomingColorIdx?.let { item.colorways.getOrNull(it) }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0A0A0A))
+                ) {
+                    // 极简哑黑顶栏
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(onClick = { mode = NativeRackMode.ITEM_FOCUS }) {
+                            Text("← 返回衣架", color = Color(0xFFF4F4F2), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.mascot_bunny),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp).clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                            Surface(color = RackSkyAccent, shape = RoundedCornerShape(3.dp)) {
+                                Text(
+                                    text = "OOTD",
+                                    color = RackIndigoInk,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.6.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "清单 ($bagCount)",
+                            color = Color(0xFFF4F4F2),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+
+                    // 上半部分（深黑 #0A0A0A 戏剧化单品大图 + 正反面切换）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.47f)
+                            .background(Color(0xFF0A0A0A)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FeatheredColorWipeGarment(
+                            baseColorway = baseCw,
+                            incomingColorway = incomingCw,
+                            wipeProgress = wipeProgress.value,
+                            showBack = isBackFace,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 28.dp, vertical = 12.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                        ) {
+                            listOf("正面" to false, "背面" to true).forEach { (lbl, backFlag) ->
+                                val active = isBackFace == backFlag
+                                Box(
+                                    modifier = Modifier
+                                        .background(if (active) Color(0xFFF4F4F2) else Color.Transparent)
+                                        .clickable { isBackFace = backFlag }
+                                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Color(0xFF0A0A0A) else Color.White.copy(alpha = 0.7f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 下半部分（干净暖白 #F4F4F2 规格、配色、尺码、加购与 3D 试穿）
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.53f)
+                            .background(Color(0xFFF4F4F2))
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${item.skuCode} · ${item.category}", fontSize = 10.sp, letterSpacing = 1.5.sp, color = RackInkMuted)
+                                Spacer(Modifier.height(3.dp))
+                                Text(item.title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = RackInk)
+                                Text(item.subtitle, fontSize = 12.sp, color = RackInkMuted)
+                            }
+                            Text(item.price, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RackInk)
+                        }
+
+                        HorizontalDivider(color = RackInk.copy(alpha = 0.12f))
+
+                        // COLOUR 矩形按钮组
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("COLOUR — ${activeCw.name}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = RackInkMuted)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item.colorways.forEachIndexed { idx, cw ->
+                                    val sel = idx == activeCwIdx
+                                    Surface(
+                                        color = if (sel) Color(0xFF0A0A0A) else Color.Transparent,
+                                        border = BorderStroke(1.dp, if (sel) Color(0xFF0A0A0A) else RackInk.copy(alpha = 0.28f)),
+                                        modifier = Modifier.clickable { triggerColorWipe(idx) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(cw.swatchHex))
+                                                    .border(0.6.dp, Color.Gray.copy(alpha = 0.5f), CircleShape)
+                                            )
+                                            Text(
+                                                text = cw.shortLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (sel) Color.White else RackInk
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SIZE 网格 + 数量步进器
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("SIZE", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = RackInkMuted)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    item.sizes.forEach { sz ->
+                                        val sel = sz == selectedSize
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .background(if (sel) Color(0xFF0A0A0A) else Color.Transparent)
+                                                .border(1.dp, if (sel) Color(0xFF0A0A0A) else RackInk.copy(alpha = 0.28f))
+                                                .clickable { selectedSize = sz },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(sz, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else RackInk)
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .border(1.dp, RackInk.copy(alpha = 0.28f)),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(32.dp).clickable { quantity = (quantity - 1).coerceAtLeast(1) }, contentAlignment = Alignment.Center) {
+                                    Text("−", fontWeight = FontWeight.Bold, color = RackInk)
+                                }
+                                Text("$quantity", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = RackInk, modifier = Modifier.padding(horizontal = 8.dp))
+                                Box(Modifier.size(32.dp).clickable { quantity = (quantity + 1).coerceAtMost(9) }, contentAlignment = Alignment.Center) {
+                                    Text("+", fontWeight = FontWeight.Bold, color = RackInk)
+                                }
+                            }
+                        }
+
+                        // 全宽黑色 ADD TO CART + 一键 3D 试穿按钮
+                        Button(
+                            onClick = {
+                                bagCount += quantity
+                                addedFeedback = true
+                                Toast.makeText(context, "已加入清单：${item.title} · ${activeCw.shortLabel} · $selectedSize × $quantity", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    delay(1400)
+                                    addedFeedback = false
+                                }
+                            },
+                            shape = RoundedCornerShape(2.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (addedFeedback) RackSkyAccent else Color(0xFF0A0A0A),
+                                contentColor = if (addedFeedback) RackIndigoInk else Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Text(
+                                text = if (addedFeedback) "已加入心愿清单 ($quantity) ✓" else "加入穿搭清单 · ADD TO BAG",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.4.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onTryOnGarment(item.linkedAssetId) },
+                            shape = RoundedCornerShape(2.dp),
+                            border = BorderStroke(1.dp, RackInk.copy(alpha = 0.36f)),
+                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                        ) {
+                            Text(
+                                text = "进入 3D 试衣间上身试穿 ↗",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp,
+                                color = RackIndigoInk
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("工艺与 3D 适配说明", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = RackInkMuted)
+                            item.details.forEach { d ->
+                                Text("•  $d", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF343840))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================================================================
+        // 6. 底部常驻无缝跑马灯（永不卸载重置，跨 Overview / Focus / PDP 持续流动）
+        // ================================================================
+        PersistentRackMarquee(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        )
+    }
+
+    // 「+ 2D 挂衣」本地选图弹窗（支持用户用自己的 2D 衣服图直接挂上软件里的金属衣架！）
+    if (showUpload2dDialog) {
+        AlertDialog(
+            onDismissRequest = { showUpload2dDialog = false },
+            title = { Text("上传 2D 衣服图挂上衣架", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "选择相册里的透明底 PNG 或干净纯色衣服照（正面必填、背面可选），会立刻挂到衣架展厅支持拨开、3D 翻面与试穿。",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = RackInkMuted
+                    )
+                    OutlinedTextField(
+                        value = pendingUploadTitle,
+                        onValueChange = { pendingUploadTitle = it },
+                        label = { Text("单品名称（如 MY HOODIE）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("outerwear" to "外套", "inner_top" to "内搭", "bottom" to "下装").forEach { (slotVal, lbl) ->
+                            val sel = pendingUploadSlot == slotVal
+                            Surface(
+                                color = if (sel) RackInk else Color.Transparent,
+                                border = BorderStroke(1.dp, RackInk.copy(alpha = 0.25f)),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).clickable { pendingUploadSlot = slotVal }
+                            ) {
+                                Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else RackInk)
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { frontPhotoPicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (pendingUploadFrontUri != null) "已选正面 2D 图 ✓（点此重选）" else "选择正面 2D 衣服图（必填）")
+                    }
+                    OutlinedButton(
+                        onClick = { backPhotoPicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (pendingUploadBackUri != null) "已选背面 2D 图 ✓（点此重选）" else "选择背面 2D 衣服图（可选）")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pendingUploadFrontUri != null,
+                    onClick = {
+                        val frontUri = pendingUploadFrontUri ?: return@Button
+                        val linkedId = when (pendingUploadSlot) {
+                            "bottom" -> "bottom-001"
+                            "inner_top" -> "top-002"
+                            else -> "outer-001"
+                        }
+                        val nextIdx = items.size
+                        val newItem = RackGarmentSpec(
+                            id = "custom-2d-${System.currentTimeMillis()}",
+                            skuCode = "2D-0${nextIdx + 1}",
+                            title = pendingUploadTitle.trim().ifBlank { "MY 2D GARMENT" }.uppercase(),
+                            subtitle = "用户相册上传 2D 挂衣",
+                            category = pendingUploadSlot.uppercase(),
+                            price = "CUSTOM",
+                            linkedAssetId = linkedId,
+                            linkedSlot = pendingUploadSlot,
+                            details = listOf(
+                                "由用户本机相册上传的 2D 衣服图实时挂载到衣架",
+                                if (pendingUploadBackUri != null) "已配置双面 2D 图片，支持 3D Y 轴真实翻面" else "单面 2D 图模式，随时可补充背面图片",
+                                "支持一键跳转至 Filament 3D 试衣间进行全身搭配"
+                            ),
+                            colorways = listOf(
+                                RackColorwaySpec(
+                                    id = "orig",
+                                    name = "ORIGINAL 2D",
+                                    shortLabel = "2D",
+                                    swatchHex = 0xFF242830,
+                                    inkHex = 0xFFFFFFFF,
+                                    customFrontUri = frontUri,
+                                    customBackUri = pendingUploadBackUri
+                                )
+                            ),
+                            isUserUploaded = true
+                        )
+                        items = items + newItem
+                        activeColorIndexMap[newItem.id] = 0
+                        pendingUploadFrontUri = null
+                        pendingUploadBackUri = null
+                        pendingUploadTitle = ""
+                        showUpload2dDialog = false
+                        enterFocus(nextIdx)
+                        Toast.makeText(context, "已挂上金属衣架：${newItem.title}", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("挂上衣架") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpload2dDialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RackSlotItem(
+    item: RackGarmentSpec,
+    colorway: RackColorwaySpec,
+    isExpanded: Boolean,
+    hiddenForFocus: Boolean,
+    onTap: () -> Unit
+) {
+    val context = LocalContext.current
+    var sideBmp by remember(colorway.sideAsset, colorway.customFrontUri) { mutableStateOf<ImageBitmap?>(null) }
+    var frontBmp by remember(colorway.frontAsset, colorway.customFrontUri) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(colorway.sideAsset, colorway.frontAsset, colorway.customFrontUri) {
+        frontBmp = when {
+            colorway.customFrontUri != null -> RackBitmapLoader.loadUri(context, colorway.customFrontUri)
+            colorway.frontAsset != null -> RackBitmapLoader.loadAsset(context, colorway.frontAsset)
+            else -> null
+        }
+        sideBmp = when {
+            colorway.sideAsset != null -> RackBitmapLoader.loadAsset(context, colorway.sideAsset)
+            else -> frontBmp
+        }
+    }
+
+    val slotWidth by animateDpAsState(
+        targetValue = if (isExpanded) 186.dp else 52.dp,
+        animationSpec = tween(durationMillis = 340, easing = RackEditorialEase),
+        label = "slotW"
+    )
+    val sideAlpha by animateFloatAsState(
+        targetValue = if (isExpanded) 0f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = RackEditorialEase),
+        label = "sideA"
+    )
+    val frontAlpha by animateFloatAsState(
+        targetValue = if (isExpanded) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, delayMillis = 60, easing = RackEditorialEase),
+        label = "frontA"
+    )
+    val frontScaleX by animateFloatAsState(
+        targetValue = if (isExpanded) 1f else 0.35f,
+        animationSpec = tween(durationMillis = 340, easing = RackEditorialEase),
+        label = "frontSX"
+    )
+
+    Column(
+        modifier = Modifier
+            .width(slotWidth)
+            .alpha(if (hiddenForFocus) 0f else 1f)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onTap
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(290.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            sideBmp?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(sideAlpha)
+                )
+            }
+            frontBmp?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = frontScaleX
+                            alpha = frontAlpha
+                        }
+                )
+            }
+        }
+
+        // 展开后的精致标题与配色价签
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .alpha(frontAlpha),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = item.title,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.sp,
+                color = RackInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${colorway.shortLabel} · ${item.price}",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.sp,
+                color = RackInkMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * 像素锁定 + 自下而上羽化幕布换色渲染器（CompositingStrategy.Offscreen + BlendMode.DstIn）。
+ * 从下摆（y=1.0）柔和羽化扫至领口（y=0.0），彻底还原原视频的丝滑染色过渡。
+ */
+@Composable
+private fun FeatheredColorWipeGarment(
+    baseColorway: RackColorwaySpec,
+    incomingColorway: RackColorwaySpec?,
+    wipeProgress: Float,
+    showBack: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var baseBmp by remember(baseColorway, showBack) { mutableStateOf<ImageBitmap?>(null) }
+    var incBmp by remember(incomingColorway, showBack) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(baseColorway, showBack) {
+        baseBmp = loadFaceBitmap(context, baseColorway, showBack)
+    }
+    LaunchedEffect(incomingColorway, showBack) {
+        incBmp = incomingColorway?.let { loadFaceBitmap(context, it, showBack) }
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        baseBmp?.let { bmp ->
+            Image(
+                bitmap = bmp,
+                contentDescription = baseColorway.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (incomingColorway != null && incBmp != null && wipeProgress > 0.001f) {
+            Image(
+                bitmap = incBmp!!,
+                contentDescription = incomingColorway.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        // 自下而上羽化遮罩：进度 0 -> 1 使透明/不透明边界从底部 1.14 升至顶部 -0.14
+                        val feather = 0.14f
+                        val edgeY = (1f + feather) - wipeProgress * (1f + feather * 2f)
+                        val startStop = (edgeY - feather).coerceIn(0f, 1f)
+                        val endStop = (edgeY + feather).coerceIn(0f, 1f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                startStop to Color.Transparent,
+                                endStop to Color.Black,
+                                1f to Color.Black
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            )
+        }
+    }
+}
+
+private suspend fun loadFaceBitmap(
+    context: android.content.Context,
+    cw: RackColorwaySpec,
+    showBack: Boolean
+): ImageBitmap? {
+    if (cw.customFrontUri != null) {
+        val targetUri = if (showBack && cw.customBackUri != null) cw.customBackUri else cw.customFrontUri
+        return RackBitmapLoader.loadUri(context, targetUri)
+    }
+    val path = if (showBack) (cw.backAsset ?: cw.frontAsset) else cw.frontAsset
+    return path?.let { RackBitmapLoader.loadAsset(context, it) }
+}
+
+/**
+ * 物理垂吊色卡吊牌：1dp 细绳直连顶边 + 顶孔 + 错落垂落高度 + 选中弹簧微摆。
+ */
+@Composable
+private fun HangingSwatchTag(
+    colorway: RackColorwaySpec,
+    selected: Boolean,
+    stringHeight: Dp,
+    onClick: () -> Unit
+) {
+    val swayDeg by animateFloatAsState(
+        targetValue = if (selected) 2.8f else 0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 260f),
+        label = "tagSway"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.graphicsLayer {
+            rotationZ = swayDeg
+            transformOrigin = TransformOrigin(0.5f, 0f)
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(stringHeight)
+                .background(RackInk.copy(alpha = 0.28f))
+        )
+        Box(
+            modifier = Modifier
+                .size(width = 34.dp, height = 74.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(colorway.swatchHex))
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) RackInk else RackInk.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(7.dp)
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            // 顶部圆孔
+            Box(
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .size(5.5.dp)
+                    .clip(CircleShape)
+                    .background(RackWallMid)
+                    .border(0.8.dp, RackInk.copy(alpha = 0.35f), CircleShape)
+            )
+            // 垂直简称色标
+            Text(
+                text = colorway.shortLabel.take(5),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.6.sp,
+                color = Color(colorway.inkHex),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FrontBackSegmentedPill(
+    isBack: Boolean,
+    onSelectBack: (Boolean) -> Unit
+) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (isBack) 80.dp else 0.dp,
+        animationSpec = tween(320, easing = RackEditorialEase),
+        label = "fbThumb"
+    )
+    Box(
+        modifier = Modifier
+            .width(166.dp)
+            .height(34.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White.copy(alpha = 0.55f))
+            .border(1.dp, RackInk.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+            .padding(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
+                .width(80.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(999.dp))
+                .background(RackInk)
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { onSelectBack(false) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "FRONT",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp,
+                    color = if (!isBack) Color.White else RackInk
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { onSelectBack(true) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "BACK",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp,
+                    color = if (isBack) Color.White else RackInk
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersistentRackMarquee(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "rackMarquee")
+    val scrollFrac by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "marqueeShift"
+    )
+    val tickerChunk = "OOTD ATELIER SHOWROOM  •  ON-THE-RACK 3D GARMENT ARCHIVE  •  TAP TO PART & FLIP  •  2D PNG DROP-IN READY  •  "
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .background(RackSkyAccent)
+            .clipToBounds(),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val density = LocalDensity.current
+        val unitPx = with(density) { 640.dp.toPx() }
+        Row(
+            modifier = Modifier.graphicsLayer {
+                translationX = -(scrollFrac * unitPx)
+            },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(3) {
+                Text(
+                    text = tickerChunk,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    color = RackIndigoInk,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(640.dp)
+                )
+            }
+        }
+    }
+}

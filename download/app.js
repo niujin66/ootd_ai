@@ -527,4 +527,122 @@
       }
     });
   }
+
+  /* ========================================================================
+     5. SILKY WHITE HALO CURSOR TRAIL (光标白色光晕拖尾效果)
+     ======================================================================== */
+  const coarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  if (!prefersReduced && !coarsePointer) {
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.id = 'downloadCursorHaloCanvas';
+    haloCanvas.setAttribute('aria-hidden', 'true');
+    Object.assign(haloCanvas.style, {
+      position: 'fixed',
+      inset: '0',
+      width: '100vw',
+      height: '100vh',
+      pointerEvents: 'none',
+      zIndex: '9999',
+      mixBlendMode: 'screen',
+    });
+    document.body.appendChild(haloCanvas);
+
+    const ctx = haloCanvas.getContext('2d');
+    if (ctx) {
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let cw = window.innerWidth;
+      let ch = window.innerHeight;
+      const resizeHalo = () => {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cw = window.innerWidth;
+        ch = window.innerHeight;
+        haloCanvas.width = Math.round(cw * dpr);
+        haloCanvas.height = Math.round(ch * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      };
+      resizeHalo();
+      window.addEventListener('resize', resizeHalo, { passive: true });
+
+      const trail = [];
+      const MAX_TRAIL = 24;
+      const MAX_AGE = 26;
+      let px = -999;
+      let py = -999;
+      let sx = -999;
+      let sy = -999;
+      let hasPointer = false;
+
+      window.addEventListener(
+        'pointermove',
+        (e) => {
+          if (e.pointerType === 'touch') return;
+          px = e.clientX;
+          py = e.clientY;
+          if (!hasPointer) {
+            sx = px;
+            sy = py;
+            hasPointer = true;
+          }
+        },
+        { passive: true }
+      );
+      window.addEventListener('pointerleave', () => {
+        hasPointer = false;
+      });
+
+      const tickHalo = () => {
+        window.requestAnimationFrame(tickHalo);
+        ctx.clearRect(0, 0, cw, ch);
+
+        if (hasPointer) {
+          sx += (px - sx) * 0.34;
+          sy += (py - sy) * 0.34;
+          const prev = trail[trail.length - 1];
+          const dist = prev ? Math.hypot(sx - prev.x, sy - prev.y) : 99;
+          if (dist > 1.2 || trail.length === 0) {
+            trail.push({ x: sx, y: sy, age: 0 });
+            if (trail.length > MAX_TRAIL) trail.shift();
+          }
+        }
+
+        for (let i = trail.length - 1; i >= 0; i--) {
+          trail[i].age += 1;
+          if (trail[i].age > MAX_AGE) trail.splice(i, 1);
+        }
+        if (trail.length === 0) return;
+
+        for (let i = 1; i < trail.length; i++) {
+          const a = trail[i - 1];
+          const b = trail[i];
+          const life = (1 - b.age / MAX_AGE) * (i / trail.length);
+          if (life <= 0.01) continue;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 15 * life + 2;
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(life * 0.16).toFixed(3)})`;
+          ctx.stroke();
+          ctx.lineWidth = 3.8 * life + 0.8;
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(life * 0.65).toFixed(3)})`;
+          ctx.stroke();
+        }
+
+        const head = trail[trail.length - 1];
+        const hl = 1 - head.age / MAX_AGE;
+        if (hl > 0.02) {
+          const grad = ctx.createRadialGradient(head.x, head.y, 0.5, head.x, head.y, 26);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${(0.78 * hl).toFixed(3)})`);
+          grad.addColorStop(0.32, `rgba(255, 255, 255, ${(0.24 * hl).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(head.x, head.y, 26, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+      window.requestAnimationFrame(tickHalo);
+    }
+  }
 })();

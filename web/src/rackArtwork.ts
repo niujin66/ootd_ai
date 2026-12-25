@@ -395,9 +395,14 @@ export function renderGarmentFaceSvg(
 ): string {
   const uid = `${uidSeed}-${item.id}-${cw.id}-${face}`.replace(/[^a-zA-Z0-9_-]/g, "");
 
-  // Seamless 2D PNG drop-in mode (for future user-supplied 2D garment images!)
+  // Seamless 2D PNG drop-in mode:
+  // 1) If the PNG already includes its own real photographed hanger (`includesHanger: true`), render it directly at 100% photographic fidelity!
+  // 2) If a user uploads a raw flat garment-only 2D photo (`includesHanger` falsy), pair it automatically with our brushed-metal hanger!
   if (cw.assets?.frontUrl) {
     const imgUrl = face === "back" && cw.assets.backUrl ? cw.assets.backUrl : cw.assets.frontUrl;
+    if (cw.assets.includesHanger) {
+      return `<img class="rack-photo rack-photo--face" src="${escAttr(imgUrl)}" alt="${escAttr(item.title)} ${escAttr(cw.name)}" draggable="false" />`;
+    }
     const isBottom = item.silhouette === "cargo" || item.silhouette === "denim";
     const backOverlay =
       face === "back" && !cw.assets.backUrl
@@ -458,7 +463,10 @@ export function renderGarmentSideSvg(
   const uid = `side-${uidSeed}-${item.id}-${cw.id}`.replace(/[^a-zA-Z0-9_-]/g, "");
 
   if (cw.assets?.sideUrl || cw.assets?.frontUrl) {
-    const src = cw.assets.sideUrl || cw.assets.frontUrl;
+    if (cw.assets.includesHanger && cw.assets.sideUrl) {
+      return `<img class="rack-photo rack-photo--side" src="${escAttr(cw.assets.sideUrl)}" alt="${escAttr(item.title)}" draggable="false" />`;
+    }
+    const src = cw.assets.sideUrl || cw.assets.frontUrl!;
     return `
       <svg class="rack-svg rack-svg--side" viewBox="0 0 150 560" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <defs>

@@ -87,6 +87,7 @@ import com.ootd.ai.ui.theme.OotdStudioColors
 fun HomeScreen(
     onEnterTryOn: () -> Unit = {},
     onEnterCaptureGuide: () -> Unit = {},
+    onOpenRackShowroom: () -> Unit = {},
     onOpenBlindAssistant: () -> Unit = {},
     blindModeEnabled: Boolean = false,
     onLaunchTryOnWithConfig: (TryOnLaunchConfig) -> Unit = { onEnterTryOn() },
@@ -148,6 +149,16 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.mascot_bunny),
+                        contentDescription = "衣序吉祥物",
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .border(0.8.dp, OotdHairlineStrong, CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.width(9.dp))
                     Text(
                         text = "衣序",
                         style = MaterialTheme.typography.headlineLarge,
@@ -269,6 +280,89 @@ fun HomeScreen(
                         stacked = stackedLayout,
                         horizontalPad = horizontalPad,
                         onLaunch = launchFeatured
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // 2.5 On-the-Rack 数字衣架展厅入口卡（实拍挂衣 · 手势拨开 · 3D 翻面 · 羽化换色）
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = OotdPaper,
+                border = BorderStroke(1.dp, OotdHairlineStrong),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenRackShowroom)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFEAF5FD),
+                            border = BorderStroke(1.dp, Color(0xFF8CCCF4).copy(alpha = 0.7f)),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.mascot_bunny),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "数字衣架展厅",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OotdInk
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xFF8CCCF4).copy(alpha = 0.28f)
+                                ) {
+                                    Text(
+                                        text = "ON-THE-RACK",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.sp,
+                                        color = Color(0xFF172540),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "拨开金属衣架 · 3D 正反翻面 · 羽化试色 · 支持 2D 挂衣",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OotdInkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = "进入 ›",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OotdAccentIndigo
                     )
                 }
             }

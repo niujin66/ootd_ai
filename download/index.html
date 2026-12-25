@@ -9,13 +9,14 @@
     content="衣序 OOTD ATELIER V2.2 官方下载页：面向消费者与服装商家的 3D 实时试衣、2DGS 三维建衣、分层叠穿校验、盲人语音穿搭与端到端隐私保险箱。"
   />
   <meta name="theme-color" content="#0A0C0E" />
+  <link rel="icon" type="image/png" href="./assets/mascot-bunny.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Sora:wght@400;500;600&family=Syne:wght@600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261225b" />
 </head>
 <body>
   <!-- Fixed 58px Navigation -->
@@ -558,7 +559,17 @@
               <span class="dot dot-amber" aria-hidden="true"></span>
               <span>05 / READY TO WEAR · 开始体验</span>
             </div>
-            <h2 class="close-headline">OPEN YOUR DIGITAL WARDROBE.</h2>
+            <div class="close-brand-lockup">
+              <img
+                src="./assets/mascot-bunny.png"
+                alt="衣序小蓝兔吉祥物"
+                class="close-mascot-emblem"
+                width="46"
+                height="46"
+                loading="lazy"
+              />
+              <h2 class="close-headline">OPEN YOUR DIGITAL WARDROBE.</h2>
+            </div>
             <p class="close-fineprint">
               衣序 OOTD ATELIER V2.2 — Android（arm64-v8a / x86_64）与 Web 端同步开源维护。离线可用本机加密账号，所有隐私开关随时可撤回或一键清空。
             </p>
@@ -603,9 +614,18 @@
       aria-labelledby="sheetTitle"
     >
       <div class="sheet-head">
-        <div>
-          <span class="meta-kicker accent-amber" id="sheetKicker">ANDROID ARM64 · V2.2</span>
-          <h3 class="sheet-title" id="sheetTitle">获取衣序 Android 客户端</h3>
+        <div class="sheet-head-brand">
+          <img
+            src="./assets/mascot-bunny.png"
+            alt="衣序图标"
+            class="sheet-mascot-icon"
+            width="40"
+            height="40"
+          />
+          <div>
+            <span class="meta-kicker accent-amber" id="sheetKicker">ANDROID ARM64 · V2.2</span>
+            <h3 class="sheet-title" id="sheetTitle">获取衣序 Android 客户端</h3>
+          </div>
         </div>
         <button type="button" class="sheet-close" id="sheetCloseBtn" aria-label="关闭下载说明">ESC · 关闭</button>
       </div>
@@ -659,6 +679,6 @@
     </div>
   </div>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=20261225b" defer></script>
 </body>
 </html>

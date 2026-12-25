@@ -14,10 +14,12 @@
 :root {
   --rack-wall: #EFEFEC;
   --rack-wall-edge: #E3E2DD;
-  --rack-ink: #111214;
+  --rack-ink: #111317;
   --rack-ink-soft: #5D6066;
   --rack-ink-muted: #8A8E94;
-  --rack-accent: #6CE418;
+  /* 融合衣序小蓝兔吉祥物与软件的晴川蓝 + 深靛蓝墨色体系 */
+  --rack-accent: #8CCCF4;
+  --rack-accent-ink: #14223B;
   --rack-hairline: rgba(17, 18, 20, 0.14);
   --rack-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --rack-ticker-h: 26px;
@@ -142,18 +144,28 @@
   user-select: none;
 }
 
+.rack-emblem-mascot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(20, 34, 59, 0.18);
+  background: #F4F9FD;
+  flex-shrink: 0;
+}
+
 .rack-emblem-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--rack-accent);
-  color: #0B0D0F;
+  color: var(--rack-accent-ink);
   padding: 5px 11px;
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.14em;
   line-height: 1;
-  border: 1.5px solid #0B0D0F;
+  border: 1.5px solid var(--rack-accent-ink);
   transform: skewX(-8deg);
 }
 
@@ -380,12 +392,24 @@
   transform: scaleX(1);
 }
 
-.rack-svg {
+.rack-svg,
+.rack-photo {
   height: 100%;
   width: auto;
   max-width: 100%;
   display: block;
-  overflow: visible;
+  object-fit: contain;
+  object-position: top center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.rack-flip-face .rack-photo,
+.pdp-visual-stage .rack-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center center;
 }
 
 /* Small refined title + colorway subtitle below expanded garment */
@@ -915,8 +939,8 @@
 }
 
 .rack-text-action--tryon {
-  color: #164906;
-  border-bottom-color: #36A611;
+  color: #17345E;
+  border-bottom-color: #6BB4E8;
 }
 
 /* ==========================================================================

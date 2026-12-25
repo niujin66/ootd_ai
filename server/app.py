@@ -2486,7 +2486,7 @@ def create_app(
         if not target.is_file():
             raise HTTPException(404, "静态资源不存在")
         mime = _STATIC_MIME.get(target.suffix.lower(), "application/octet-stream")
-        headers = {"Cache-Control": "no-cache" if target.suffix.lower() in (".html", ".json") else "public, max-age=3600"}
+        headers = {"Cache-Control": "no-cache" if target.suffix.lower() in (".html", ".json", ".js", ".css") else "public, max-age=3600"}
         return FileResponse(target, media_type=mime, headers=headers)
 
     @app.get("/", include_in_schema=False)
@@ -2498,6 +2498,10 @@ def create_app(
     @app.get("/assets/{file_path:path}", include_in_schema=False)
     def serve_web_bundle_assets(file_path: str):
         return _serve_safe_static(web_dist_dir / "assets", file_path)
+
+    @app.get("/rack-assets/{file_path:path}", include_in_schema=False)
+    def serve_rack_photo_assets(file_path: str):
+        return _serve_safe_static(web_dist_dir / "rack-assets", file_path)
 
     @app.get("/demo-assets/{file_path:path}", include_in_schema=False)
     def serve_demo_glb_assets(file_path: str):

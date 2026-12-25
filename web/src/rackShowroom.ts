@@ -93,6 +93,7 @@ export function createRackShowroom(
       </div>
 
       <div class="rack-brand-emblem" aria-label="衣序 OOTD ATELIER">
+        <img class="rack-emblem-mascot" src="/rack-assets/mascot-bunny.png" alt="衣序吉祥物小蓝兔" width="28" height="28" />
         <span class="rack-emblem-mark"><span>OOTD</span></span>
         <span class="rack-emblem-sub">ATELIER</span>
       </div>
@@ -179,6 +180,7 @@ export function createRackShowroom(
       <div class="pdp-topbar">
         <button type="button" class="pdp-back-btn" id="pdpBackBtn">← BACK TO RACK</button>
         <div class="rack-brand-emblem">
+          <img class="rack-emblem-mascot" src="/rack-assets/mascot-bunny.png" alt="" width="24" height="24" />
           <span class="rack-emblem-mark"><span>OOTD</span></span>
         </div>
         <div class="pdp-topbar-right">

@@ -26,6 +26,7 @@ import { createAuthPanelController } from "./authPanel";
 import { createMerchantUploadController } from "./merchantUpload";
 import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import { createRackShowroom } from "./rackShowroom";
+import { initWhiteHaloCursorTrail } from "./cursorHalo";
 import {
   DEFAULT_FIT_OFFSET,
   FitOffset,
@@ -1887,5 +1888,7 @@ if (rackShowroom) {
       rackShowroom.setBackendStatus(false, liveBackendStatus.label);
     });
 }
+
+initWhiteHaloCursorTrail({ theme: "light" });
 
 void bootstrap();

@@ -81,6 +81,7 @@ import com.ootd.ai.ui.HomeScreen
 import com.ootd.ai.ui.LayeredOutfitState
 import com.ootd.ai.ui.LookbookScreen
 import com.ootd.ai.ui.ProfileScreen
+import com.ootd.ai.ui.RackShowroomScreen
 import com.ootd.ai.ui.SettingsScreen
 import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
@@ -116,6 +117,7 @@ internal sealed interface AppRoute {
     data class AccountAuth(val initialTab: AccountCenterTab = AccountCenterTab.OVERVIEW) : AppRoute
     data object Settings : AppRoute
     data object BlindAssistant : AppRoute
+    data object RackShowroom : AppRoute
 }
 
 /**
@@ -551,6 +553,19 @@ private fun OotdAppContent(
             onBack = { route = AppRoute.MainShell }
         )
 
+        is AppRoute.RackShowroom -> RackShowroomScreen(
+            onBack = { route = AppRoute.MainShell },
+            onTryOnGarment = { linkedAssetId ->
+                route = AppRoute.TryOn(
+                    TryOnLaunchConfig(
+                        initialPersonId = selectedPersonId,
+                        initialGarmentIds = listOf(linkedAssetId),
+                        openAiTab = false
+                    )
+                )
+            }
+        )
+
         is AppRoute.MainShell -> {
             val navCs = androidx.compose.material3.MaterialTheme.colorScheme
             Scaffold(
@@ -678,6 +693,9 @@ private fun OotdAppContent(
                     onEnterCaptureGuide = {
                         if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
                     },
+                    onOpenRackShowroom = {
+                        if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
+                    },
                     onOpenBlindAssistant = {
                         if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
                     },
@@ -722,6 +740,9 @@ private fun OotdAppContent(
                     syncMessage = syncMsg,
                     syncError = syncErr,
                     onSyncRemote = { syncRemoteFromShell(selectedPersonId) },
+                    onOpenRackShowroom = {
+                        if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
+                    },
                     selectedPersonId = selectedPersonId,
                     availablePersons = availablePersons,
                     onSelectPerson = { selectPerson(it) },

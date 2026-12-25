@@ -117,6 +117,7 @@ fun WardrobeScreen(
     syncMessage: String?,
     syncError: String?,
     onSyncRemote: () -> Unit,
+    onOpenRackShowroom: () -> Unit = {},
     onTryGarment: (GarmentOption) -> Unit,
     onOpenTryOn: () -> Unit,
     onCreateFromPhoto: suspend (
@@ -231,6 +232,16 @@ fun WardrobeScreen(
                         } else {
                             OotdRefreshIcon(tint = OotdInk, modifier = Modifier.size(20.dp))
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenRackShowroom,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, OotdHairlineStrong),
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 42.dp)
+                    ) {
+                        Text("衣架展厅", style = MaterialTheme.typography.labelLarge, color = OotdInk)
                     }
 
                     Button(
