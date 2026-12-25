@@ -888,14 +888,18 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     try {
       const rec = await fetchPublicOutfitShare(baseUrl, shareId);
       const count = rec.garments?.length ?? rec.garment_ids?.length ?? 0;
+      const unavailable = rec.unavailable_garments ?? [];
       await deps.applyShareScene(rec, baseUrl);
+      const unavailNote = unavailable.length
+        ? ` · 不可用 ${unavailable.length} 件（${unavailable.map((u) => `${u.asset_id}:${u.reason}`).join("，")}）`
+        : "";
       if (shareBannerEl) {
-        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 使用公共标准人台预览，已隐藏私人人台与身体测量数据）`;
+        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 已按公共标准人台独立适配，已隐藏私人人台与身体测量数据${unavailNote}）`;
       }
       if (shareHintEl) {
-        shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣）`;
+        shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣${unavailNote}）`;
       }
-      deps.onToast(`已还原公开 3D 分享搭配：${rec.title || shareId}`);
+      deps.onToast(`已还原公开 3D 分享搭配：${rec.title || shareId}${unavailNote}`);
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "分享链接已失效或已取消";
@@ -1053,10 +1057,18 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return;
     }
     try {
+      const garmentSizes: Record<string, string> = {};
+      (["inner_top", "bottom", "outerwear"] as SlotName[]).forEach((s) => {
+        const gid = sel[s];
+        if (gid && sizeBySlot[s]) {
+          garmentSizes[gid] = sizeBySlot[s];
+        }
+      });
       const created = await createOutfitShare(cat, {
         person_id: cat.personId,
         catalog_version: cat.catalogVersion,
         garment_ids: gids,
+        garment_sizes: garmentSizes,
         title: `衣序搭配（${gids.length} 件）`,
       });
       lastShareId = created.share_id;

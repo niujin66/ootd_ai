@@ -1707,11 +1707,12 @@ const v2ConsumerBar = createV2ConsumerBar({
   },
   applyShareScene: async (share, baseUrl) => {
     const cleanBase = baseUrl.replace(/\/+$/, "");
+    if (!share.public_body?.asset_url) {
+      throw new Error("公开标准展示人台不可用，无法安全预览分享搭配");
+    }
     const specs: LayerMeshSpec[] = [];
-    const personUrl = share.public_body?.asset_url
-      ? resolveRemoteAssetUrl(cleanBase, share.public_body.asset_url)
-      : activeCatalog?.person.url || "/demo-assets/person-001.glb";
-    const personKey = share.public_body?.preset_id || "share-public-body";
+    const personUrl = resolveRemoteAssetUrl(cleanBase, share.public_body.asset_url);
+    const personKey = share.public_body.preset_id || "share-public-body";
     specs.push({
       key: personKey,
       url: personUrl,
@@ -1719,23 +1720,34 @@ const v2ConsumerBar = createV2ConsumerBar({
       headers: { "ngrok-skip-browser-warning": "true" },
       normalizePerson: false,
     });
-    for (const g of share.garments || []) {
+    const slotOrder: Record<string, number> = { inner_top: 0, bottom: 1, outerwear: 2 };
+    const orderedGarments = [...(share.garments || [])].sort(
+      (a, b) => (slotOrder[a.slot || "inner_top"] ?? 9) - (slotOrder[b.slot || "inner_top"] ?? 9)
+    );
+    for (const g of orderedGarments) {
       const rawUrl = g.asset_url || g.url;
       if (!rawUrl) continue;
+      // 带上适配后 sha256 查询参数防止浏览器复用旧未适配模型缓存
+      const versionedUrl = resolveRemoteAssetUrl(cleanBase, rawUrl) + (g.sha256 ? `?v=${encodeURIComponent(g.sha256.slice(0, 16))}` : "");
       specs.push({
         key: g.asset_id,
-        url: resolveRemoteAssetUrl(cleanBase, rawUrl),
+        url: versionedUrl,
         headers: { "ngrok-skip-browser-warning": "true" },
       });
     }
     stageLoader.hidden = false;
-    stageLoaderText.textContent = "正在还原公开只读 3D 搭配…";
+    stageLoaderText.textContent = "正在加载已适配的公开只读 3D 搭配…";
     try {
       const seq = await viewer.setOutfitLayers(specs, personKey);
       await viewer.awaitRenderedFrame(seq);
-      const sharedNames = (share.garments || []).map((g) => g.display_name || g.asset_id);
+      const sharedNames = orderedGarments.map((g) => {
+        const nm = g.display_name || g.asset_id;
+        return g.size ? `${nm}(${g.size})` : nm;
+      });
       if (sharedNames.length) {
         wornSummaryText.textContent = sharedNames.join(" · ");
+      } else {
+        wornSummaryText.textContent = "暂无可展示的已适配成衣";
       }
     } finally {
       stageLoader.hidden = true;

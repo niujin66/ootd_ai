@@ -161,6 +161,7 @@ export interface OutfitShareCreateInput {
   person_id: string;
   catalog_version: string;
   garment_ids: string[];
+  garment_sizes?: Record<string, string>;
   title?: string;
   reason?: string;
   weather_context?: Record<string, unknown> | null;
@@ -183,11 +184,22 @@ export interface OutfitShareRecord {
   } | null;
   garments?: Array<{
     asset_id: string;
+    product_id?: string | null;
+    asset_version?: string;
+    size?: string | null;
     slot?: string;
     display_name?: string;
     asset_url?: string;
     url?: string;
+    sha256?: string;
+    adapted?: boolean;
+    adaptation_status?: string;
+    preset_id?: string;
     size_label?: string | null;
+  }>;
+  unavailable_garments?: Array<{
+    asset_id: string;
+    reason: string;
   }>;
 }
 
