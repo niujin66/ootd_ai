@@ -1733,9 +1733,9 @@ const v2ConsumerBar = createV2ConsumerBar({
       normalizePerson: false,
     });
     const slotOrder: Record<string, number> = { inner_top: 0, bottom: 1, outerwear: 2 };
-    const orderedGarments = [...(share.garments || [])].sort(
-      (a, b) => (slotOrder[a.slot || "inner_top"] ?? 9) - (slotOrder[b.slot || "inner_top"] ?? 9)
-    );
+    const orderedGarments = [...(share.garments || [])]
+      .filter((g) => g.recommended_client_action !== "keep_previous_and_prompt" && g.layer_conflict_level !== "incompatible")
+      .sort((a, b) => (slotOrder[a.slot || "inner_top"] ?? 9) - (slotOrder[b.slot || "inner_top"] ?? 9));
     for (const g of orderedGarments) {
       const rawUrl = g.asset_url || g.url;
       if (!rawUrl) continue;

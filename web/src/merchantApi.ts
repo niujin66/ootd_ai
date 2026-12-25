@@ -182,6 +182,10 @@ export interface OutfitShareRecord {
     display_name?: string;
     asset_url: string;
   } | null;
+  layer_conflict_level?: LayerConflictLevel;
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
+  recommended_client_action?: RecommendedClientAction;
+  layer_conflict_reasons?: string[];
   garments?: Array<{
     asset_id: string;
     product_id?: string | null;
@@ -196,10 +200,21 @@ export interface OutfitShareRecord {
     adaptation_status?: string;
     preset_id?: string;
     size_label?: string | null;
+    layer_conflict_level?: LayerConflictLevel;
+    layer_validation_status?: "verified" | "unverified" | "not_applicable";
+    recommended_client_action?: RecommendedClientAction;
+    layer_conflict_reasons?: string[];
   }>;
   unavailable_garments?: Array<{
     asset_id: string;
+    product_id?: string;
+    display_name?: string;
+    slot?: string;
+    size?: string;
     reason: string;
+    conflict_level?: LayerConflictLevel;
+    recommended_client_action?: RecommendedClientAction;
+    conflict_reasons?: string[];
   }>;
 }
 

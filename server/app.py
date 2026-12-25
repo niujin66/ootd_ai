@@ -37,6 +37,11 @@ from garment_fit_service import (
     check_cache_entry_access,
     resolve_cached_adapted_glb,
 )
+from layered_decision import (
+    INCOMPATIBLE_OUTER_MESSAGE,
+    INNER_UNAVAILABLE_OUTER_MESSAGE,
+    evaluate_layered_decision,
+)
 
 
 @dataclass(frozen=True)
@@ -1100,12 +1105,27 @@ def create_app(
         return None
 
     def _resolve_public_share_garments(
-        conn, share: dict[str, Any]
-    ) -> tuple[tuple[str, Path, dict[str, Any]] | None, list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        conn,
+        share: dict[str, Any],
+        *,
+        target_asset_id: str | None = None,
+    ) -> tuple[
+        tuple[str, Path, dict[str, Any]] | None,
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, dict[str, Any]],
+        dict[str, Any],
+    ]:
         """Resolve public share garments with independent public-preset adaptation (inner->bottom->outer).
 
         Never reads personal body scans, personal measurements, or private try-on caches.
         Never silently falls back to unadapted GLB bytes for catalog products when adaptation fails.
+        Never silently replaces an explicitly requested missing/delisted size with ``M``.
+        Enforces shared layered conflict decisions so incompatible outerwear is excluded from
+        both the manifest and asset download route (HTTP 409).
+
+        When ``target_asset_id`` is provided, only that asset (and its ``inner_top`` dependency
+        if the target is ``outerwear``) is resolved, avoiding full-outfit reprocessing per file request.
         """
         sid = share["share_id"]
         version = db.get_version(conn, share["person_id"], share["catalog_version"])
@@ -1127,10 +1147,26 @@ def create_app(
         prod_snaps = raw_weather.get("_product_snapshots") if isinstance(raw_weather.get("_product_snapshots"), dict) else {}
 
         slot_order = {"inner_top": 0, "bottom": 1, "outerwear": 2}
-        ordered_ids = sorted(
+        all_ordered_ids = sorted(
             share["garment_ids"],
             key=lambda gid: slot_order.get(str((asset_rows.get(gid) or {}).get("slot") or "inner_top"), 9),
         )
+        share_inner_ids = [
+            gid for gid in all_ordered_ids
+            if str((asset_rows.get(gid) or {}).get("slot") or "").strip().lower() == "inner_top"
+        ]
+        share_had_inner = bool(share_inner_ids)
+
+        if target_asset_id is not None:
+            target_row = asset_rows.get(target_asset_id)
+            target_slot = str((target_row or {}).get("slot") or "inner_top").strip().lower()
+            if target_slot == "outerwear" and share_inner_ids:
+                ordered_ids = list(dict.fromkeys([*share_inner_ids, target_asset_id]))
+            else:
+                ordered_ids = [target_asset_id]
+        else:
+            ordered_ids = all_ordered_ids
+
         preset_bundle = _resolve_public_share_preset(conn)
         cache_dir = storage_root.resolve() / ".adapted_cache"
 
@@ -1144,25 +1180,49 @@ def create_app(
         public_inner_ver: str | None = None
         public_inner_size: str | None = None
         public_inner_key: str | None = None
+        inner_failed_reason: str | None = None
+
+        summary_decision: dict[str, Any] = {
+            "layer_conflict_level": "none",
+            "layer_validation_status": "not_applicable",
+            "recommended_client_action": "render",
+            "layer_conflict_reasons": [],
+        }
 
         for gid in ordered_ids:
             row = asset_rows.get(gid)
             if row is None or base_dir is None:
-                unavailable_out.append({"asset_id": gid, "reason": "资产已移除"})
+                reason = "资产已移除"
+                unavailable_out.append({"asset_id": gid, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if gid in share_inner_ids:
+                    inner_failed_reason = reason
                 continue
+            norm_slot = str(row["slot"] or "inner_top").strip().lower()
             p_row = prod_rows.get(gid)
             if p_row is not None and str(p_row.get("listing_status")) != "published":
-                unavailable_out.append({"asset_id": gid, "reason": "商品已下架"})
+                reason = "商品已下架"
+                unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if norm_slot == "inner_top":
+                    inner_failed_reason = reason
                 continue
             raw_path = (base_dir / row["relative_file"]).resolve()
             if not raw_path.is_relative_to(base_dir) or not raw_path.is_file():
-                unavailable_out.append({"asset_id": gid, "reason": "资产文件缺失"})
+                reason = "资产文件缺失"
+                unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if norm_slot == "inner_top":
+                    inner_failed_reason = reason
                 continue
 
-            norm_slot = str(row["slot"] or "inner_top").strip().lower()
             if p_row is not None:
                 if preset_bundle is None:
-                    unavailable_out.append({"asset_id": gid, "reason": "公开标准展示人台不可用"})
+                    reason = "公开标准展示人台不可用"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
                     continue
                 preset_id, preset_path, preset_meas = preset_bundle
                 try:
@@ -1171,10 +1231,59 @@ def create_app(
                     raw_chart = {}
                 chart_upper = {str(k).strip().upper(): v for k, v in raw_chart.items() if isinstance(v, dict)}
                 if not chart_upper:
-                    unavailable_out.append({"asset_id": gid, "reason": "商品缺少尺码表，无法适配公开人台"})
+                    reason = "商品缺少尺码表，无法适配公开人台"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
                     continue
-                req_sz = str(saved_sizes.get(gid) or "").strip().upper()
-                chosen_sz = req_sz if req_sz in chart_upper else ("M" if "M" in chart_upper else next(iter(chart_upper.keys())))
+
+                # Distinguish explicit requested size (fail closed if missing) vs legacy share without size
+                has_explicit_size = gid in saved_sizes and str(saved_sizes.get(gid) or "").strip() != ""
+                if has_explicit_size:
+                    req_sz = str(saved_sizes[gid]).strip().upper()
+                    if req_sz not in chart_upper:
+                        reason = f"指定尺码 {req_sz} 已下架或不存在"
+                        unavailable_out.append({
+                            "asset_id": gid,
+                            "product_id": str(p_row.get("product_id") or gid),
+                            "display_name": row["display_name"],
+                            "slot": norm_slot,
+                            "size": req_sz,
+                            "reason": reason,
+                        })
+                        file_map[gid] = {"error_status": 409, "error": reason}
+                        if norm_slot == "inner_top":
+                            inner_failed_reason = reason
+                        continue
+                    chosen_sz = req_sz
+                else:
+                    chosen_sz = "M" if "M" in chart_upper else next(iter(chart_upper.keys()))
+
+                # Never silently evaluate outerwear as standalone when its share inner_top failed/disappeared
+                if norm_slot == "outerwear" and share_had_inner and public_inner_bytes is None:
+                    reason = INNER_UNAVAILABLE_OUTER_MESSAGE
+                    if inner_failed_reason:
+                        reason = f"{INNER_UNAVAILABLE_OUTER_MESSAGE}（{inner_failed_reason}）"
+                    unavailable_out.append({
+                        "asset_id": gid,
+                        "product_id": str(p_row.get("product_id") or gid),
+                        "display_name": row["display_name"],
+                        "slot": norm_slot,
+                        "size": chosen_sz,
+                        "reason": reason,
+                        "conflict_level": "unverified",
+                        "recommended_client_action": "keep_previous_and_prompt",
+                    })
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    summary_decision = {
+                        "layer_conflict_level": "unverified",
+                        "layer_validation_status": "unverified",
+                        "recommended_client_action": "keep_previous_and_prompt",
+                        "layer_conflict_reasons": [reason],
+                    }
+                    continue
+
                 snap = prod_snaps.get(gid) if isinstance(prod_snaps.get(gid), dict) else {}
                 prod_id = str(p_row.get("product_id") or snap.get("product_id") or gid)
                 asset_ver = str(p_row.get("catalog_version") or snap.get("asset_version") or "")
@@ -1212,9 +1321,42 @@ def create_app(
                         public_inner_size = chosen_sz
                         public_inner_key = adapt_res["cache_key"]
                 except Exception:
-                    unavailable_out.append({"asset_id": gid, "reason": "公开标准人台适配失败，已拦截未适配穿模模型"})
+                    reason = "公开标准人台适配失败，已拦截未适配穿模模型"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
                     file_map[gid] = {"error_status": 409, "error": "公开标准人台适配失败"}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
                     continue
+
+                item_decision: dict[str, Any] | None = None
+                if norm_slot == "outerwear":
+                    item_decision = evaluate_layered_decision(
+                        adapt_res.get("report"),
+                        has_inner=bool(public_inner_bytes),
+                    )
+                    summary_decision = {
+                        "layer_conflict_level": item_decision["level"],
+                        "layer_validation_status": item_decision["validation_status"],
+                        "recommended_client_action": item_decision["recommended_client_action"],
+                        "layer_conflict_reasons": item_decision["reasons"],
+                    }
+                    if item_decision["block_outer_in_share"]:
+                        unavailable_out.append({
+                            "asset_id": gid,
+                            "product_id": prod_id,
+                            "display_name": row["display_name"],
+                            "slot": norm_slot,
+                            "size": chosen_sz,
+                            "reason": INCOMPATIBLE_OUTER_MESSAGE,
+                            "conflict_level": item_decision["level"],
+                            "recommended_client_action": item_decision["recommended_client_action"],
+                            "conflict_reasons": item_decision["reasons"],
+                        })
+                        file_map[gid] = {
+                            "error_status": 409,
+                            "error": INCOMPATIBLE_OUTER_MESSAGE,
+                        }
+                        continue
 
                 item = {
                     "asset_id": gid,
@@ -1232,6 +1374,11 @@ def create_app(
                     "adaptation_status": "public_preset_adapted",
                     "preset_id": preset_id,
                 }
+                if item_decision is not None:
+                    item["layer_conflict_level"] = item_decision["level"]
+                    item["layer_validation_status"] = item_decision["validation_status"]
+                    item["recommended_client_action"] = item_decision["recommended_client_action"]
+                    item["layer_conflict_reasons"] = item_decision["reasons"]
                 garments_out.append(item)
                 file_map[gid] = {"path": adapted_path, "meta": item}
             else:
@@ -1254,7 +1401,7 @@ def create_app(
                 garments_out.append(item)
                 file_map[gid] = {"path": raw_path, "meta": item}
 
-        return preset_bundle, garments_out, unavailable_out, file_map
+        return preset_bundle, garments_out, unavailable_out, file_map, summary_decision
 
     # Public read-only share endpoints (NO auth required, strictly sanitized — NEVER exposes person-*.glb or body metrics)
     @app.get("/v1/share/{share_id}")
@@ -1265,7 +1412,7 @@ def create_app(
             share = db.get_outfit_share(conn, sid)
             if share is None or _is_share_expired(share["expires_at"]):
                 raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
-            preset_bundle, garments, unavailable_garments, _ = _resolve_public_share_garments(conn, share)
+            preset_bundle, garments, unavailable_garments, _, layered_decision = _resolve_public_share_garments(conn, share)
             raw_weather = share["weather_context"] if isinstance(share["weather_context"], dict) else {}
             share_body_mode = raw_weather.get("_share_body_mode")
             public_weather = {k: v for k, v in raw_weather.items() if not str(k).startswith("_")}
@@ -1287,6 +1434,10 @@ def create_app(
                 "public_body": public_body,
                 "garments": garments,
                 "unavailable_garments": unavailable_garments,
+                "layer_conflict_level": layered_decision["layer_conflict_level"],
+                "layer_validation_status": layered_decision["layer_validation_status"],
+                "recommended_client_action": layered_decision["recommended_client_action"],
+                "layer_conflict_reasons": layered_decision["layer_conflict_reasons"],
                 "created_at": share["created_at"],
                 "expires_at": share["expires_at"],
             }
@@ -1323,7 +1474,7 @@ def create_app(
                 raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
             if aid not in share["garment_ids"]:
                 raise HTTPException(404, f"该分享不包含此资产：{aid}")
-            _, _, _, file_map = _resolve_public_share_garments(conn, share)
+            _, _, _, file_map, _ = _resolve_public_share_garments(conn, share, target_asset_id=aid)
             entry = file_map.get(aid)
             if entry is None:
                 raise HTTPException(404, f"分享成衣已下架或不可用：{aid}")

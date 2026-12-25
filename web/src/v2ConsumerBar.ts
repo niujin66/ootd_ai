@@ -886,22 +886,66 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       shareBannerEl.textContent = `正在加载公开只读搭配分享（${shareId}）…`;
     }
     try {
+      hideConflictBar();
       const rec = await fetchPublicOutfitShare(baseUrl, shareId);
       const count = rec.garments?.length ?? rec.garment_ids?.length ?? 0;
       const unavailable = rec.unavailable_garments ?? [];
       await deps.applyShareScene(rec, baseUrl);
+      const hasIncompatible =
+        rec.layer_conflict_level === "incompatible" ||
+        unavailable.some((u) => u.conflict_level === "incompatible");
+      const hasWarning = rec.layer_conflict_level === "warning";
+      const hasUnverified = rec.layer_conflict_level === "unverified" || rec.layer_validation_status === "unverified";
+      const conflictReasons = rec.layer_conflict_reasons || [];
+      if (hasIncompatible) {
+        const conflictItems = unavailable.filter((u) => u.conflict_level === "incompatible");
+        const detailReasons = conflictItems.flatMap((u) =>
+          u.conflict_reasons?.length ? u.conflict_reasons : [u.reason],
+        );
+        showConflictBar({
+          mode: "incompatible",
+          title: "这件外套与内搭尺码冲突，暂未展示",
+          reasons: detailReasons.length
+            ? detailReasons
+            : conflictReasons.length
+              ? conflictReasons
+              : ["已保留其余可展示商品，未加载冲突外套"],
+          showActions: false,
+        });
+      } else if (hasUnverified) {
+        showConflictBar({
+          mode: "unverified",
+          title: UNVERIFIED_TEXT,
+          reasons: conflictReasons.length ? conflictReasons : ["当前公开分享未能完成内搭与外套叠穿校验"],
+          showActions: false,
+        });
+      } else if (hasWarning) {
+        showConflictBar({
+          mode: "warning",
+          title: "只读分享提醒：存在偏紧或局部贴合风险",
+          reasons: conflictReasons.length ? conflictReasons : ["当前搭配存在局部贴合或尺码提醒，仅供参考"],
+          showActions: false,
+        });
+      }
       const unavailNote = unavailable.length
-        ? ` · 不可用 ${unavailable.length} 件（${unavailable.map((u) => `${u.asset_id}:${u.reason}`).join("，")}）`
+        ? ` · 暂未展示 ${unavailable.length} 件（${unavailable.map((u) => `${u.display_name || u.asset_id}：${u.reason}`).join("；")}）`
         : "";
       if (shareBannerEl) {
-        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 已按公共标准人台独立适配，已隐藏私人人台与身体测量数据${unavailNote}）`;
+        const prefix = hasIncompatible
+          ? `只读公开分享「${rec.title || shareId}」（已保留 ${count} 件可展示成衣`
+          : `只读公开分享「${rec.title || shareId}」（${count} 件成衣`;
+        shareBannerEl.textContent = `${prefix} · 已按公共标准人台独立适配，已隐藏私人人台与身体测量数据${unavailNote}）`;
       }
       if (shareHintEl) {
         shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣${unavailNote}）`;
       }
-      deps.onToast(`已还原公开 3D 分享搭配：${rec.title || shareId}${unavailNote}`);
+      const toastMsg = hasIncompatible
+        ? `已部分还原公开分享：这件外套与内搭尺码冲突，暂未展示`
+        : `已还原公开 3D 分享搭配：${rec.title || shareId}${unavailNote}`;
+      deps.onToast(toastMsg);
       return true;
     } catch (err) {
+      hideConflictBar();
       const msg = err instanceof Error ? err.message : "分享链接已失效或已取消";
       if (shareBannerEl) {
         shareBannerEl.hidden = false;
