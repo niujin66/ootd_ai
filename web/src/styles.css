@@ -1321,17 +1321,19 @@ input:focus-visible {
 
 .share-readonly-banner {
   position: absolute;
-  top: 56px;
-  left: 18px;
-  right: 18px;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(720px, calc(100% - 36px));
   z-index: 12;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.92);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid #d5e1ee;
   box-shadow: 0 6px 18px rgba(24, 39, 60, 0.08);
   font-size: 12px;
   color: #263649;
+  text-align: center;
 }
 
 .chip-btn {
@@ -2391,6 +2393,7 @@ dialog::backdrop {
 .v2-conflict-title { font-weight: 600; margin-bottom: 4px; }
 .v2-conflict-reasons { margin: 0 0 6px 16px; padding: 0; }
 .v2-conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.v2-conflict-actions[hidden] { display: none; }
 .v2-compare-card img[hidden] { display: none; }
 .is-share-readonly #openUploadBtn,
 .is-share-readonly #inlineUploadBtn,
@@ -2398,6 +2401,8 @@ dialog::backdrop {
 .is-share-readonly #v2OpenBodyGenBtn,
 .is-share-readonly #v2ShareOutfitBtn,
 .is-share-readonly #v2CancelShareBtn,
+.is-share-readonly #randomLookBtn,
+.is-share-readonly #bookmarkLookBtn,
 .is-share-readonly .studio-sidebar {
   display: none !important;
 }

@@ -1666,10 +1666,12 @@ async function bootstrap(): Promise<void> {
           ? cfg.personId
           : persons[0]?.personId) || "person-001";
       const cat = await fetchRemoteCatalog(cfg.baseUrl, cfg.token, targetPersonId);
-      renderCatalogInfo(cat);
       if (hasShareParam) {
+        activeCatalog = cat;
         await v2ConsumerBar.inspectShareFromUrl();
+        return;
       }
+      renderCatalogInfo(cat);
       return;
     } catch {
       remotePersonsList = [];
@@ -1677,10 +1679,12 @@ async function bootstrap(): Promise<void> {
     }
   }
   const localCat = await fetchLocalCatalog();
-  renderCatalogInfo(localCat);
   if (hasShareParam) {
+    activeCatalog = localCat;
     await v2ConsumerBar.inspectShareFromUrl();
+    return;
   }
+  renderCatalogInfo(localCat);
 }
 
 const v2ConsumerBar = createV2ConsumerBar({
@@ -1729,6 +1733,10 @@ const v2ConsumerBar = createV2ConsumerBar({
     try {
       const seq = await viewer.setOutfitLayers(specs, personKey);
       await viewer.awaitRenderedFrame(seq);
+      const sharedNames = (share.garments || []).map((g) => g.display_name || g.asset_id);
+      if (sharedNames.length) {
+        wornSummaryText.textContent = sharedNames.join(" · ");
+      }
     } finally {
       stageLoader.hidden = true;
     }
