@@ -37,7 +37,7 @@ from .smoothing import (
     pack_seam_index,
 )
 
-ADAPTATION_ALGO_VERSION = "garment-adapt-v2.2"
+ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.1"
 METRIC_VERSION = "metric-v2.2"
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = b"JSON"
