@@ -361,3 +361,152 @@ fun FabricSwatchCanvas(
         }
     }
 }
+
+/** 底部「我的」个人中心人物轮廓图标。 */
+@Composable
+fun OotdPersonIcon(
+    tint: Color,
+    filled: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.085f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val headRadius = minOf(w, h) * 0.19f
+        val headCenter = Offset(w * 0.50f, h * 0.31f)
+        if (filled) {
+            drawCircle(color = tint, radius = headRadius, center = headCenter)
+        } else {
+            drawCircle(color = tint, radius = headRadius, center = headCenter, style = stroke)
+        }
+        val shoulders = Path().apply {
+            moveTo(w * 0.18f, h * 0.84f)
+            cubicTo(w * 0.18f, h * 0.58f, w * 0.82f, h * 0.58f, w * 0.82f, h * 0.84f)
+        }
+        if (filled) {
+            shoulders.close()
+            drawPath(shoulders, color = tint)
+        } else {
+            drawPath(shoulders, color = tint, style = stroke)
+        }
+    }
+}
+
+/** 底部「发现」商城购物袋图标。 */
+@Composable
+fun OotdShopBagIcon(
+    tint: Color,
+    filled: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.085f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val handle = Path().apply {
+            moveTo(w * 0.34f, h * 0.32f)
+            cubicTo(w * 0.34f, h * 0.12f, w * 0.66f, h * 0.12f, w * 0.66f, h * 0.32f)
+        }
+        drawPath(handle, color = tint, style = stroke)
+        val bag = Path().apply {
+            moveTo(w * 0.20f, h * 0.32f)
+            lineTo(w * 0.80f, h * 0.32f)
+            lineTo(w * 0.85f, h * 0.84f)
+            lineTo(w * 0.15f, h * 0.84f)
+            close()
+        }
+        if (filled) {
+            drawPath(bag, color = tint)
+        } else {
+            drawPath(bag, color = tint, style = stroke)
+        }
+    }
+}
+
+/** 独立「设置」齿轮图标。 */
+@Composable
+fun OotdSettingsGearIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val sw = minOf(w, h) * 0.085f
+        val outerR = minOf(w, h) * 0.34f
+        val innerR = minOf(w, h) * 0.15f
+        drawCircle(tint, radius = outerR, center = Offset(cx, cy), style = Stroke(width = sw))
+        drawCircle(tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw))
+        for (i in 0 until 8) {
+            val angle = i * Math.PI / 4.0
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = tint,
+                start = Offset(cx + cos * (outerR - sw * 0.3f), cy + sin * (outerR - sw * 0.3f)),
+                end = Offset(cx + cos * (outerR + sw * 1.1f), cy + sin * (outerR + sw * 1.1f)),
+                strokeWidth = sw * 1.15f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** 隐私与安全盾牌图标。 */
+@Composable
+fun OotdShieldIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.085f
+        val shield = Path().apply {
+            moveTo(w * 0.50f, h * 0.12f)
+            lineTo(w * 0.82f, h * 0.24f)
+            lineTo(w * 0.82f, h * 0.52f)
+            cubicTo(w * 0.82f, h * 0.72f, w * 0.65f, h * 0.82f, w * 0.50f, h * 0.88f)
+            cubicTo(w * 0.35f, h * 0.82f, w * 0.18f, h * 0.72f, w * 0.18f, h * 0.52f)
+            lineTo(w * 0.18f, h * 0.24f)
+            close()
+        }
+        drawPath(shield, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val check = Path().apply {
+            moveTo(w * 0.36f, h * 0.50f)
+            lineTo(w * 0.46f, h * 0.60f)
+            lineTo(w * 0.66f, h * 0.40f)
+        }
+        drawPath(check, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** 盲人语音声波无障碍图标。 */
+@Composable
+fun OotdVoiceWaveIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = minOf(w, h) * 0.10f
+        val heights = listOf(0.26f, 0.56f, 0.78f, 0.50f, 0.30f)
+        val xs = listOf(0.18f, 0.34f, 0.50f, 0.66f, 0.82f)
+        heights.forEachIndexed { idx, frac ->
+            val half = h * frac * 0.5f
+            drawLine(
+                color = tint,
+                start = Offset(w * xs[idx], h * 0.5f - half),
+                end = Offset(w * xs[idx], h * 0.5f + half),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}

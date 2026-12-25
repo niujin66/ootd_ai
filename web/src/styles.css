@@ -2794,3 +2794,30 @@ dialog::backdrop {
   display: flex;
   justify-content: flex-end;
 }
+
+/* 网页端盲人/低视力超高对比度无障碍模式 */
+body.is-blind-high-contrast {
+  background: #000000 !important;
+  color: #ffffff !important;
+  font-size: 115%;
+}
+body.is-blind-high-contrast .top-bar,
+body.is-blind-high-contrast .studio-sidebar,
+body.is-blind-high-contrast .dialog-box,
+body.is-blind-high-contrast .auth-card-section {
+  background: #0b0b0d !important;
+  color: #ffffff !important;
+  border-color: #ffd60a !important;
+}
+body.is-blind-high-contrast .btn-ink,
+body.is-blind-high-contrast .btn-ink-pill,
+body.is-blind-high-contrast .btn-account-pill.is-signed-in {
+  background: #ffd60a !important;
+  color: #000000 !important;
+  border-color: #ffd60a !important;
+  font-weight: 700 !important;
+}
+body.is-blind-high-contrast a,
+body.is-blind-high-contrast .text-action {
+  color: #64d2ff !important;
+}

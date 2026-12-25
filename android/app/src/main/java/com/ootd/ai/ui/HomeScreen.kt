@@ -64,6 +64,7 @@ import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdChevronIcon
 import com.ootd.ai.ui.components.OotdGuideBookIcon
 import com.ootd.ai.ui.components.OotdScanIcon
+import com.ootd.ai.ui.components.OotdVoiceWaveIcon
 import com.ootd.ai.ui.theme.AndroidTheme
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAlabaster
@@ -87,6 +88,8 @@ fun HomeScreen(
     onEnterTryOn: () -> Unit = {},
     onEnterCaptureGuide: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
+    onOpenBlindAssistant: () -> Unit = {},
+    blindModeEnabled: Boolean = false,
     signedInAccountLabel: String? = null,
     onLaunchTryOnWithConfig: (TryOnLaunchConfig) -> Unit = { onEnterTryOn() },
     onOpenWardrobe: () -> Unit = {},
@@ -120,7 +123,7 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(OotdAlabaster)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         val fontScale = LocalDensity.current.fontScale
         val isCompactWidth = maxWidth < 340.dp
@@ -222,6 +225,41 @@ fun HomeScreen(
                             color = OotdInk,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+
+            // 盲人模式开启时在首页顶部展示醒目超大语音穿搭台入口
+            if (blindModeEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPad, vertical = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenBlindAssistant)
+                        .semantics { contentDescription = "打开盲人语音穿搭台，收听当前穿搭、手感摸衣指南和一键语音配搭" }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OotdVoiceWaveIcon(tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "盲人语音穿搭助手（点此进入）",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = "听全身搭配 · 摸衣找衣指南 · 一键语音配搭",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
+                        }
                     }
                 }
             }

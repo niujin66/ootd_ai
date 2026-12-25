@@ -1774,4 +1774,41 @@ createAuthPanelController({
 });
 authBooted = true;
 
+// 网页端盲人语音 + 高对比无障碍一键切换（与 Android 端保持一致理念）
+const toggleBlindWebBtn = document.getElementById("toggleBlindWebBtn") as HTMLButtonElement | null;
+if (toggleBlindWebBtn) {
+  let blindOn = localStorage.getItem("ootd_web_blind_mode") === "1";
+  const speakWeb = (text: string) => {
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "zh-CN";
+        u.rate = 1.0;
+        window.speechSynthesis.speak(u);
+      }
+    } catch {
+      // ignore unsupported browser TTS
+    }
+  };
+  const applyBlindWeb = (announce: boolean) => {
+    document.body.classList.toggle("is-blind-high-contrast", blindOn);
+    toggleBlindWebBtn.setAttribute("aria-pressed", blindOn ? "true" : "false");
+    toggleBlindWebBtn.textContent = blindOn ? "语音模式：开" : "无障碍语音";
+    if (announce && blindOn) {
+      const look = wornSummaryText.textContent || "当前试衣搭配";
+      speakWeb(`盲人无障碍高对比与语音模式已开启。当前展示穿搭：${look}。`);
+    } else if (announce && !blindOn && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+  applyBlindWeb(false);
+  toggleBlindWebBtn.addEventListener("click", () => {
+    blindOn = !blindOn;
+    localStorage.setItem("ootd_web_blind_mode", blindOn ? "1" : "0");
+    applyBlindWeb(true);
+    showToast(blindOn ? "已开启无障碍高对比与中文语音播报" : "已关闭无障碍语音模式");
+  });
+}
+
 void bootstrap();

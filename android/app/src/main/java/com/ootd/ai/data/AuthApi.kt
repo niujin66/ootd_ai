@@ -136,6 +136,12 @@ class AuthApi(private val baseUrl: String) {
         return AuthJsonCodec.parseUser(res.getJSONObject("user"))
     }
 
+    fun updateDisplayName(accessToken: String, displayName: String): AuthUserProfile {
+        val body = JSONObject().apply { put("display_name", displayName.trim()) }
+        val res = requestJson("/v1/auth/me", "PATCH", token = accessToken, body = body)
+        return AuthJsonCodec.parseUser(res.getJSONObject("user"))
+    }
+
     fun changePassword(accessToken: String, currentPassword: String, newPassword: String): Int {
         val body = JSONObject().apply {
             put("current_password", currentPassword)
