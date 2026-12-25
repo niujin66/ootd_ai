@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>衣序 · OOTD ATELIER — 下载三维试衣工作室 V2.2</title>
+  <meta
+    name="description"
+    content="衣序 OOTD ATELIER V2.2 官方下载页：面向消费者与服装商家的 3D 实时试衣、2DGS 三维建衣、分层叠穿校验、盲人语音穿搭与端到端隐私保险箱。"
+  />
+  <meta name="theme-color" content="#0A0C0E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Sora:wght@400;500;600&family=Syne:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Fixed 58px Navigation -->
+  <header class="site-nav" aria-label="主导航">
+    <a class="nav-brand" href="#portal" aria-label="衣序 OOTD ATELIER 返回顶部">
+      OOTD ATELIER<span class="accent-amber">.</span>
+    </a>
+
+    <nav class="nav-links" aria-label="页面章节">
+      <a href="#portal">WARDROBE</a>
+      <a href="#statement">MANIFESTO</a>
+      <a href="#releases">MODULES</a>
+      <a href="#roster">SYSTEM</a>
+      <a href="#dates">DOWNLOADS</a>
+    </nav>
+
+    <button type="button" class="nav-pill" data-open-download="android-arm64">
+      <span class="dot dot-amber" aria-hidden="true"></span>
+      <span>DOWNLOAD V2.2</span>
+    </button>
+  </header>
+
+  <main>
+    <!-- ===================================================================
+         SECTION 1: WARDROBE OPENING PORTAL HERO (250vh sticky stage)
+         Two solid architectural wardrobe doors part outward on scroll to
+         reveal the warm amber-lit closet interior while OOTD / ATELIER
+         scales up, tightens tracking, and separates toward opposite edges.
+         =================================================================== -->
+    <section id="portal" class="portal-hero" aria-label="衣序三维衣橱开合序幕">
+      <div class="portal-stage" id="portalStage">
+        <!-- Layer 1: Full-bleed wardrobe interior photograph (starts overscaled) -->
+        <div class="portal-photo-wrap" id="portalPhotoWrap" aria-hidden="true">
+          <img
+            src="./assets/hero-wardrobe.png"
+            alt="暗调建筑风私人衣橱内部，暖琥珀色隐藏灯带照亮垂挂的立体成衣"
+            class="portal-photo"
+            width="1600"
+            height="900"
+            decoding="async"
+            fetchpriority="high"
+          />
+        </div>
+
+        <!-- Layer 2: Duotone wash (amber + teal at mix-blend-mode: overlay, opacity 0 -> 0.24) -->
+        <div class="portal-duotone" id="portalDuotone" aria-hidden="true"></div>
+
+        <!-- Layer 3: Radial veil darkening the outer frame -->
+        <div class="portal-veil" aria-hidden="true"></div>
+
+        <!-- Layer 4: Two solid architectural wardrobe doors (closed at scroll = 0) -->
+        <div class="wardrobe-doors" aria-hidden="true">
+          <div class="wardrobe-door wardrobe-door--left" id="doorLeft">
+            <div class="door-recess">
+              <div class="door-flutes">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="door-meta">
+                <span class="door-code">DOOR 01 · L</span>
+                <span class="door-spec">WALNUT SLATE / 08 SKUS</span>
+              </div>
+            </div>
+            <div class="door-pull door-pull--left">
+              <span class="door-pull-cap door-pull-cap--amber"></span>
+              <span class="door-pull-stem"></span>
+            </div>
+          </div>
+
+          <div class="wardrobe-door wardrobe-door--right" id="doorRight">
+            <div class="door-pull door-pull--right">
+              <span class="door-pull-cap door-pull-cap--teal"></span>
+              <span class="door-pull-stem"></span>
+            </div>
+            <div class="door-recess">
+              <div class="door-flutes">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="door-meta door-meta--right">
+                <span class="door-code">DOOR 02 · R</span>
+                <span class="door-spec">S / M / L · 3D FIT</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 5: Two small accent dots at centre travelling toward opposite corners -->
+        <span class="portal-dot portal-dot--amber" id="portalDotAmber" aria-hidden="true"></span>
+        <span class="portal-dot portal-dot--teal" id="portalDotTeal" aria-hidden="true"></span>
+
+        <!-- Layer 6: Split wordmark on one line (scales up + tightens tracking + parts outward) -->
+        <div class="portal-title-layer">
+          <h1 class="portal-title" id="portalTitle" aria-label="衣序 OOTD ATELIER">
+            <span class="portal-half portal-half--left" id="portalWordLeft">OOTD</span>
+            <span class="portal-half portal-half--right" id="portalWordRight">ATELIER</span>
+          </h1>
+          <p class="portal-subcaption" id="portalSubcaption">
+            衣序 · 三维私人试衣间与跨店混搭客户端
+          </p>
+        </div>
+
+        <!-- Layer 7: Corner metadata pinned to top and bottom edges -->
+        <div class="portal-corners">
+          <div class="corner corner--tl">
+            <span class="meta-kicker">YIXU STUDIO / 衣序</span>
+            <span class="meta-val">3D TRY-ON &amp; WARDROBE APP</span>
+          </div>
+          <div class="corner corner--tr">
+            <span class="meta-kicker">RELEASE V2.2</span>
+            <span class="meta-val">ANDROID API 24+ · WEBGL · 2026.12.25</span>
+          </div>
+          <div class="corner corner--bl">
+            <span class="dot dot-amber" aria-hidden="true"></span>
+            <span class="meta-val" id="portalScrollPrompt">SCROLL TO OPEN WARDROBE · 向下滚动推开衣柜</span>
+          </div>
+          <div class="corner corner--br">
+            <span class="meta-kicker">OPENING</span>
+            <span class="meta-val"><span id="portalOpenPct">00%</span> / 01·06</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 2: FULL-HEIGHT STATEMENT FOLD
+         =================================================================== -->
+    <section id="statement" class="section-statement" aria-labelledby="statementHeading">
+      <div class="statement-orb-wrap" id="statementOrb" aria-hidden="true">
+        <img
+          src="./assets/statement-atelier.png"
+          alt=""
+          class="statement-orb-img"
+          width="960"
+          height="960"
+          loading="lazy"
+          decoding="async"
+        />
+      </div>
+
+      <div class="container statement-inner">
+        <div class="statement-top reveal">
+          <div class="section-label">
+            <span class="dot dot-teal" aria-hidden="true"></span>
+            <span>01 / MANIFESTO · 为什么是衣序</span>
+          </div>
+          <div class="statement-index" aria-hidden="true">2.2</div>
+        </div>
+
+        <h2 id="statementHeading" class="statement-copy reveal">
+          把整座衣橱搬进三维空间，让每一次叠穿与尺码判断在<span class="accent-amber">下单与出门之前</span>真实可见。
+        </h2>
+
+        <div class="statement-foot reveal">
+          <p class="statement-note">
+            面向消费者与中小服装商家的 B2B2C 三维试衣平台：基于 2DGS 实拍建衣、分区域几何自适应与三态穿模回滚，兼顾无障碍盲人语音穿搭与本机硬件加密隐私保险箱。
+          </p>
+          <div class="statement-facts">
+            <div class="fact-item">
+              <span class="fact-kicker">HOT CACHE P95</span>
+              <span class="fact-value">47.99 ms</span>
+            </div>
+            <div class="fact-item">
+              <span class="fact-kicker">CONFLICT GUARD</span>
+              <span class="fact-value">2.5% 穿模阈</span>
+            </div>
+            <div class="fact-item">
+              <span class="fact-kicker">SERVER SUITE</span>
+              <span class="fact-value">199 / 199 PASS</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 3: TWO-COLUMN RELEASES / CAPABILITIES WITH THROWABLE DECK
+         =================================================================== -->
+    <section id="releases" class="section-releases" aria-labelledby="releasesHeading">
+      <div class="container releases-grid">
+        <div class="releases-info">
+          <div class="section-label reveal">
+            <span class="dot dot-amber" aria-hidden="true"></span>
+            <span>02 / CAPABILITIES · 五重核心体验</span>
+          </div>
+
+          <h2 id="releasesHeading" class="display-heading reveal">
+            FIVE SLEEVES OF THE STUDIO
+          </h2>
+
+          <p class="lede reveal">
+            像翻阅实体衣料样本一样划开右侧展卡——从手机端 360° 实时分层试穿、两段式采集出模，到盲人语音触感穿搭与零明文硬件加密隐私中心，所有能力均已落入 V2.2 工程代码库。
+          </p>
+
+          <div class="active-sleeve-readout reveal" aria-live="polite">
+            <div class="readout-row">
+              <span class="readout-code accent-amber" id="deckActiveCode">OOTD-01</span>
+              <span class="readout-sep" aria-hidden="true">/</span>
+              <span class="readout-count" id="deckActiveCounter">01 OF 05</span>
+            </div>
+            <h3 class="readout-title" id="deckActiveTitle">3D 实时分层试衣引擎</h3>
+            <p class="readout-desc" id="deckActiveDesc">
+              Android Filament 与 Web Three.js 双端渲染，支持 S / M / L 标准人台与五围自定义人体，跨店新品与个人旧衣自由叠穿。
+            </p>
+          </div>
+
+          <div class="btn-group reveal">
+            <button type="button" class="btn btn-solid" data-open-download="android-arm64">
+              下载 ANDROID V2.2
+            </button>
+            <button type="button" class="btn btn-outline" id="deckThrowBtn">
+              划开下一张展卡 →
+            </button>
+          </div>
+        </div>
+
+        <div class="releases-deck-col reveal">
+          <div
+            class="deck-stage"
+            id="cardDeck"
+            tabindex="0"
+            role="region"
+            aria-roledescription="可拖拽展卡堆叠"
+            aria-label="衣序核心功能展卡，支持拖拽抛出或使用左右方向键翻阅"
+          >
+            <!-- Card 1 -->
+            <article
+              class="deck-card"
+              data-code="OOTD-01"
+              data-title="3D 实时分层试衣引擎"
+              data-desc="Android Filament 与 Web Three.js 双端渲染，支持 S / M / L 标准人台与五围自定义人体，跨店新品与个人旧衣自由叠穿。"
+            >
+              <img src="./assets/deck-01.png" alt="3D 实时分层试衣人台暗调摄影" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-code">OOTD-01</span>
+                  <span class="deck-tag">FILAMENT · THREE.JS</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <h3 class="deck-card-name">3D LAYERED TRY-ON</h3>
+                  <p class="deck-card-sub">08 标准 SKU × 03 档人台 · 360° 实时共轴旋转</p>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 2 -->
+            <article
+              class="deck-card"
+              data-code="OOTD-02"
+              data-title="2DGS 实拍三维建衣"
+              data-desc="内置 CameraX + ML Kit 两段式采集引导，结合 SegFormer 前景掩码与 2DGS 重建管线，单条环绕视频即可生成可试穿 GLB。"
+            >
+              <img src="./assets/deck-02.png" alt="暗调影棚中悬挂成衣的琥珀光切扫描线摄影" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-code">OOTD-02</span>
+                  <span class="deck-tag">2DGS · CAMERAX</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <h3 class="deck-card-name">RAPID 3D CAPTURE</h3>
+                  <p class="deck-card-sub">76/76 帧稳定注册 · 前景 PSNR 32.4 dB · GLB 2.0 导出</p>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 3 -->
+            <article
+              class="deck-card"
+              data-code="OOTD-03"
+              data-title="叠穿冲突校验与可解释尺码"
+              data-desc="双快照原子提交机制，按 2.5% 穿模警戒线自动分级放行、提示或拦截，并结合版型与面料弹性输出清晰尺码建议。"
+            >
+              <img src="./assets/deck-03.png" alt="暗调石板台面上的精工裁缝软尺与面料静物" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-code">OOTD-03</span>
+                  <span class="deck-tag">V2.2 · FIT ENGINE</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <h3 class="deck-card-name">FIT &amp; COLLISION GUARD</h3>
+                  <p class="deck-card-sub">12/12 隔离缓存双 SHA 一致 · 热缓存 P95 47.99 ms</p>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 4 -->
+            <article
+              class="deck-card"
+              data-code="OOTD-04"
+              data-title="盲人语音与触感穿搭模式"
+              data-desc="专为视障群体打造离线中文语音播报、配色与材质和谐度解析、分段震动触觉反馈及 WCAG AAA 高对比大字界面。"
+            >
+              <img src="./assets/deck-04.png" alt="粗针织骨白羊绒与深灰羊毛在暖琥珀斜光下的触感微距" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-code">OOTD-04</span>
+                  <span class="deck-tag">WCAG AAA · TTS</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <h3 class="deck-card-name">BLIND VOICE ATELIER</h3>
+                  <p class="deck-card-sub">听觉与触感寻衣配色 · 全局字体缩放与高对比主题</p>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 5 -->
+            <article
+              class="deck-card"
+              data-code="OOTD-05"
+              data-title="硬件加密账密与隐私保险箱"
+              data-desc="云端 scrypt 加盐与令牌轮换熔断，端侧 Android Keystore AES-256 离线兜底，支持 TOTP 两步验证、一键 JSON 导出与永久注销。"
+            >
+              <img src="./assets/deck-05.png" alt="深色阳极氧化金属密封档案盒透出细微暖琥珀光缝" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-code">OOTD-05</span>
+                  <span class="deck-tag">AES-256 · TOTP 2FA</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <h3 class="deck-card-name">PRIVACY VAULT</h3>
+                  <p class="deck-card-sub">20 个隐私与安全接口 · 公开分享默认剥离私有人台</p>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div class="deck-footer">
+            <p class="deck-hint">按住横向抛出展卡，或聚焦后按 ← / → 方向键翻阅</p>
+            <div class="deck-dots" id="deckDots" role="tablist" aria-label="展卡进度指示">
+              <button type="button" class="deck-dot is-active" data-index="0" aria-label="查看第 1 张：3D 实时分层试衣引擎" aria-selected="true"></button>
+              <button type="button" class="deck-dot" data-index="1" aria-label="查看第 2 张：2DGS 实拍三维建衣" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="2" aria-label="查看第 3 张：叠穿冲突校验与可解释尺码" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="3" aria-label="查看第 4 张：盲人语音与触感穿搭模式" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="4" aria-label="查看第 5 张：硬件加密账密与隐私保险箱" aria-selected="false"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 4: HAIRLINE ROSTER (Real System Architecture & Modules)
+         =================================================================== -->
+    <section id="roster" class="section-roster" aria-labelledby="rosterHeading">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="section-label">
+            <span class="dot dot-teal" aria-hidden="true"></span>
+            <span>03 / SYSTEM ROSTER · 全端系统清单</span>
+          </div>
+          <h2 id="rosterHeading" class="display-heading display-heading--sm">
+            BUILT ACROSS SIX LAYERS
+          </h2>
+        </div>
+
+        <ul class="roster-list">
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-amber">ANDROID NATIVE</span>
+            <div class="roster-main">
+              <span class="roster-name">Jetpack Compose 移动客户端</span>
+              <span class="roster-detail">灵感 · 发现 · 衣橱 · 搭配 · 我的五栏架构，Filament 3D 与 CameraX 实时采集</span>
+            </div>
+            <span class="roster-count">05 TABS · API 24+</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-teal">WEB STUDIO</span>
+            <div class="roster-main">
+              <span class="roster-name">Three.js 试衣与商家上新台</span>
+              <span class="roster-detail">16 模型 LRU 显存回收、跨店对比视图、?share= 只读分享卡与无障碍语音播报</span>
+            </div>
+            <span class="roster-count">THREE.JS 0.174</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-amber">CATALOGUE V5</span>
+            <div class="roster-main">
+              <span class="roster-name">电商标准三维服装资产包</span>
+              <span class="roster-detail">3 上装 · 2 外套 · 3 下装统一坐标系 GLB，配套 S / M / L 三档人台与尺码表</span>
+            </div>
+            <span class="roster-count">08 SKUS · 03 BODIES</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-teal">FIT &amp; ADAPTATION</span>
+            <div class="roster-main">
+              <span class="roster-name">分区域几何变形与叠穿校验</span>
+              <span class="roster-detail">288 组叠穿矩阵验证、全顶点与外表面双口径穿模评估、cache-v2.2 原子缓存</span>
+            </div>
+            <span class="roster-count">47.99 MS P95</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-amber">ACCESSIBILITY</span>
+            <div class="roster-main">
+              <span class="roster-name">盲人语音穿搭与高对比主题</span>
+              <span class="roster-detail">独立语音穿搭工作台、配色材质即时播报、三档触觉震动与 WCAG AAA 对比度</span>
+            </div>
+            <span class="roster-count">03 MODES</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-teal">PRIVACY VAULT</span>
+            <div class="roster-main">
+              <span class="roster-name">双轨加密账密与隐私中心</span>
+              <span class="roster-detail">云端 scrypt + 令牌轮换防盗熔断，离线自动切入本机 Keystore AES-256 保险箱</span>
+            </div>
+            <span class="roster-count">20 ENDPOINTS</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 5: BUILDS & RELEASES TABLE (Downloads & Version Matrix)
+         =================================================================== -->
+    <section id="dates" class="section-dates" aria-labelledby="datesHeading">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="section-label">
+            <span class="dot dot-amber" aria-hidden="true"></span>
+            <span>04 / DOWNLOADS &amp; BUILDS · 客户端与版本矩阵</span>
+          </div>
+          <h2 id="datesHeading" class="display-heading display-heading--sm">
+            GET OOTD ATELIER
+          </h2>
+        </div>
+
+        <div class="dates-table" role="table" aria-label="衣序客户端与源码版本下载表">
+          <div class="dates-head" role="row">
+            <span role="columnheader">PACKAGE / 发行包</span>
+            <span role="columnheader">BUILD · DATE</span>
+            <span role="columnheader">ENVIRONMENT</span>
+            <span role="columnheader">NOTES</span>
+            <span role="columnheader" class="col-right">ACTION</span>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">Android ARM64</span>
+              <span class="dates-sub">真机独立分包 · arm64-v8a</span>
+            </div>
+            <span class="dates-cell" role="cell">V2.2 · 2026-12-25</span>
+            <span class="dates-cell" role="cell">Android 7.0+ (API 24)</span>
+            <span class="dates-cell dates-muted" role="cell">五栏壳层 · 盲人语音模式 · 硬件加密保险箱</span>
+            <div class="dates-cell col-right" role="cell">
+              <button type="button" class="table-action" data-open-download="android-arm64">获取安装包 →</button>
+            </div>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">Android x86_64</span>
+              <span class="dates-sub">模拟器验证分包 · x86_64</span>
+            </div>
+            <span class="dates-cell" role="cell">V2.2 · 2026-12-25</span>
+            <span class="dates-cell" role="cell">Android Studio AVD</span>
+            <span class="dates-cell dates-muted" role="cell">ABI 拆分瘦身 · 含完整本地单测与离线兜底</span>
+            <div class="dates-cell col-right" role="cell">
+              <button type="button" class="table-action" data-open-download="android-x86">构建命令 →</button>
+            </div>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">Web Studio</span>
+              <span class="dates-sub">网页试衣间与 B 端商家台</span>
+            </div>
+            <span class="dates-cell" role="cell">V2.2 · 2026-12-25</span>
+            <span class="dates-cell" role="cell">Chrome / Edge / Safari</span>
+            <span class="dates-cell dates-muted" role="cell">Three.js 0.174 · 零安装 · 支持只读分享链接</span>
+            <div class="dates-cell col-right" role="cell">
+              <button type="button" class="table-action" data-open-download="web-studio">启动指南 →</button>
+            </div>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">Server &amp; 2DGS</span>
+              <span class="dates-sub">后端接口与三维重建管线</span>
+            </div>
+            <span class="dates-cell" role="cell">V2.2 · 2026-12-25</span>
+            <span class="dates-cell" role="cell">FastAPI · Python 3.11+</span>
+            <span class="dates-cell dates-muted" role="cell">199 项后端测试通过 · 20 个账号隐私路由</span>
+            <div class="dates-cell col-right" role="cell">
+              <button type="button" class="table-action" data-open-download="server-core">部署脚本 →</button>
+            </div>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">Catalogue 8&#8209;SKU</span>
+              <span class="dates-sub">V5 电商标准服装与人台包</span>
+            </div>
+            <span class="dates-cell" role="cell">V2.0 · 2026-12-24</span>
+            <span class="dates-cell" role="cell">GLB 2.0 · Git LFS</span>
+            <span class="dates-cell dates-muted" role="cell">8 件标准成衣 + S / M / L 人台 + 尺码表</span>
+            <div class="dates-cell col-right" role="cell">
+              <a
+                class="table-action"
+                href="https://github.com/niujin66/ootd_ai/tree/main/shared-models/fullbody-2dgs-v5-ecommerce-8sku"
+                target="_blank"
+                rel="noopener noreferrer"
+              >浏览资产 →</a>
+            </div>
+          </div>
+
+          <div class="dates-row reveal" role="row">
+            <div class="dates-primary" role="cell">
+              <span class="dates-title">V1.0 Archive</span>
+              <span class="dates-sub">fullbody-2dgs-v5-final 归档</span>
+            </div>
+            <span class="dates-cell" role="cell">V1.0 · 2026-12-14</span>
+            <span class="dates-cell" role="cell">27.91 MiB 全包</span>
+            <span class="dates-cell dates-muted" role="cell">6 件实衣 + 4K 头身协调人台 + 圆台共轴</span>
+            <div class="dates-cell col-right" role="cell">
+              <a
+                class="table-action"
+                href="https://github.com/niujin66/ootd_ai"
+                target="_blank"
+                rel="noopener noreferrer"
+              >仓库归档 →</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 6: CLOSE + FULL-WIDTH CROPPED WORDMARK
+         =================================================================== -->
+    <footer id="close" class="section-close">
+      <div class="container">
+        <div class="close-top reveal">
+          <div class="close-copy">
+            <div class="section-label">
+              <span class="dot dot-amber" aria-hidden="true"></span>
+              <span>05 / READY TO WEAR · 开始体验</span>
+            </div>
+            <h2 class="close-headline">OPEN YOUR DIGITAL WARDROBE.</h2>
+            <p class="close-fineprint">
+              衣序 OOTD ATELIER V2.2 — Android（arm64-v8a / x86_64）与 Web 端同步开源维护。离线可用本机加密账号，所有隐私开关随时可撤回或一键清空。
+            </p>
+          </div>
+
+          <div class="close-actions">
+            <button type="button" class="btn btn-solid" data-open-download="android-arm64">
+              下载客户端 V2.2
+            </button>
+            <a
+              class="btn btn-outline"
+              href="https://github.com/niujin66/ootd_ai"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GITHUB 源码仓库
+            </a>
+          </div>
+        </div>
+
+        <div class="close-strip">
+          <span>NIUJIN66 / OOTD_AI</span>
+          <span>CATALOGUE V2.2 · 08 SKUS · 03 BODIES</span>
+          <span>UPDATED 2026-12-25</span>
+          <a href="#portal" class="close-top-link">↑ CLOSE WARDROBE</a>
+        </div>
+      </div>
+
+      <!-- Full-width wordmark translated slightly downward so the bottom page edge crops it -->
+      <div class="close-wordmark-wrap" aria-hidden="true">
+        <div class="close-wordmark">OOTD ATELIER</div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Hairline Download & Local Build Sheet (No glow, no drop shadow, strictly dark label spec) -->
+  <div class="sheet-backdrop" id="downloadSheet" hidden aria-hidden="true">
+    <div
+      class="sheet-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sheetTitle"
+    >
+      <div class="sheet-head">
+        <div>
+          <span class="meta-kicker accent-amber" id="sheetKicker">ANDROID ARM64 · V2.2</span>
+          <h3 class="sheet-title" id="sheetTitle">获取衣序 Android 客户端</h3>
+        </div>
+        <button type="button" class="sheet-close" id="sheetCloseBtn" aria-label="关闭下载说明">ESC · 关闭</button>
+      </div>
+
+      <p class="sheet-desc" id="sheetDesc">
+        面向 Android 7.0+（API 24）真机的 arm64-v8a 独立分包。正式签名发布版待签发 release.jks 后上架 Releases；现可通过 GitHub 仓库或本地 Android Studio 一键打包实装。
+      </p>
+
+      <div class="sheet-meta-grid" id="sheetMetaGrid">
+        <div>
+          <span class="meta-kicker">VERSION</span>
+          <span class="meta-val" id="sheetMetaVer">V2.2 · 2026-12-25</span>
+        </div>
+        <div>
+          <span class="meta-kicker">TARGET</span>
+          <span class="meta-val" id="sheetMetaTarget">arm64-v8a / minSdk 24</span>
+        </div>
+        <div>
+          <span class="meta-kicker">PRIVACY</span>
+          <span class="meta-val" id="sheetMetaPrivacy">Keystore AES-256 · 零追踪</span>
+        </div>
+      </div>
+
+      <div class="sheet-code-block">
+        <div class="sheet-code-bar">
+          <span class="meta-kicker">LOCAL BUILD / RUN COMMAND</span>
+          <button type="button" class="table-action" id="sheetCopyBtn">复制命令</button>
+        </div>
+        <pre class="sheet-pre"><code id="sheetCommand"></code></pre>
+      </div>
+
+      <div class="sheet-actions">
+        <a
+          class="btn btn-solid"
+          id="sheetPrimaryLink"
+          href="https://github.com/niujin66/ootd_ai/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          前往 GITHUB RELEASES
+        </a>
+        <a
+          class="btn btn-outline"
+          href="https://github.com/niujin66/ootd_ai"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查看源码与文档
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
