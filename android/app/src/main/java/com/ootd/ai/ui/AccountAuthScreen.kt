@@ -4,6 +4,22 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +108,21 @@ enum class AccountCenterTab(val index: Int, val label: String) {
     PRIVACY(1, "隐私"),
     MFA(2, "两步验证"),
     DEVICES(3, "设备")
+}
+
+private val AuthSilkyEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private sealed interface AuthStage {
+    val order: Int
+    data object Credentials : AuthStage {
+        override val order: Int = 0
+    }
+    data class Mfa(val challenge: LoginOutcome.MfaRequired, val baseUrl: String) : AuthStage {
+        override val order: Int = 1
+    }
+    data class SignedIn(val session: StoredAuthSession) : AuthStage {
+        override val order: Int = 2
+    }
 }
 
 /**
@@ -422,7 +453,11 @@ fun AccountAuthScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 顶部状态提示条
-            if (!bannerText.isNullOrBlank()) {
+            AnimatedVisibility(
+                visible = !bannerText.isNullOrBlank(),
+                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) + fadeIn(tween(200)),
+                exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)) + fadeOut(tween(150))
+            ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (bannerIsError) OotdRoseSoft else OotdJadeSoft,
@@ -438,12 +473,34 @@ fun AccountAuthScreen(
                 }
             }
 
-            val currentSession = stored
-            if (currentSession == null) {
-                val activeMfa = mfaChallenge
-                if (activeMfa != null) {
-                    // ==================== 旗舰 6 格苹果风两步验证页 ====================
-                    val (challenge, effBaseUrl) = activeMfa
+            val currentStage: AuthStage = when {
+                stored != null -> AuthStage.SignedIn(stored!!)
+                mfaChallenge != null -> AuthStage.Mfa(mfaChallenge!!.first, mfaChallenge!!.second)
+                else -> AuthStage.Credentials
+            }
+
+            AnimatedContent(
+                targetState = currentStage,
+                contentKey = { it::class },
+                transitionSpec = {
+                    val forward = targetState.order >= initialState.order
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(tween(280, easing = AuthSilkyEasing)) {
+                            if (forward) (it * 0.22f).toInt() else -(it * 0.22f).toInt()
+                        } + fadeIn(tween(220, easing = AuthSilkyEasing)),
+                        initialContentExit = slideOutHorizontally(tween(220, easing = AuthSilkyEasing)) {
+                            if (forward) -(it * 0.16f).toInt() else (it * 0.16f).toInt()
+                        } + fadeOut(tween(160)),
+                        sizeTransform = null
+                    )
+                },
+                label = "AuthStageSilkyTransition"
+            ) { stage ->
+            when (stage) {
+                is AuthStage.Mfa -> {
+                    // ==================== 旗舰 6 格两步验证页 ====================
+                    val challenge = stage.challenge
+                    val effBaseUrl = stage.baseUrl
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -568,7 +625,12 @@ fun AccountAuthScreen(
                             }
                         }
                     }
-                } else {
+                }
+                is AuthStage.Credentials -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
                     // ==================== 旗舰消费级登录 / 注册页 ====================
                     // 1. 品牌视觉抬头
                     Column(
@@ -592,12 +654,28 @@ fun AccountAuthScreen(
                                 )
                             }
                         }
-                        Text(
-                            text = if (isRegisterMode) "创建你的衣序 ID" else "欢迎来到衣序",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = cs.onBackground
-                        )
+                        AnimatedContent(
+                            targetState = isRegisterMode,
+                            transitionSpec = {
+                                ContentTransform(
+                                    targetContentEnter = slideInVertically(tween(240, easing = AuthSilkyEasing)) {
+                                        if (targetState) it / 2 else -it / 2
+                                    } + fadeIn(tween(200)),
+                                    initialContentExit = slideOutVertically(tween(180, easing = AuthSilkyEasing)) {
+                                        if (targetState) -it / 2 else it / 2
+                                    } + fadeOut(tween(140)),
+                                    sizeTransform = null
+                                )
+                            },
+                            label = "AuthTitleTransition"
+                        ) { reg ->
+                            Text(
+                                text = if (reg) "创建你的衣序 ID" else "欢迎来到衣序",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onBackground
+                            )
+                        }
                         Text(
                             text = "随身 3D 私人试衣间 · 端到端隐私守护",
                             fontSize = 13.sp,
@@ -605,7 +683,7 @@ fun AccountAuthScreen(
                         )
                     }
 
-                    // 2. 极简圆角登录/注册卡片
+                    // 2. 极简圆角登录/注册卡片（切换登录/注册时带弹簧平滑展开收起）
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = cs.surface,
@@ -613,7 +691,12 @@ fun AccountAuthScreen(
                         shadowElevation = 2.dp
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                                )
+                                .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             // 模式分段胶囊
@@ -645,25 +728,31 @@ fun AccountAuthScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            if (isRegisterMode) {
-                                OutlinedTextField(
-                                    value = displayNameInput,
-                                    onValueChange = { displayNameInput = it },
-                                    label = { Text("称呼 / 昵称（可选）") },
-                                    placeholder = { Text("你想在衣序里怎么被称呼") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    RoleChip("个人穿搭用户", registerRole == "consumer", Modifier.weight(1f)) {
-                                        registerRole = "consumer"
-                                    }
-                                    RoleChip("品牌商家入驻", registerRole == "merchant", Modifier.weight(1f)) {
-                                        registerRole = "merchant"
+                            AnimatedVisibility(
+                                visible = isRegisterMode,
+                                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(220)),
+                                exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 480f)) + fadeOut(tween(140))
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    OutlinedTextField(
+                                        value = displayNameInput,
+                                        onValueChange = { displayNameInput = it },
+                                        label = { Text("称呼 / 昵称（可选）") },
+                                        placeholder = { Text("你想在衣序里怎么被称呼") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        RoleChip("个人穿搭用户", registerRole == "consumer", Modifier.weight(1f)) {
+                                            registerRole = "consumer"
+                                        }
+                                        RoleChip("品牌商家入驻", registerRole == "merchant", Modifier.weight(1f)) {
+                                            registerRole = "merchant"
+                                        }
                                     }
                                 }
                             }
@@ -683,7 +772,11 @@ fun AccountAuthScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            if (isRegisterMode) {
+                            AnimatedVisibility(
+                                visible = isRegisterMode,
+                                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(220)),
+                                exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 480f)) + fadeOut(tween(140))
+                            ) {
                                 FlagshipPasswordStrengthBar(passwordInput, accountInput)
                             }
 
@@ -769,36 +862,7 @@ fun AccountAuthScreen(
                         }
                     }
 
-                    // 3. 苹果级隐私信任背书卡
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            OotdShieldIcon(tint = cs.primary, modifier = Modifier.size(22.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "Apple & Google 级隐私保护承诺",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = cs.onSurface
-                                )
-                                Text(
-                                    text = "口令永不存明文 · 手机端采用硬件密钥库 AES-256 加密 · 离线自动启用本机加密保险箱 · 随时可一键导出数据或永久注销。",
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = cs.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    // 4. 底部游客出口 + 高级设置快捷入口
+                    // 3. 底部游客出口 + 高级设置快捷入口
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -811,10 +875,16 @@ fun AccountAuthScreen(
                             Text("服务器与无障碍设置 →", color = cs.primary, fontSize = 13.sp)
                         }
                     }
+                    }
                 }
-            } else {
-                // ==================== 已登录：4 栏账号安全与隐私保护中心 ====================
-                val u = currentSession.user
+                is AuthStage.SignedIn -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                    // ==================== 已登录：4 栏账号安全与隐私保护中心 ====================
+                    val currentSession = stage.session
+                    val u = currentSession.user
                 val isLocalVault = gateway.isLocal(currentSession.baseUrl)
 
                 Surface(
@@ -873,7 +943,27 @@ fun AccountAuthScreen(
                     }
                 }
 
-                when (centerTab) {
+                AnimatedContent(
+                    targetState = centerTab,
+                    transitionSpec = {
+                        val forward = targetState >= initialState
+                        ContentTransform(
+                            targetContentEnter = slideInHorizontally(tween(260, easing = AuthSilkyEasing)) {
+                                if (forward) (it * 0.16f).toInt() else -(it * 0.16f).toInt()
+                            } + fadeIn(tween(220, easing = AuthSilkyEasing)),
+                            initialContentExit = slideOutHorizontally(tween(200, easing = AuthSilkyEasing)) {
+                                if (forward) -(it * 0.12f).toInt() else (it * 0.12f).toInt()
+                            } + fadeOut(tween(150)),
+                            sizeTransform = null
+                        )
+                    },
+                    label = "AccountCenterTabTransition"
+                ) { activeCenterTab ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                when (activeCenterTab) {
                     AccountCenterTab.OVERVIEW.index -> {
                         CenterCard("个人资料") {
                             OutlinedTextField(
@@ -1020,7 +1110,7 @@ fun AccountAuthScreen(
                             }
                         }
 
-                        CenterCard("个人数据副本导出（Takeout 模式）", "验证当前密码后一键导出全部个人数据 JSON，绝不含密码和令牌") {
+                        CenterCard("个人数据副本导出", "验证当前密码后一键导出全部个人数据 JSON，绝不含密码和令牌") {
                             OutlinedTextField(
                                 value = exportPw,
                                 onValueChange = { exportPw = it },
@@ -1343,6 +1433,11 @@ fun AccountAuthScreen(
                         }
                     }
                 }
+                }
+                }
+                    }
+                }
+            }
             }
             Spacer(Modifier.height(20.dp))
         }
@@ -1384,10 +1479,20 @@ private fun ModePill(
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) cs.surface else Color.Transparent,
+        animationSpec = tween(220, easing = AuthSilkyEasing),
+        label = "modePillBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) cs.onSurface else cs.onSurfaceVariant,
+        animationSpec = tween(220, easing = AuthSilkyEasing),
+        label = "modePillText"
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
-            .background(if (selected) cs.surface else Color.Transparent)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .heightIn(min = 40.dp),
         contentAlignment = Alignment.Center
@@ -1396,7 +1501,7 @@ private fun ModePill(
             text = label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) cs.onSurface else cs.onSurfaceVariant
+            color = textColor
         )
     }
 }
@@ -1409,18 +1514,33 @@ private fun RoleChip(
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) cs.primaryContainer else cs.surface,
+        animationSpec = tween(220, easing = AuthSilkyEasing),
+        label = "roleChipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) cs.primary else cs.outline,
+        animationSpec = tween(220, easing = AuthSilkyEasing),
+        label = "roleChipBorder"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+        animationSpec = tween(220, easing = AuthSilkyEasing),
+        label = "roleChipText"
+    )
     Surface(
         modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) cs.primaryContainer else cs.surface,
-        border = BorderStroke(1.dp, if (selected) cs.primary else cs.outline)
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
                 fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                color = labelColor
             )
         }
     }

@@ -219,7 +219,7 @@ export function createAuthPanelController(deps: AuthPanelDeps) {
         <div class="dialog-header">
           <div>
             <h2 id="accountDialogTitle">${isReg ? "创建衣序 ID" : "登录衣序 ID"}</h2>
-            <p class="auth-sub">Apple / Google 级端到端隐私架构 · 零明文口令 · 令牌防盗熔断</p>
+            <p class="auth-sub">零明文口令 · 端到端隐私保护 · 令牌防盗熔断</p>
           </div>
           <button type="button" class="icon-close-btn" data-auth-close aria-label="关闭">✕</button>
         </div>
@@ -383,7 +383,7 @@ export function createAuthPanelController(deps: AuthPanelDeps) {
         </div>
 
         <form id="authExportForm" class="auth-card-section">
-          <div class="auth-section-title">个人数据副本（Google Takeout / Apple 数据导出）</div>
+          <div class="auth-section-title">个人数据副本导出</div>
           <p class="auth-help-text">核验当前密码后，一键下载账号名下的资料、隐私设置、偏好、分享与安全日志 JSON（不含任何密码或令牌）。</p>
           <div class="merchant-shop-edit-row">
             <input id="authExportPwInput" type="password" placeholder="输入当前密码以验证身份" required style="flex:1" />

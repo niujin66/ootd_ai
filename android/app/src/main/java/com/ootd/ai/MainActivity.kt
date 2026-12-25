@@ -8,6 +8,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -33,7 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,6 +117,14 @@ internal sealed interface AppRoute {
     data object Settings : AppRoute
     data object BlindAssistant : AppRoute
 }
+
+/**
+ * 旗舰级丝滑阻尼曲线（近似 iOS / 鸿蒙原生推屏缓动）：起手跟手迅速、收尾柔和贴停。
+ */
+private val OotdSilkyEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private fun AppRoute.isHeavySurface(): Boolean =
+    this is AppRoute.TryOn || this is AppRoute.CaptureGuide
 
 internal enum class MainTab(val title: String) {
     HOME("灵感"),
@@ -392,7 +416,47 @@ private fun OotdAppContent(
         }
     }
 
-    when (val r = route) {
+    AnimatedContent(
+        targetState = route,
+        modifier = Modifier.fillMaxSize(),
+        contentKey = { it::class },
+        transitionSpec = {
+            when {
+                // 3D 试衣间与相机采集页承载 SurfaceView/CameraX，用轻缩放+淡入淡出避免原生图层横移拖影
+                targetState.isHeavySurface() || initialState.isHeavySurface() -> ContentTransform(
+                    targetContentEnter = fadeIn(tween(240, easing = OotdSilkyEasing)) +
+                        scaleIn(tween(260, easing = OotdSilkyEasing), initialScale = 0.965f),
+                    initialContentExit = fadeOut(tween(190)),
+                    targetContentZIndex = if (targetState.isHeavySurface()) 1f else 0f,
+                    sizeTransform = null
+                )
+                // 返回主页壳层：当前二级页在上层向右滑出，主页从左侧 20% 视差回弹就位
+                targetState is AppRoute.MainShell -> ContentTransform(
+                    targetContentEnter = slideInHorizontally(
+                        animationSpec = tween(300, easing = OotdSilkyEasing)
+                    ) { -(it * 0.20f).toInt() } + fadeIn(tween(240, easing = OotdSilkyEasing)),
+                    initialContentExit = slideOutHorizontally(
+                        animationSpec = tween(300, easing = OotdSilkyEasing)
+                    ) { (it * 0.96f).toInt() } + fadeOut(tween(220, easing = OotdSilkyEasing)),
+                    targetContentZIndex = -1f,
+                    sizeTransform = null
+                )
+                // 推入二级页（设置 / 登录与安全中心 / 盲人语音穿搭台）：右侧滑入覆盖 + 背景左移视差
+                else -> ContentTransform(
+                    targetContentEnter = slideInHorizontally(
+                        animationSpec = tween(320, easing = OotdSilkyEasing)
+                    ) { (it * 0.96f).toInt() } + fadeIn(tween(220, easing = OotdSilkyEasing)),
+                    initialContentExit = slideOutHorizontally(
+                        animationSpec = tween(320, easing = OotdSilkyEasing)
+                    ) { -(it * 0.20f).toInt() } + fadeOut(tween(240, easing = OotdSilkyEasing)),
+                    targetContentZIndex = 1f,
+                    sizeTransform = null
+                )
+            }
+        },
+        label = "AppRouteSilkyTransition"
+    ) { r ->
+    when (r) {
         is AppRoute.TryOn -> TryOnScreen(
             onBack = {
                 route = AppRoute.MainShell
@@ -505,7 +569,21 @@ private fun OotdAppContent(
                             val selected = tab == currentTab
                             val activeColor = if (appSettings.effectiveHighContrast || appSettings.effectiveDarkTheme) navCs.primary else OotdAccentIndigo
                             val idleColor = navCs.onSurfaceVariant
-                            val iconColor = if (selected) activeColor else idleColor
+                            val iconColor by animateColorAsState(
+                                targetValue = if (selected) activeColor else idleColor,
+                                animationSpec = tween(220, easing = OotdSilkyEasing),
+                                label = "navIconColor"
+                            )
+                            val indicatorWidth by animateDpAsState(
+                                targetValue = if (selected) 24.dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                label = "navIndicatorWidth"
+                            )
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.08f else 1.0f,
+                                animationSpec = spring(dampingRatio = 0.58f, stiffness = 580f),
+                                label = "navIconScale"
+                            )
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
@@ -530,23 +608,32 @@ private fun OotdAppContent(
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                                         Box(
                                             modifier = Modifier
-                                                .width(20.dp)
-                                                .height(2.dp)
+                                                .width(indicatorWidth)
+                                                .height(2.5.dp)
+                                                .clip(RoundedCornerShape(99.dp))
                                                 .background(if (selected) activeColor else Color.Transparent)
                                         )
                                         Spacer(Modifier.height(5.dp))
-                                        when (tab) {
-                                            MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
-                                            MainTab.STORE -> OotdShopBagIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                            MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
-                                            MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                            MainTab.MINE -> OotdPersonIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                        Box(
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                        ) {
+                                            when (tab) {
+                                                MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                                                MainTab.STORE -> OotdShopBagIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                                MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
+                                                MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                                MainTab.MINE -> OotdPersonIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                            }
                                         }
                                     }
                                 },
                                 label = {
                                     Text(
                                         text = tab.title,
+                                        color = iconColor,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                 }
@@ -562,20 +649,39 @@ private fun OotdAppContent(
                 }
             }
 
-            when (currentTab) {
+            AnimatedContent(
+                targetState = currentTab,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enterOffset: (Int) -> Int = { if (forward) (it * 0.16f).toInt() else -(it * 0.16f).toInt() }
+                    val exitOffset: (Int) -> Int = { if (forward) -(it * 0.12f).toInt() else (it * 0.12f).toInt() }
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            animationSpec = tween(280, easing = OotdSilkyEasing),
+                            initialOffsetX = enterOffset
+                        ) + fadeIn(tween(230, easing = OotdSilkyEasing)),
+                        initialContentExit = slideOutHorizontally(
+                            animationSpec = tween(220, easing = OotdSilkyEasing),
+                            targetOffsetX = exitOffset
+                        ) + fadeOut(tween(160)),
+                        sizeTransform = null
+                    )
+                },
+                label = "MainTabSilkyTransition"
+            ) { tab ->
+            when (tab) {
                 MainTab.HOME -> HomeScreen(
                     onEnterTryOn = { launchTryOnSafely(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
                     onEnterCaptureGuide = {
                         if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
                     },
-                    onOpenAccount = {
-                        if (route is AppRoute.MainShell) route = AppRoute.AccountAuth(AccountCenterTab.OVERVIEW)
-                    },
                     onOpenBlindAssistant = {
                         if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
                     },
                     blindModeEnabled = appSettings.blindModeEnabled,
-                    signedInAccountLabel = authSession?.user?.displayName,
                     onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
                     onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
@@ -586,7 +692,7 @@ private fun OotdAppContent(
                     assetsLoading = activeAssets == null && syncErr == null,
                     syncError = syncErr,
                     savedLookCount = lookbookOutfits.size,
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.STORE -> StoreScreen(
@@ -604,7 +710,7 @@ private fun OotdAppContent(
                             )
                         )
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.WARDROBE -> WardrobeScreen(
@@ -712,7 +818,7 @@ private fun OotdAppContent(
                         customStore.deleteItem(aid)
                         refreshShellSnapshot()
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.LOOKBOOK -> LookbookScreen(
@@ -735,7 +841,7 @@ private fun OotdAppContent(
                         lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
                     },
                     onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.MINE -> ProfileScreen(
@@ -757,10 +863,12 @@ private fun OotdAppContent(
                     },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
                     onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
+            }
             }
         }
         }
+    }
     }
 }
