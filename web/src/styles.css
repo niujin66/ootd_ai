@@ -2366,3 +2366,41 @@ dialog::backdrop {
 .btn-chip-action.is-warn:hover {
   background: #faeae8;
 }
+
+/* V2.2 分层冲突与回退交互条 + 公开分享只读隔离 */
+.v2-conflict-bar {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #d97706;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.v2-conflict-bar.is-incompatible {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+.v2-conflict-bar.is-unverified {
+  border-color: #64748b;
+  background: #f8fafc;
+  color: #334155;
+}
+.v2-conflict-title { font-weight: 600; margin-bottom: 4px; }
+.v2-conflict-reasons { margin: 0 0 6px 16px; padding: 0; }
+.v2-conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.v2-compare-card img[hidden] { display: none; }
+.is-share-readonly #openUploadBtn,
+.is-share-readonly #inlineUploadBtn,
+.is-share-readonly #openServerBtn,
+.is-share-readonly #v2OpenBodyGenBtn,
+.is-share-readonly #v2ShareOutfitBtn,
+.is-share-readonly #v2CancelShareBtn,
+.is-share-readonly .studio-sidebar {
+  display: none !important;
+}
+.is-share-readonly .workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}

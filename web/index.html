@@ -345,6 +345,15 @@
                   </div>
                   <div id="v2SizeChips" class="v2-size-chips"></div>
                   <div id="v2AdaptDetail" class="v2-adapt-detail" hidden></div>
+                  <div id="v2LayerConflictBar" class="v2-conflict-bar" hidden role="alert" aria-live="assertive">
+                    <div id="v2LayerConflictTitle" class="v2-conflict-title"></div>
+                    <ul id="v2LayerConflictReasons" class="v2-conflict-reasons"></ul>
+                    <div id="v2LayerConflictActions" class="v2-conflict-actions" hidden>
+                      <button type="button" id="v2ConflictUpsizeOuterBtn" class="btn btn-outline btn-xs">换外套尺码</button>
+                      <button type="button" id="v2ConflictRemoveOuterBtn" class="btn btn-outline btn-xs">移除冲突外套</button>
+                      <button type="button" id="v2ConflictCancelBtn" class="btn btn-ghost btn-xs">取消（保留原搭配）</button>
+                    </div>
+                  </div>
                 </div>
                 <div id="v2FitStatus" class="v2-fit-status" hidden></div>
                 <div class="v2-bar-row">
@@ -358,11 +367,11 @@
                 <div id="v2CompareBox" class="v2-compare-box" hidden>
                   <div class="v2-compare-grid">
                     <div class="v2-compare-card">
-                      <img id="v2CompareImgA" alt="对比视图 A" />
+                      <img id="v2CompareImgA" alt="对比视图 A" hidden />
                       <span id="v2CompareMetaA">—</span>
                     </div>
                     <div class="v2-compare-card">
-                      <img id="v2CompareImgB" alt="对比视图 B" />
+                      <img id="v2CompareImgB" alt="对比视图 B" hidden />
                       <span id="v2CompareMetaB">—</span>
                     </div>
                   </div>

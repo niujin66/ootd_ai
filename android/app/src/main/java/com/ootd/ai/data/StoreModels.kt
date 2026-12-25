@@ -155,6 +155,8 @@ data class GarmentAdaptRequest(
     val presetId: String? = null,
     val personId: String? = null,
     val innerAdaptationKey: String? = null,
+    val expectedInnerProductId: String? = null,
+    val expectedInnerSize: String? = null,
     val referenceSize: String? = null
 )
 
@@ -170,6 +172,12 @@ data class GarmentAdaptResponse(
     val easeCm: Map<String, Double> = emptyMap(),
     val recommendedAlternative: String? = null,
     val outerClipRate: Double? = null,
+    val algoVersion: String? = null,
+    val layerConflictLevel: String = "unverified",
+    val recommendedClientAction: String = "render_with_warning",
+    val layerConflictReasons: List<String> = emptyList(),
+    val layerValidationStatus: String = "unverified",
+    val verticalAnchorShiftMm: Double? = null,
     val disclaimer: String = ""
 )
 
@@ -180,7 +188,8 @@ enum class TryOnEventState {
     REPORTED,
     FAILED,
     CANCELLED,
-    STALE
+    STALE,
+    BLOCKED_CONFLICT
 }
 
 data class TryOnEventRecord(
@@ -313,6 +322,8 @@ object StoreParser {
         if (!req.presetId.isNullOrBlank()) obj.put("preset_id", req.presetId.trim())
         if (!req.personId.isNullOrBlank()) obj.put("person_id", req.personId.trim())
         if (!req.innerAdaptationKey.isNullOrBlank()) obj.put("inner_adaptation_key", req.innerAdaptationKey.trim())
+        if (!req.expectedInnerProductId.isNullOrBlank()) obj.put("expected_inner_product_id", req.expectedInnerProductId.trim())
+        if (!req.expectedInnerSize.isNullOrBlank()) obj.put("expected_inner_size", req.expectedInnerSize.trim().uppercase())
         if (!req.referenceSize.isNullOrBlank()) obj.put("reference_size", req.referenceSize.trim().uppercase())
         return obj.toString()
     }
@@ -338,6 +349,27 @@ object StoreParser {
         }
         val warnings = parseStringList(obj.optJSONArray("fit_warnings"))
             .ifEmpty { parseStringList(report?.optJSONArray("fit_warnings")) }
+        val rawLevel = report?.optString("layer_conflict_level")?.ifBlank { null }
+            ?: obj.optString("layer_conflict_level").ifBlank { null }
+        val rawAction = report?.optString("recommended_client_action")?.ifBlank { null }
+            ?: obj.optString("recommended_client_action").ifBlank { null }
+        val rawValStatus = report?.optString("layer_validation_status")?.ifBlank { null }
+            ?: obj.optString("layer_validation_status").ifBlank { null }
+        val conflictReasons = parseStringList(report?.optJSONArray("layer_conflict_reasons"))
+            .ifEmpty { parseStringList(obj.optJSONArray("layer_conflict_reasons")) }
+            .toMutableList()
+        val hasOuterLayeringFields = rawLevel != null && rawAction != null
+        val resolvedLevel = rawLevel?.takeIf { hasOuterLayeringFields } ?: "unverified"
+        val resolvedAction = rawAction?.takeIf { hasOuterLayeringFields } ?: "render_with_warning"
+        val resolvedValStatus = rawValStatus ?: if (hasOuterLayeringFields) "verified" else "unverified"
+        if (!hasOuterLayeringFields && conflictReasons.isEmpty()) {
+            conflictReasons.add("叠穿尚未校验（服务端未返回完整叠穿判定字段）")
+        }
+        val anchorShift = report?.let {
+            if (it.has("vertical_anchor_shift_mm") && !it.isNull("vertical_anchor_shift_mm")) {
+                it.optDouble("vertical_anchor_shift_mm", Double.NaN).takeIf { d -> d.isFinite() }
+            } else null
+        }
         return GarmentAdaptResponse(
             cacheKey = obj.optString("cache_key"),
             cached = obj.optBoolean("cached", false),
@@ -352,6 +384,12 @@ object StoreParser {
             easeCm = easeMap,
             recommendedAlternative = report?.optString("recommended_alternative")?.ifBlank { null },
             outerClipRate = clipRate,
+            algoVersion = report?.optString("algo_version")?.ifBlank { null },
+            layerConflictLevel = resolvedLevel,
+            recommendedClientAction = resolvedAction,
+            layerConflictReasons = conflictReasons,
+            layerValidationStatus = resolvedValStatus,
+            verticalAnchorShiftMm = anchorShift,
             disclaimer = obj.optString("disclaimer").ifBlank { report?.optString("disclaimer").orEmpty() }
         )
     }

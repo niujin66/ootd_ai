@@ -1,13 +1,11 @@
 /**
- * 衣序 2.1 Web 消费者真实自适应试衣控制器：
- * - 真正调用 POST /v1/garments/adapt 并返回 adapted_asset_url 驱动 Three.js 几何替换；
- * - 按服装槽位（inner_top / bottom / outerwear）独立管理尺码与适配状态；
- * - 切换标准人台（preset-s / preset-m / preset-l / person-001）或自定义人台时，
- *   分离人台来源与商品目录，真实替换 3D 人台 GLB 并级联重适配已穿衣物；
- * - 严格遵守依赖顺序：人体就绪 -> (上衣 || 下装) -> 外套(携带 inner_adaptation_key) -> 渲染确认；
- * - 试穿事件仅在首帧渲染确认后以稳定 event_id 上报（CREATED -> LOADING -> RENDERED -> REPORTED）；
- * - 轻量同机位对比面板（固定相机捕获真实 WebGL 截图 A/B + positionDigest / BBox 差值）；
- * - 真正还原公开只读三维分享场景（?share={share_id} 或 /share/{share_id}）。
+ * 衣序 2.2 Web 消费者真实自适应试衣控制器（双快照原子提交 + 分层冲突三态交互 + 公开只读分享）：
+ * - 维护 lastCommittedSnapshot 与 pendingRequest，整套准备与判定完成前绝不替换任何 3D 层；
+ * - 严格遵守依赖顺序：人体 -> (上衣 || 下装) -> 外套(携带 inner_adaptation_key + expected_inner_*)；
+ * - 内搭适配失败时中止整套并保留上一套，绝不当作未选内搭继续；
+ * - report 缺失 V2.2 字段或 layer_validation_status=unverified 时显式显示「叠穿尚未校验」；
+ * - keep_previous_and_prompt 时保留上一整套搭配、不增试穿计数，提供「换外套尺码 / 移除冲突外套 / 取消」；
+ * - 仅在首帧渲染确认后以稳定 event_id 上报试穿事件。
  */
 
 import { resolveRemoteAssetUrl, type ActiveCatalog, type SlotName } from "./catalog";
@@ -24,8 +22,10 @@ import {
   type BodyPreset,
   type FitEvaluateResult,
   type GarmentAdaptResponse,
+  type LayerConflictLevel,
   type MerchantProduct,
   type OutfitShareRecord,
+  type RecommendedClientAction,
 } from "./merchantApi";
 import type { StageDiagnostics } from "./viewer";
 
@@ -34,6 +34,8 @@ const SLOT_LABELS: Record<SlotName, string> = {
   bottom: "下装",
   outerwear: "外套",
 };
+
+const UNVERIFIED_TEXT = "叠穿尚未校验";
 
 export interface SlotAdaptState {
   status: "idle" | "adapting" | "ready" | "error";
@@ -48,17 +50,17 @@ export interface SlotAdaptState {
   error?: string;
 }
 
-export interface TryOnSnapshotMeta {
-  generation: number;
-  bodyId: string;
-  bodyLabel: string;
-  bodyUrl: string;
+interface CommittedSnapshot {
+  presetId: string;
+  bodyUrlOverride: string | null;
+  selection: Record<SlotName, string | null>;
   sizeBySlot: Record<SlotName, string>;
   adaptedUrlBySlot: Partial<Record<SlotName, string>>;
   adaptStateBySlot: Record<SlotName, SlotAdaptState>;
+  fitBySlot: Partial<Record<SlotName, FitEvaluateResult>>;
 }
 
-type TryOnEventState = "CREATED" | "LOADING" | "RENDERED" | "REPORTED" | "FAILED" | "CANCELLED" | "STALE";
+type TryOnEventState = "CREATED" | "LOADING" | "RENDERED" | "REPORTED" | "FAILED" | "CANCELLED" | "STALE" | "BLOCKED_CONFLICT";
 
 interface TryOnEventRecord {
   eventId: string;
@@ -75,9 +77,20 @@ interface CompareSnapshot {
   diag: StageDiagnostics;
 }
 
+interface PendingConflictPrompt {
+  level: LayerConflictLevel;
+  reasons: string[];
+  attemptedOuterSize: string;
+  recommendedOuterSize: string | null;
+  attemptedInnerSize: string;
+  attemptedOuterProductId: string;
+  previousSelection: Record<SlotName, string | null> | null;
+}
+
 export interface V2ConsumerBarDeps {
   getCatalog: () => ActiveCatalog | null;
   getSelection: () => Record<SlotName, string | null>;
+  restoreSelection?: (nextSel: Record<SlotName, string | null>) => void;
   applyAdaptedStage: (opts: {
     personId: string;
     personUrl: string;
@@ -100,6 +113,14 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
   const sizeChipsEl = document.getElementById("v2SizeChips") as HTMLElement | null;
   const adaptDetailEl = document.getElementById("v2AdaptDetail") as HTMLElement | null;
   const fitStatusEl = document.getElementById("v2FitStatus") as HTMLElement | null;
+  const conflictBarEl = document.getElementById("v2LayerConflictBar") as HTMLElement | null;
+  const conflictTitleEl = document.getElementById("v2LayerConflictTitle") as HTMLElement | null;
+  const conflictReasonsEl = document.getElementById("v2LayerConflictReasons") as HTMLElement | null;
+  const conflictActionsEl = document.getElementById("v2LayerConflictActions") as HTMLElement | null;
+  const upsizeOuterBtn = document.getElementById("v2ConflictUpsizeOuterBtn") as HTMLButtonElement | null;
+  const removeOuterBtn = document.getElementById("v2ConflictRemoveOuterBtn") as HTMLButtonElement | null;
+  const cancelConflictBtn = document.getElementById("v2ConflictCancelBtn") as HTMLButtonElement | null;
+
   const openBodyBtn = document.getElementById("v2OpenBodyGenBtn") as HTMLButtonElement | null;
   const shareBtn = document.getElementById("v2ShareOutfitBtn") as HTMLButtonElement | null;
   const cancelShareBtn = document.getElementById("v2CancelShareBtn") as HTMLButtonElement | null;
@@ -128,18 +149,21 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
   let activeBodyUrlOverride: string | null = null;
   let activeSlot: SlotName = "inner_top";
 
-  const sizeBySlot: Record<SlotName, string> = {
+  let sizeBySlot: Record<SlotName, string> = {
     inner_top: "M",
     bottom: "M",
     outerwear: "M",
   };
-  const fitBySlot: Partial<Record<SlotName, FitEvaluateResult>> = {};
-  const adaptStateBySlot: Record<SlotName, SlotAdaptState> = {
+  let fitBySlot: Partial<Record<SlotName, FitEvaluateResult>> = {};
+  let adaptStateBySlot: Record<SlotName, SlotAdaptState> = {
     inner_top: { status: "idle", size: "M", fitWarnings: [] },
     bottom: { status: "idle", size: "M", fitWarnings: [] },
     outerwear: { status: "idle", size: "M", fitWarnings: [] },
   };
-  const adaptedUrlBySlot: Partial<Record<SlotName, string>> = {};
+  let adaptedUrlBySlot: Partial<Record<SlotName, string>> = {};
+  let lastCommitted: CommittedSnapshot | null = null;
+  let activeConflict: PendingConflictPrompt | null = null;
+  let adaptingBusy = false;
 
   let generationSeq = 0;
   let activeAbort: AbortController | null = null;
@@ -148,17 +172,25 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
   let compareB: CompareSnapshot | null = null;
   const eventLedger = new Map<string, TryOnEventRecord>();
 
+  function cloneStates(src: Record<SlotName, SlotAdaptState>): Record<SlotName, SlotAdaptState> {
+    return {
+      inner_top: { ...src.inner_top, fitWarnings: [...src.inner_top.fitWarnings] },
+      bottom: { ...src.bottom, fitWarnings: [...src.bottom.fitWarnings] },
+      outerwear: { ...src.outerwear, fitWarnings: [...src.outerwear.fitWarnings] },
+    };
+  }
+
   function findProductForAsset(assetId: string | null): MerchantProduct | undefined {
     if (!assetId) return undefined;
     return products.find((p) => p.asset_id === assetId);
   }
 
-  function resolveBodyTarget(cat: ActiveCatalog): { bodyId: string; bodyUrl: string; isPreset: boolean } {
-    const preset = presets.find((p) => p.preset_id.toLowerCase() === activePresetId.toLowerCase());
-    if (activeBodyUrlOverride) {
+  function resolveBodyTarget(cat: ActiveCatalog, presetId = activePresetId, bodyOverride = activeBodyUrlOverride): { bodyId: string; bodyUrl: string; isPreset: boolean } {
+    const preset = presets.find((p) => p.preset_id.toLowerCase() === presetId.toLowerCase());
+    if (bodyOverride) {
       return {
-        bodyId: activePresetId,
-        bodyUrl: activeBodyUrlOverride,
+        bodyId: presetId,
+        bodyUrl: bodyOverride,
         isPreset: Boolean(preset && preset.preset_kind === "standard"),
       };
     }
@@ -174,6 +206,80 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       bodyUrl: cat.person.url,
       isPreset: false,
     };
+  }
+
+  function hideConflictBar(): void {
+    activeConflict = null;
+    if (!conflictBarEl) return;
+    conflictBarEl.hidden = true;
+    conflictBarEl.className = "v2-conflict-bar";
+    if (conflictActionsEl) conflictActionsEl.hidden = true;
+    if (conflictReasonsEl) conflictReasonsEl.innerHTML = "";
+    if (conflictTitleEl) conflictTitleEl.textContent = "";
+  }
+
+  function showConflictBar(opts: {
+    mode: "warning" | "incompatible" | "unverified";
+    title: string;
+    reasons: string[];
+    showActions?: boolean;
+    upsizeLabel?: string;
+  }): void {
+    if (!conflictBarEl || !conflictTitleEl || !conflictReasonsEl) return;
+    conflictBarEl.hidden = false;
+    conflictBarEl.className = `v2-conflict-bar${opts.mode === "incompatible" ? " is-incompatible" : opts.mode === "unverified" ? " is-unverified" : ""}`;
+    conflictTitleEl.textContent = opts.title;
+    conflictReasonsEl.innerHTML = "";
+    for (const r of opts.reasons) {
+      const li = document.createElement("li");
+      li.textContent = r;
+      conflictReasonsEl.appendChild(li);
+    }
+    if (conflictActionsEl) {
+      conflictActionsEl.hidden = !opts.showActions;
+    }
+    if (upsizeOuterBtn) {
+      if (opts.upsizeLabel) {
+        upsizeOuterBtn.hidden = false;
+        upsizeOuterBtn.textContent = opts.upsizeLabel;
+      } else {
+        upsizeOuterBtn.hidden = true;
+      }
+    }
+  }
+
+  function findNextLargerSize(prod: MerchantProduct | undefined, currentSize: string, preferred?: string | null): string | null {
+    const keys = Object.keys(prod?.size_chart || {}).map((k) => k.toUpperCase());
+    if (!keys.length) return null;
+    if (preferred && keys.includes(preferred.toUpperCase()) && preferred.toUpperCase() !== currentSize.toUpperCase()) {
+      return preferred.toUpperCase();
+    }
+    const order = ["XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL"];
+    const curIdx = order.indexOf(currentSize.toUpperCase());
+    if (curIdx >= 0) {
+      for (let i = curIdx + 1; i < order.length; i++) {
+        if (keys.includes(order[i])) return order[i];
+      }
+    }
+    const fallbackIdx = keys.indexOf(currentSize.toUpperCase());
+    return fallbackIdx >= 0 && fallbackIdx + 1 < keys.length ? keys[fallbackIdx + 1] : null;
+  }
+
+  function restoreFromCommitted(reasonMsg?: string): void {
+    if (!lastCommitted) {
+      if (reasonMsg) deps.onToast(reasonMsg);
+      return;
+    }
+    activePresetId = lastCommitted.presetId;
+    activeBodyUrlOverride = lastCommitted.bodyUrlOverride;
+    sizeBySlot = { ...lastCommitted.sizeBySlot };
+    adaptedUrlBySlot = { ...lastCommitted.adaptedUrlBySlot };
+    adaptStateBySlot = cloneStates(lastCommitted.adaptStateBySlot);
+    fitBySlot = { ...lastCommitted.fitBySlot };
+    deps.restoreSelection?.({ ...lastCommitted.selection });
+    renderPresets();
+    renderSlotControls();
+    if (reasonMsg) deps.onToast(reasonMsg);
   }
 
   function renderPresets(): void {
@@ -200,13 +306,14 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       btn.disabled = !item.available;
       btn.addEventListener("click", () => {
         if (activePresetId.toLowerCase() === item.id.toLowerCase()) return;
-        activePresetId = item.id;
-        activeBodyUrlOverride = null;
-        renderPresets();
+        const nextPreset = item.id;
         const cat = deps.getCatalog();
         if (cat && cat.source === "remote") {
-          void scheduleAdaptation("body-switch");
+          void scheduleAdaptation("body-switch", undefined, { presetId: nextPreset, bodyUrlOverride: null });
         } else {
+          activePresetId = nextPreset;
+          activeBodyUrlOverride = null;
+          renderPresets();
           deps.onToast("当前处于离线静态预览模式，连接远端服务后可真实切换体型人台");
         }
       });
@@ -252,10 +359,9 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         btn.textContent = isRec ? `${upper}·荐` : upper;
         btn.disabled = !assetId || !prod || !isRemote;
         btn.addEventListener("click", () => {
-          if (sizeBySlot[activeSlot] === upper && st.status === "ready") return;
-          sizeBySlot[activeSlot] = upper;
-          renderSlotControls();
-          void scheduleAdaptation("size-switch", activeSlot);
+          if (sizeBySlot[activeSlot] === upper && st.status === "ready" && !activeConflict) return;
+          const nextSizes = { ...sizeBySlot, [activeSlot]: upper };
+          void scheduleAdaptation("size-switch", activeSlot, { sizeBySlot: nextSizes });
         });
         sizeChipsEl.appendChild(btn);
       }
@@ -264,10 +370,10 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         note.className = "muted-note";
         note.textContent = "离线静态预览：连接远端服务后可实时生成尺码网格";
         sizeChipsEl.appendChild(note);
-      } else if (st.status === "adapting") {
+      } else if (adaptingBusy) {
         const note = document.createElement("span");
         note.className = "muted-note";
-        note.textContent = `正在适配 ${sizeBySlot[activeSlot]} 码…`;
+        note.textContent = "正在整套校验与适配…";
         sizeChipsEl.appendChild(note);
       }
     }
@@ -320,14 +426,14 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     }
   }
 
-  function createOrUpdateTryOnEvent(productId: string, slot: SlotName, gen: number): TryOnEventRecord {
-    const key = `${productId}|${activePresetId}|${slot}`;
+  function createOrUpdateTryOnEvent(productId: string, bodyId: string, slot: SlotName, gen: number): TryOnEventRecord {
+    const key = `${productId}|${bodyId}|${slot}`;
     const existing = eventLedger.get(key);
     if (existing && (existing.state === "REPORTED" || existing.state === "LOADING")) {
       return existing;
     }
     const rec: TryOnEventRecord = {
-      eventId: `web-${productId}-${activePresetId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      eventId: `web-${productId}-${bodyId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       productId,
       slot,
       generation: gen,
@@ -345,21 +451,59 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return;
     }
     for (const ev of touchedEvents) {
-      if (ev.state === "REPORTED") continue;
+      if (ev.state === "REPORTED" || ev.state === "BLOCKED_CONFLICT" || ev.state === "CANCELLED" || ev.state === "FAILED") {
+        continue;
+      }
       ev.state = "RENDERED";
       try {
         await recordProductTryOn(cat, ev.productId, ev.eventId);
         ev.state = "REPORTED";
       } catch {
-        // 保持同一 eventId 允许后续重试幂等上报
         ev.state = "FAILED";
       }
     }
   }
 
+  function resolveLayeredDecision(outerResp: GarmentAdaptResponse | null, hasInner: boolean): {
+    action: RecommendedClientAction;
+    level: LayerConflictLevel;
+    reasons: string[];
+    isUnverified: boolean;
+  } {
+    if (!outerResp || !hasInner) {
+      return { action: "render", level: "none", reasons: [], isUnverified: false };
+    }
+    const rep = outerResp.report;
+    const rawAction = rep?.recommended_client_action ?? outerResp.recommended_client_action;
+    const rawLevel = rep?.layer_conflict_level ?? outerResp.layer_conflict_level;
+    const reasons = rep?.layer_conflict_reasons ?? outerResp.layer_conflict_reasons ?? [];
+    const valStatus = rep?.layer_validation_status ?? outerResp.layer_validation_status;
+
+    if (!rawAction || !rawLevel || rawLevel === "unverified" || valStatus === "unverified") {
+      return {
+        action: "render_with_warning",
+        level: "unverified",
+        reasons: reasons.length ? reasons : [`${UNVERIFIED_TEXT}（服务端未返回完整叠穿判定字段）`],
+        isUnverified: true,
+      };
+    }
+    return {
+      action: rawAction,
+      level: rawLevel,
+      reasons,
+      isUnverified: false,
+    };
+  }
+
   async function scheduleAdaptation(
     reason: "body-switch" | "size-switch" | "selection-change" | "retry" | "initial",
     focusSlot?: SlotName,
+    overrides?: {
+      presetId?: string;
+      bodyUrlOverride?: string | null;
+      sizeBySlot?: Record<SlotName, string>;
+      selection?: Record<SlotName, string | null>;
+    },
   ): Promise<void> {
     const cat = deps.getCatalog();
     if (!cat || cat.source !== "remote") {
@@ -372,52 +516,41 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     const controller = new AbortController();
     activeAbort = controller;
 
-    const sel = deps.getSelection();
-    const snapshotSizes: Record<SlotName, string> = { ...sizeBySlot };
-    const { bodyId, bodyUrl } = resolveBodyTarget(cat);
+    // 全部基于局部 staged 快照运行，判定通过并渲染确认前绝不改动已提交状态
+    const targetPresetId = overrides?.presetId ?? activePresetId;
+    const targetBodyOverride = overrides?.bodyUrlOverride !== undefined ? overrides.bodyUrlOverride : activeBodyUrlOverride;
+    const sel: Record<SlotName, string | null> = overrides?.selection ? { ...overrides.selection } : { ...deps.getSelection() };
+    const stagedSizes: Record<SlotName, string> = overrides?.sizeBySlot ? { ...overrides.sizeBySlot } : { ...sizeBySlot };
+    const { bodyId, bodyUrl } = resolveBodyTarget(cat, targetPresetId, targetBodyOverride);
     const isPresetBody = bodyId.toLowerCase().startsWith("preset-");
-    const touchedEvents: TryOnEventRecord[] = [];
 
-    const slotsToProcess: SlotName[] = ["inner_top", "bottom", "outerwear"];
-    for (const s of slotsToProcess) {
-      const prod = findProductForAsset(sel[s]);
-      if (!prod) {
-        delete adaptedUrlBySlot[s];
-        adaptStateBySlot[s] = { status: "idle", size: snapshotSizes[s], fitWarnings: [] };
-        delete fitBySlot[s];
-      } else {
-        adaptStateBySlot[s] = {
-          ...adaptStateBySlot[s],
-          status: "adapting",
-          size: snapshotSizes[s],
-          productId: prod.product_id,
-          error: undefined,
-        };
-      }
-    }
+    const stagedUrls: Partial<Record<SlotName, string>> = {};
+    const stagedFits: Partial<Record<SlotName, FitEvaluateResult>> = {};
+    const stagedStates: Record<SlotName, SlotAdaptState> = cloneStates(adaptStateBySlot);
+    const touchedEvents: TryOnEventRecord[] = [];
+    let outerRespRef: GarmentAdaptResponse | null = null;
+    let innerMetaForOuter: { key: string; productId: string; size: string } | null = null;
+
+    adaptingBusy = true;
     renderSlotControls();
 
-    // 1. 并行评估推荐尺码 + 适配独立基础层 (inner_top || bottom)
-    const runSlotAdapt = async (slot: SlotName, innerAdaptKey?: string): Promise<string | undefined> => {
+    const runSlotAdapt = async (slot: SlotName): Promise<{ ok: boolean; resp?: GarmentAdaptResponse; size?: string; productId?: string; errMsg?: string }> => {
       const prod = findProductForAsset(sel[slot]);
-      if (!prod) return undefined;
+      if (!prod) {
+        stagedStates[slot] = { status: "idle", size: stagedSizes[slot], fitWarnings: [] };
+        return { ok: true };
+      }
 
-      const ev = createOrUpdateTryOnEvent(prod.product_id, slot, gen);
+      const ev = createOrUpdateTryOnEvent(prod.product_id, bodyId, slot, gen);
       ev.state = "LOADING";
       touchedEvents.push(ev);
 
       try {
-        const fitReq = evaluateProductFit(
-          cat,
-          { product_id: prod.product_id, preset_id: bodyId },
-        ).catch(() => null);
-
-        const targetSize = snapshotSizes[slot];
+        const fitReq = evaluateProductFit(cat, { product_id: prod.product_id, preset_id: bodyId }).catch(() => null);
         const availableSizes = Object.keys(prod.size_chart || {}).map((k) => k.toUpperCase());
-        const resolvedSize = availableSizes.includes(targetSize.toUpperCase())
-          ? targetSize.toUpperCase()
-          : (availableSizes[0] || "M");
-        sizeBySlot[slot] = resolvedSize;
+        const requested = stagedSizes[slot].toUpperCase();
+        const resolvedSize = availableSizes.includes(requested) ? requested : (availableSizes[0] || "M");
+        stagedSizes[slot] = resolvedSize;
 
         const adaptResp = await adaptGarmentForBody(
           cat,
@@ -425,19 +558,25 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
             product_id: prod.product_id,
             size: resolvedSize,
             ...(isPresetBody ? { preset_id: bodyId } : { person_id: bodyId }),
-            ...(slot === "outerwear" && innerAdaptKey ? { inner_adaptation_key: innerAdaptKey } : {}),
+            ...(slot === "outerwear" && innerMetaForOuter
+              ? {
+                  inner_adaptation_key: innerMetaForOuter.key,
+                  expected_inner_product_id: innerMetaForOuter.productId,
+                  expected_inner_size: innerMetaForOuter.size,
+                }
+              : {}),
           },
           controller.signal,
         );
         const fit = await fitReq;
         if (controller.signal.aborted || gen !== generationSeq) {
           ev.state = "STALE";
-          return undefined;
+          return { ok: false, errMsg: "aborted" };
         }
-        if (fit) fitBySlot[slot] = fit;
+        if (fit) stagedFits[slot] = fit;
         const fullUrl = resolveRemoteAssetUrl(cat.baseUrl, adaptResp.adapted_asset_url);
-        adaptedUrlBySlot[slot] = fullUrl;
-        adaptStateBySlot[slot] = {
+        stagedUrls[slot] = fullUrl;
+        stagedStates[slot] = {
           status: "ready",
           size: resolvedSize,
           productId: prod.product_id,
@@ -448,51 +587,160 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
           confidenceLevel: adaptResp.confidence_level,
           fitWarnings: adaptResp.fit_warnings || [],
         };
-        return adaptResp.cache_key;
+        return { ok: true, resp: adaptResp, size: resolvedSize, productId: prod.product_id };
       } catch (err) {
         if (controller.signal.aborted || gen !== generationSeq) {
           ev.state = "CANCELLED";
-          return undefined;
+          return { ok: false, errMsg: "aborted" };
         }
         ev.state = "FAILED";
-        adaptStateBySlot[slot] = {
-          ...adaptStateBySlot[slot],
-          status: "error",
-          error: err instanceof Error ? err.message : "适配请求失败",
-        };
-        return undefined;
+        const msg = err instanceof Error ? err.message : "适配请求失败";
+        stagedStates[slot] = { ...stagedStates[slot], status: "error", size: stagedSizes[slot], error: msg };
+        return { ok: false, errMsg: msg };
       }
     };
 
-    const [innerKey] = await Promise.all([
-      runSlotAdapt("inner_top"),
-      runSlotAdapt("bottom"),
-    ]);
+    try {
+      // 1) 并行准备基础层（inner_top || bottom）
+      const [innerRes, bottomRes] = await Promise.all([
+        runSlotAdapt("inner_top"),
+        runSlotAdapt("bottom"),
+      ]);
+      if (controller.signal.aborted || gen !== generationSeq) return;
 
-    if (controller.signal.aborted || gen !== generationSeq) return;
+      // 关键红线：内搭已选但失败 -> 整套中止并保持上一套，绝不当作未选内搭继续适配外套
+      if (sel.inner_top && findProductForAsset(sel.inner_top) && !innerRes.ok) {
+        adaptingBusy = false;
+        restoreFromCommitted(`内搭适配失败（${innerRes.errMsg || "网络异常"}），已保留原搭配`);
+        return;
+      }
+      if (sel.bottom && findProductForAsset(sel.bottom) && !bottomRes.ok) {
+        adaptingBusy = false;
+        restoreFromCommitted(`下装适配失败（${bottomRes.errMsg || "网络异常"}），已保留原搭配`);
+        return;
+      }
 
-    // 2. 外套严格等待内层适配完成，并携带 inner_adaptation_key
-    await runSlotAdapt("outerwear", innerKey);
-    if (controller.signal.aborted || gen !== generationSeq) return;
+      if (innerRes.resp && innerRes.productId && innerRes.size) {
+        innerMetaForOuter = {
+          key: innerRes.resp.cache_key,
+          productId: innerRes.productId,
+          size: innerRes.size,
+        };
+      }
 
-    renderSlotControls();
+      // 2) 外套严格携带已校验内搭元数据
+      const outerRes = await runSlotAdapt("outerwear");
+      if (controller.signal.aborted || gen !== generationSeq) return;
+      if (sel.outerwear && findProductForAsset(sel.outerwear) && !outerRes.ok) {
+        adaptingBusy = false;
+        restoreFromCommitted(`外套适配失败（${outerRes.errMsg || "网络异常"}），已保留原搭配`);
+        return;
+      }
+      outerRespRef = outerRes.resp || null;
 
-    // 3. 原子提交 Three.js 场景并等待首帧渲染确认
-    const renderedOk = await deps.applyAdaptedStage({
-      personId: bodyId,
-      personUrl: bodyUrl,
-      personIsCustom: bodyId !== cat.personId && !isPresetBody,
-      adaptedUrlBySlot: { ...adaptedUrlBySlot },
-      generation: gen,
-    });
+      // 3) 整套判定（render / render_with_warning / keep_previous_and_prompt / unverified）
+      const decision = resolveLayeredDecision(outerRespRef, Boolean(innerMetaForOuter));
+      if (decision.action === "keep_previous_and_prompt") {
+        for (const ev of touchedEvents) {
+          if (ev.state !== "REPORTED") ev.state = "BLOCKED_CONFLICT";
+        }
+        adaptingBusy = false;
+        const outerProd = findProductForAsset(sel.outerwear);
+        const recSize = findNextLargerSize(outerProd, stagedSizes.outerwear, outerRespRef?.report?.recommended_alternative);
+        activeConflict = {
+          level: decision.level,
+          reasons: decision.reasons.length ? decision.reasons : ["外套与内搭存在严重物理冲突"],
+          attemptedOuterSize: stagedSizes.outerwear,
+          recommendedOuterSize: recSize,
+          attemptedInnerSize: stagedSizes.inner_top,
+          attemptedOuterProductId: outerProd?.product_id || "",
+          previousSelection: lastCommitted ? { ...lastCommitted.selection } : null,
+        };
+        // 回滚至上一整套成功展示（若无上一套则保留人台并提示未成功穿上）
+        if (lastCommitted) {
+          restoreFromCommitted();
+        } else {
+          renderPresets();
+          renderSlotControls();
+        }
+        showConflictBar({
+          mode: "incompatible",
+          title: lastCommitted
+            ? "叠穿冲突，已保留上一套搭配"
+            : "叠穿冲突，未穿上冲突外套（当前保留人台）",
+          reasons: activeConflict.reasons,
+          showActions: true,
+          upsizeLabel: recSize ? `换外套 ${recSize} 码重试` : undefined,
+        });
+        // 将尝试的新内搭尺码挂在冲突对象上，供用户点击“换外套尺码”时一起应用
+        (activeConflict as PendingConflictPrompt & { stagedSelection: Record<SlotName, string | null>; stagedSizes: Record<SlotName, string> }).stagedSelection = { ...sel };
+        (activeConflict as PendingConflictPrompt & { stagedSizes: Record<SlotName, string> }).stagedSizes = { ...stagedSizes };
+        return;
+      }
 
-    if (gen !== generationSeq) return;
-    if (renderedOk) {
+      // 4) 判定允许展示：原子提交 Three.js 场景并等待首帧渲染确认
+      const renderedOk = await deps.applyAdaptedStage({
+        personId: bodyId,
+        personUrl: bodyUrl,
+        personIsCustom: bodyId !== cat.personId && !isPresetBody,
+        adaptedUrlBySlot: { ...stagedUrls },
+        generation: gen,
+      });
+      if (gen !== generationSeq) return;
+      adaptingBusy = false;
+
+      if (!renderedOk) {
+        restoreFromCommitted("三维场景渲染未完成，已保留上一套搭配");
+        return;
+      }
+
+      // 仅在渲染确认成功后提交新状态并上报事件
+      activePresetId = targetPresetId;
+      activeBodyUrlOverride = targetBodyOverride;
+      sizeBySlot = { ...stagedSizes };
+      adaptedUrlBySlot = { ...stagedUrls };
+      adaptStateBySlot = cloneStates(stagedStates);
+      fitBySlot = { ...stagedFits };
+      lastCommitted = {
+        presetId: activePresetId,
+        bodyUrlOverride: activeBodyUrlOverride,
+        selection: { ...sel },
+        sizeBySlot: { ...sizeBySlot },
+        adaptedUrlBySlot: { ...adaptedUrlBySlot },
+        adaptStateBySlot: cloneStates(adaptStateBySlot),
+        fitBySlot: { ...fitBySlot },
+      };
+
+      renderPresets();
+      renderSlotControls();
+
+      if (decision.isUnverified) {
+        showConflictBar({
+          mode: "unverified",
+          title: UNVERIFIED_TEXT,
+          reasons: decision.reasons,
+          showActions: false,
+        });
+      } else if (decision.action === "render_with_warning") {
+        showConflictBar({
+          mode: "warning",
+          title: "已穿上新搭配（存在偏紧或局部贴合提醒）",
+          reasons: decision.reasons,
+          showActions: false,
+        });
+      } else {
+        hideConflictBar();
+      }
+
       await reportRenderedEvents(cat, gen, touchedEvents);
       if (reason === "size-switch" && focusSlot) {
         deps.onToast(`已更新${SLOT_LABELS[focusSlot]}为 ${sizeBySlot[focusSlot]} 码真实三维网格`);
       } else if (reason === "body-switch") {
         deps.onToast(`已切换人台至 ${bodyId} 并完成已穿衣物重适配`);
+      }
+    } finally {
+      if (gen === generationSeq) {
+        adaptingBusy = false;
       }
     }
   }
@@ -502,17 +750,31 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     if (!compareA && !compareB) {
       compareBox.hidden = true;
       if (compareClearBtn) compareClearBtn.hidden = true;
+      if (compareImgA) {
+        compareImgA.removeAttribute("src");
+        compareImgA.hidden = true;
+      }
+      if (compareImgB) {
+        compareImgB.removeAttribute("src");
+        compareImgB.hidden = true;
+      }
       return;
     }
     compareBox.hidden = false;
     if (compareClearBtn) compareClearBtn.hidden = false;
     if (compareA && compareImgA && compareMetaA) {
       compareImgA.src = compareA.imgDataUrl;
+      compareImgA.hidden = false;
       compareMetaA.textContent = compareA.label;
     }
     if (compareB && compareImgB && compareMetaB) {
       compareImgB.src = compareB.imgDataUrl;
+      compareImgB.hidden = false;
       compareMetaB.textContent = compareB.label;
+    } else if (compareImgB && compareMetaB) {
+      compareImgB.removeAttribute("src");
+      compareImgB.hidden = true;
+      compareMetaB.textContent = "等待捕获对比 B";
     }
     if (compareA && compareB && compareDelta) {
       const sel = deps.getSelection();
@@ -562,14 +824,18 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     if (!bar) return;
     activePresetId = cat.personId || "person-001";
     activeBodyUrlOverride = null;
+    lastCommitted = null;
+    hideConflictBar();
     renderPresets();
     if (cat.source !== "remote") {
       products = [];
-      for (const s of ["inner_top", "bottom", "outerwear"] as SlotName[]) {
-        delete adaptedUrlBySlot[s];
-        delete fitBySlot[s];
-        adaptStateBySlot[s] = { status: "idle", size: sizeBySlot[s], fitWarnings: [] };
-      }
+      adaptedUrlBySlot = {};
+      fitBySlot = {};
+      adaptStateBySlot = {
+        inner_top: { status: "idle", size: sizeBySlot.inner_top, fitWarnings: [] },
+        bottom: { status: "idle", size: sizeBySlot.bottom, fitWarnings: [] },
+        outerwear: { status: "idle", size: sizeBySlot.outerwear, fitWarnings: [] },
+      };
       renderSlotControls();
       return;
     }
@@ -594,7 +860,11 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       const m = /^\/share\/([A-Za-z0-9_-]+)/.exec(window.location.pathname);
       if (m) shareId = m[1];
     }
-    if (!shareId) return false;
+    if (!shareId) {
+      document.getElementById("app")?.classList.remove("is-share-readonly");
+      return false;
+    }
+    document.getElementById("app")?.classList.add("is-share-readonly");
     const cat = deps.getCatalog();
     const baseUrl = cat?.baseUrl || "/api";
     if (shareBannerEl) {
@@ -606,7 +876,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       const count = rec.garments?.length ?? rec.garment_ids?.length ?? 0;
       await deps.applyShareScene(rec, baseUrl);
       if (shareBannerEl) {
-        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 已隐藏私人人台与身体测量数据）`;
+        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 使用公共标准人台预览，已隐藏私人人台与身体测量数据）`;
       }
       if (shareHintEl) {
         shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣）`;
@@ -624,6 +894,41 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return true;
     }
   }
+
+  // 冲突处理三按钮事件
+  upsizeOuterBtn?.addEventListener("click", () => {
+    if (!activeConflict || !activeConflict.recommendedOuterSize) return;
+    const ext = activeConflict as PendingConflictPrompt & {
+      stagedSelection?: Record<SlotName, string | null>;
+      stagedSizes?: Record<SlotName, string>;
+    };
+    const nextSel = ext.stagedSelection ? { ...ext.stagedSelection } : { ...deps.getSelection() };
+    const nextSizes: Record<SlotName, string> = ext.stagedSizes
+      ? { ...ext.stagedSizes, outerwear: activeConflict.recommendedOuterSize }
+      : { ...sizeBySlot, outerwear: activeConflict.recommendedOuterSize };
+    hideConflictBar();
+    deps.restoreSelection?.(nextSel);
+    void scheduleAdaptation("size-switch", "outerwear", { selection: nextSel, sizeBySlot: nextSizes });
+  });
+
+  removeOuterBtn?.addEventListener("click", () => {
+    const ext = activeConflict as (PendingConflictPrompt & {
+      stagedSelection?: Record<SlotName, string | null>;
+      stagedSizes?: Record<SlotName, string>;
+    }) | null;
+    const nextSel: Record<SlotName, string | null> = ext?.stagedSelection
+      ? { ...ext.stagedSelection, outerwear: null }
+      : { ...deps.getSelection(), outerwear: null };
+    const nextSizes: Record<SlotName, string> = ext?.stagedSizes ? { ...ext.stagedSizes } : { ...sizeBySlot };
+    hideConflictBar();
+    deps.restoreSelection?.(nextSel);
+    void scheduleAdaptation("selection-change", "inner_top", { selection: nextSel, sizeBySlot: nextSizes });
+  });
+
+  cancelConflictBtn?.addEventListener("click", () => {
+    hideConflictBar();
+    restoreFromCommitted("已取消本次修改，保留上一套搭配");
+  });
 
   // 槽位切换事件
   document.querySelectorAll<HTMLButtonElement>("[data-v2-slot]").forEach((btn) => {
@@ -702,12 +1007,12 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         register_preset: true,
       });
       dialog?.close();
-      activePresetId = res.person_id;
-      activeBodyUrlOverride = resolveRemoteAssetUrl(cat.baseUrl, res.asset_url);
-      // 刷新预设列表但保持当前商品目录不丢失
+      const nextUrl = resolveRemoteAssetUrl(cat.baseUrl, res.asset_url);
       presets = await fetchBodyPresets(cat.baseUrl, cat.token).catch(() => presets);
-      renderPresets();
-      await scheduleAdaptation("body-switch");
+      await scheduleAdaptation("body-switch", undefined, {
+        presetId: res.person_id,
+        bodyUrlOverride: nextUrl,
+      });
       deps.onToast(`已生成并切换专属人台 ${res.person_id}（${res.generation_engine}）`);
     } catch (err) {
       if (errEl) {
@@ -776,12 +1081,24 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     inspectShareFromUrl,
     getActiveAdaptedUrls,
     getActiveBodyOverride,
+    getEventStats: () => {
+      const vals = [...eventLedger.values()];
+      return {
+        reported: vals.filter((v) => v.state === "REPORTED").length,
+        blocked: vals.filter((v) => v.state === "BLOCKED_CONFLICT").length,
+        failed: vals.filter((v) => v.state === "FAILED").length,
+        stale: vals.filter((v) => v.state === "STALE").length,
+      };
+    },
     getState: () => ({
       activePresetId,
       activeSlot,
       sizeBySlot: { ...sizeBySlot },
-      adaptStateBySlot: { ...adaptStateBySlot },
+      adaptStateBySlot: cloneStates(adaptStateBySlot),
       adaptedUrlBySlot: { ...adaptedUrlBySlot },
+      conflict: activeConflict ? { level: activeConflict.level, reasons: [...activeConflict.reasons] } : null,
+      committedPresetId: lastCommitted?.presetId ?? null,
+      committedSizes: lastCommitted ? { ...lastCommitted.sizeBySlot } : null,
     }),
   };
 }

@@ -948,7 +948,10 @@ def create_app(
         return bool(expires_at and expires_at <= now_utc)
 
     @app.post("/v1/share/outfits", dependencies=[Depends(require_auth)])
-    def create_outfit_share_endpoint(body: OutfitShareCreateRequest):
+    def create_outfit_share_endpoint(
+        body: OutfitShareCreateRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         pid = _check_safe_id(body.person_id, "person_id")
         ver_id = _check_safe_id(body.catalog_version, "catalog_version")
         conn = db.connect(db_location)
@@ -977,6 +980,7 @@ def create_app(
             )
             weather_meta = dict(body.weather_context) if isinstance(body.weather_context, dict) else {}
             weather_meta["_share_body_mode"] = share_body_mode
+            weather_meta["_owner_principal_id"] = principal.principal_id
             share = db.create_outfit_share(
                 conn,
                 share_id=share_id,
@@ -1002,10 +1006,21 @@ def create_app(
             conn.close()
 
     @app.delete("/v1/share/{share_id}", dependencies=[Depends(require_auth)])
-    def delete_outfit_share_endpoint(share_id: str):
+    def delete_outfit_share_endpoint(
+        share_id: str,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         sid = _check_safe_id(share_id, "share_id")
         conn = db.connect(db_location)
         try:
+            existing = db.get_outfit_share(conn, sid)
+            if existing is None:
+                raise HTTPException(404, f"分享链接不存在：{sid}")
+            if principal.auth_mode == "principal_token_map" and principal.role != "admin":
+                meta = existing.get("weather_context") or {}
+                owner_id = meta.get("_owner_principal_id") if isinstance(meta, dict) else None
+                if owner_id != principal.principal_id:
+                    raise HTTPException(403, "无权撤销他人的分享链接")
             deleted = db.delete_outfit_share(conn, sid)
             if not deleted:
                 raise HTTPException(404, f"分享链接不存在：{sid}")
@@ -1027,10 +1042,21 @@ def create_app(
                 for r in db.get_assets(conn, share["person_id"], share["catalog_version"])
                 if r["asset_type"] == "garment"
             }
+            prod_rows = conn.execute(
+                "SELECT asset_id, listing_status FROM merchant_products "
+                "WHERE person_id=? AND catalog_version=?",
+                (share["person_id"], share["catalog_version"]),
+            ).fetchall()
+            prod_status_by_asset = {str(r["asset_id"]): str(r["listing_status"]) for r in prod_rows}
             garments = []
+            unavailable_garments = []
             for gid in share["garment_ids"]:
                 row = rows.get(gid)
                 if row is None:
+                    unavailable_garments.append({"asset_id": gid, "reason": "资产已移除"})
+                    continue
+                if gid in prod_status_by_asset and prod_status_by_asset[gid] != "published":
+                    unavailable_garments.append({"asset_id": gid, "reason": "商品已下架"})
                     continue
                 garments.append(
                     {
@@ -1044,6 +1070,9 @@ def create_app(
                         "sha256": row["sha256"],
                     }
                 )
+            raw_weather = share["weather_context"] if isinstance(share["weather_context"], dict) else {}
+            share_body_mode = raw_weather.get("_share_body_mode")
+            public_weather = {k: v for k, v in raw_weather.items() if not str(k).startswith("_")}
             public_preset_file = _resolve_preset_glb("preset-m") or _resolve_preset_glb("preset-s") or _resolve_preset_glb("preset-l")
             public_body = (
                 {
@@ -1058,9 +1087,11 @@ def create_app(
                 "share_id": sid,
                 "title": share["title"],
                 "reason": share["reason"],
-                "weather_context": share["weather_context"],
+                "share_body_mode": share_body_mode or "public_preset",
+                "weather_context": public_weather or None,
                 "public_body": public_body,
                 "garments": garments,
+                "unavailable_garments": unavailable_garments,
                 "created_at": share["created_at"],
                 "expires_at": share["expires_at"],
             }
@@ -1450,10 +1481,21 @@ def create_app(
             conn.close()
 
     @app.get("/v1/merchant/overview", dependencies=[Depends(require_auth)])
-    def merchant_overview(merchant_id: str | None = Query(default=None, min_length=1)):
+    def merchant_overview(
+        merchant_id: str | None = Query(default=None, min_length=1),
+        principal: PrincipalContext = Depends(require_auth),
+    ):
+        scoped_merchant_id = merchant_id
+        if principal.auth_mode == "principal_token_map":
+            if principal.role == "consumer":
+                raise HTTPException(403, "消费者身份无权查看商家统计")
+            if principal.role == "merchant":
+                if merchant_id is not None and merchant_id != principal.merchant_id:
+                    raise HTTPException(403, "无权查看其他店铺统计")
+                scoped_merchant_id = principal.merchant_id
         conn = db.connect(db_location)
         try:
-            overview = db.get_merchant_overview(conn, merchant_id=merchant_id)
+            overview = db.get_merchant_overview(conn, merchant_id=scoped_merchant_id)
             jobs = recon_manager.list_jobs(limit=100)
             pending_jobs = sum(1 for j in jobs if j.get("status") in ("queued", "running"))
             overview["pending_recon_jobs"] = pending_jobs

@@ -459,9 +459,14 @@ export interface GarmentAdaptRequest {
   person_id?: string;
   inner_asset_id?: string;
   inner_adaptation_key?: string;
+  expected_inner_product_id?: string;
+  expected_inner_size?: string;
   reference_size?: string;
   adaptation_config?: Record<string, unknown>;
 }
+
+export type LayerConflictLevel = "none" | "warning" | "incompatible" | "unverified";
+export type RecommendedClientAction = "render" | "render_with_warning" | "keep_previous_and_prompt";
 
 export interface GarmentAdaptReport {
   algo_version?: string;
@@ -478,6 +483,12 @@ export interface GarmentAdaptReport {
   collision_after?: Record<string, number | string>;
   collision_final?: Record<string, number | string>;
   quality?: Record<string, unknown>;
+  layer_metrics?: Record<string, number>;
+  layer_conflict_level?: LayerConflictLevel;
+  layer_conflict_reasons?: string[];
+  recommended_client_action?: RecommendedClientAction;
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
+  vertical_anchor_shift_mm?: number;
   disclaimer?: string;
 }
 
@@ -490,6 +501,10 @@ export interface GarmentAdaptResponse {
   body_digest?: string;
   confidence_level: "high" | "medium" | "low";
   fit_warnings: string[];
+  layer_conflict_level?: LayerConflictLevel;
+  recommended_client_action?: RecommendedClientAction;
+  layer_conflict_reasons?: string[];
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
   disclaimer: string;
   report?: GarmentAdaptReport;
 }

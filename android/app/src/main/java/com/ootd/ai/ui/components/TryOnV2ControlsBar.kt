@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ootd.ai.data.GenerateBodyRequest
 import com.ootd.ai.data.StoreParser
+import com.ootd.ai.ui.LayeredConflictPromptState
 import com.ootd.ai.ui.SlotAdaptStatus
 import com.ootd.ai.ui.SlotAdaptationState
 import com.ootd.ai.ui.theme.OotdAccentIndigo
@@ -61,7 +62,11 @@ fun TryOnV2ControlsBar(
     activeSlotLabel: String = "上衣",
     availableSizes: List<String> = listOf("S", "M", "L", "XL"),
     slotAdaptState: SlotAdaptationState? = null,
-    onRetryAdapt: (() -> Unit)? = null
+    onRetryAdapt: (() -> Unit)? = null,
+    conflictPrompt: LayeredConflictPromptState? = null,
+    onConflictUpsizeOuter: ((String) -> Unit)? = null,
+    onConflictRemoveOuter: (() -> Unit)? = null,
+    onConflictCancel: (() -> Unit)? = null
 ) {
     var showBodyDialog by remember { mutableStateOf(false) }
     var expandDetails by remember { mutableStateOf(false) }
@@ -210,6 +215,54 @@ fun TryOnV2ControlsBar(
                             fontSize = 10.sp,
                             color = OotdInkMuted
                         )
+                    }
+                }
+            }
+        }
+
+        if (conflictPrompt != null) {
+            val isBlocking = conflictPrompt.isBlocking
+            val isUnverified = conflictPrompt.level == "unverified"
+            val bg = when {
+                isBlocking -> Color(0xFFFEF2F2)
+                isUnverified -> Color(0xFFF8FAFC)
+                else -> Color(0xFFFFFBEB)
+            }
+            val bd = when {
+                isBlocking -> Color(0xFFDC2626)
+                isUnverified -> Color(0xFF64748B)
+                else -> Color(0xFFD97706)
+            }
+            val fg = when {
+                isBlocking -> Color(0xFF7F1D1D)
+                isUnverified -> Color(0xFF334155)
+                else -> Color(0xFF78350F)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bg)
+                    .border(1.dp, bd, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(text = conflictPrompt.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                conflictPrompt.reasons.forEach { reason ->
+                    Text(text = "• $reason", fontSize = 10.sp, color = fg)
+                }
+                if (isBlocking) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val recSz = conflictPrompt.recommendedOuterSize
+                        if (!recSz.isNullOrBlank() && onConflictUpsizeOuter != null) {
+                            CapsuleChip(label = "换外套 $recSz 码", active = false, accent = true, onClick = { onConflictUpsizeOuter(recSz) })
+                        }
+                        if (onConflictRemoveOuter != null) {
+                            CapsuleChip(label = "移除冲突外套", active = false, onClick = onConflictRemoveOuter)
+                        }
+                        if (onConflictCancel != null) {
+                            CapsuleChip(label = "取消", active = false, onClick = onConflictCancel)
+                        }
                     }
                 }
             }

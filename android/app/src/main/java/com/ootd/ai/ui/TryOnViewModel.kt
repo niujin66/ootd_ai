@@ -35,7 +35,34 @@ data class SlotAdaptationState(
     val fitWarnings: List<String> = emptyList(),
     val recommendedAlternative: String? = null,
     val outerClipRate: Double? = null,
+    val algoVersion: String? = null,
+    val layerConflictLevel: String? = null,
+    val recommendedClientAction: String? = null,
+    val layerConflictReasons: List<String> = emptyList(),
+    val layerValidationStatus: String? = null,
     val errorMessage: String? = null
+)
+
+data class CommittedTryOnSnapshot(
+    val presetId: String,
+    val bodyLocalPathOverride: String?,
+    val bodyDigest: String?,
+    val selection: LayeredOutfitSelection,
+    val selectedSizeBySlot: Map<String, String>,
+    val storeGarmentRefBySlot: Map<String, StoreGarmentRef>,
+    val slotPathOverrides: Map<String, String>,
+    val slotAdaptationState: Map<String, SlotAdaptationState>
+)
+
+data class LayeredConflictPromptState(
+    val level: String, // "warning" | "incompatible" | "unverified"
+    val title: String,
+    val reasons: List<String>,
+    val isBlocking: Boolean,
+    val recommendedOuterSize: String? = null,
+    val attemptedSelection: LayeredOutfitSelection? = null,
+    val attemptedSizes: Map<String, String>? = null,
+    val attemptedStoreRefs: Map<String, StoreGarmentRef>? = null
 )
 
 enum class StudioPanelMode(val title: String) {
@@ -156,6 +183,13 @@ class TryOnViewModel : ViewModel() {
     var adaptationGeneration by mutableStateOf(0L)
         private set
 
+    // V2.2：双快照原子提交与分层冲突交互状态
+    var lastCommittedSnapshot by mutableStateOf<CommittedTryOnSnapshot?>(null)
+        private set
+
+    var conflictPrompt by mutableStateOf<LayeredConflictPromptState?>(null)
+        private set
+
     private val tryOnEventLedger = linkedMapOf<String, TryOnEventRecord>()
 
     var bodySwitchSeq by mutableIntStateOf(0)
@@ -217,6 +251,8 @@ class TryOnViewModel : ViewModel() {
         activeBodyLocalPathOverride = null
         activeBodyDigest = null
         adaptationGeneration = 0L
+        lastCommittedSnapshot = null
+        conflictPrompt = null
         tryOnEventLedger.clear()
         activeSlot = presetSlot ?: availableSlots.firstOrNull() ?: LayeredOutfitState.SLOT_INNER_TOP
         panelMode = if (launchConfig.openAiTab) StudioPanelMode.AI_STYLIST else StudioPanelMode.LAYERS
@@ -479,6 +515,87 @@ class TryOnViewModel : ViewModel() {
         return adaptationGeneration
     }
 
+    /**
+     * V2.2 整套原子提交：只有人体、内搭、下装、外套全部准备就绪且外套判定允许展示时调用。
+     */
+    fun commitStagedOutfit(
+        expectedGen: Long,
+        bodyId: String,
+        bodyLocalPath: String?,
+        bodyDigest: String?,
+        stagedSelection: LayeredOutfitSelection,
+        stagedSizes: Map<String, String>,
+        stagedRefs: Map<String, StoreGarmentRef>,
+        stagedPaths: Map<String, String>,
+        stagedStates: Map<String, SlotAdaptationState>,
+        promptAfterCommit: LayeredConflictPromptState? = null
+    ): Boolean {
+        if (expectedGen != adaptationGeneration) return false
+        selectedPresetId = bodyId
+        activeBodyLocalPathOverride = bodyLocalPath
+        activeBodyDigest = bodyDigest
+        selection = stagedSelection
+        selectedSizeBySlot = stagedSizes.toMap()
+        storeGarmentRefBySlot = stagedRefs.toMap()
+        slotPathOverrides = stagedPaths.toMap()
+        slotAdaptationState = stagedStates.toMap()
+        lastCommittedSnapshot = CommittedTryOnSnapshot(
+            presetId = bodyId,
+            bodyLocalPathOverride = bodyLocalPath,
+            bodyDigest = bodyDigest,
+            selection = stagedSelection,
+            selectedSizeBySlot = stagedSizes.toMap(),
+            storeGarmentRefBySlot = stagedRefs.toMap(),
+            slotPathOverrides = stagedPaths.toMap(),
+            slotAdaptationState = stagedStates.toMap()
+        )
+        conflictPrompt = promptAfterCommit
+        return true
+    }
+
+    /**
+     * V2.2 整套回滚：人台失败、单槽失败或外套判定 keep_previous_and_prompt 时保留上一整套。
+     * 不修改已确认事件计数，并将本代挂起事件标记为 BLOCKED_CONFLICT / FAILED。
+     */
+    fun rollbackToCommitted(
+        expectedGen: Long,
+        prompt: LayeredConflictPromptState? = null,
+        eventStatus: TryOnEventState = TryOnEventState.BLOCKED_CONFLICT,
+        errorToast: String? = null
+    ): Boolean {
+        if (expectedGen != adaptationGeneration) return false
+        val snap = lastCommittedSnapshot
+        if (snap != null) {
+            selectedPresetId = snap.presetId
+            activeBodyLocalPathOverride = snap.bodyLocalPathOverride
+            activeBodyDigest = snap.bodyDigest
+            selection = snap.selection
+            selectedSizeBySlot = snap.selectedSizeBySlot.toMap()
+            storeGarmentRefBySlot = snap.storeGarmentRefBySlot.toMap()
+            slotPathOverrides = snap.slotPathOverrides.toMap()
+            slotAdaptationState = snap.slotAdaptationState.toMap()
+        }
+        // 将本代未上报事件置为拦截/失败状态，禁止后续误报
+        val updates = tryOnEventLedger.entries.filter { it.value.generation == expectedGen && it.value.state != TryOnEventState.REPORTED }
+        for ((k, v) in updates) {
+            tryOnEventLedger[k] = v.copy(state = eventStatus)
+        }
+        conflictPrompt = prompt
+        if (errorToast != null) garmentError = errorToast
+        return true
+    }
+
+    fun dismissConflictPrompt(expectedGen: Long? = null) {
+        if (expectedGen != null && expectedGen != adaptationGeneration) return
+        conflictPrompt = null
+    }
+
+    fun tryOnReportedCount(): Int =
+        tryOnEventLedger.values.count { it.state == TryOnEventState.REPORTED }
+
+    fun findTryOnEventState(productId: String, bodyId: String, slot: String): TryOnEventState? =
+        tryOnEventLedger["$productId|$bodyId|$slot"]?.state
+
     fun beginTryOnEvent(productId: String, slot: String, bodyId: String, gen: Long): TryOnEventRecord {
         val ledgerKey = "$productId|$bodyId|$slot"
         val existing = tryOnEventLedger[ledgerKey]
@@ -504,7 +621,9 @@ class TryOnViewModel : ViewModel() {
         if (expectedPath != null && expectedPath != renderedPath) return null
         val ledgerKey = "${ref.productId}|$selectedPresetId|$slot"
         val rec = tryOnEventLedger[ledgerKey] ?: return null
-        if (rec.state == TryOnEventState.REPORTED) return null
+        if (rec.state == TryOnEventState.REPORTED || rec.state == TryOnEventState.BLOCKED_CONFLICT || rec.state == TryOnEventState.CANCELLED || rec.state == TryOnEventState.FAILED) {
+            return null
+        }
         val updated = rec.copy(state = TryOnEventState.RENDERED)
         tryOnEventLedger[ledgerKey] = updated
         return updated

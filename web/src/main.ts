@@ -1686,6 +1686,13 @@ async function bootstrap(): Promise<void> {
 const v2ConsumerBar = createV2ConsumerBar({
   getCatalog: () => activeCatalog,
   getSelection: () => ({ ...selection }),
+  restoreSelection: (nextSel) => {
+    selection.inner_top = nextSel.inner_top;
+    selection.outerwear = nextSel.outerwear;
+    selection.bottom = nextSel.bottom;
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+  },
   applyAdaptedStage: async (opts) => {
     return syncStageScene({
       personId: opts.personId,
@@ -1729,7 +1736,7 @@ const v2ConsumerBar = createV2ConsumerBar({
   getCameraState: () => viewer.getCameraState(),
   setCameraState: (st) => viewer.setCameraState(st),
   captureSnapshot: () => viewer.captureSnapshotDataUrl(),
-  getDiagnostics: () => viewer.getStageDiagnostics(),
+    getDiagnostics: () => viewer.getStageDiagnostics(),
   onToast: (msg: string) => showToast(msg),
 });
 

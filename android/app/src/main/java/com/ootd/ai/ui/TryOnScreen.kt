@@ -555,19 +555,51 @@ private fun TryOnContent(
         return StoreGarmentRef.fromStoreProduct(matched, viewModel.sizeForSlot(slot))
     }
 
+    fun nextLargerSize(ref: StoreGarmentRef?, currentSize: String, preferred: String?): String? {
+        val avail = ref?.availableSizes()?.map { it.uppercase() } ?: listOf("S", "M", "L", "XL")
+        if (!preferred.isNullOrBlank() && avail.contains(preferred.uppercase()) && !preferred.equals(currentSize, ignoreCase = true)) {
+            return preferred.uppercase()
+        }
+        val order = listOf("XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL")
+        val ci = order.indexOf(currentSize.uppercase())
+        if (ci >= 0) {
+            for (i in (ci + 1) until order.size) {
+                if (avail.contains(order[i])) return order[i]
+            }
+        }
+        val fi = avail.indexOf(currentSize.uppercase())
+        return if (fi >= 0 && fi + 1 < avail.size) avail[fi + 1] else null
+    }
+
     fun scheduleAdaptivePipeline(
         targetBodyId: String = viewModel.selectedPresetId,
         explicitBodyUrl: String? = null,
-        focusSlot: String? = null
+        focusSlot: String? = null,
+        overrideSelection: LayeredOutfitSelection? = null,
+        overrideSizes: Map<String, String>? = null
     ) {
         activeAdaptJob?.cancel()
         val gen = viewModel.nextAdaptationGeneration()
-        val snapshotSizes = viewModel.selectedSizeBySlot.toMap()
+        val stagedSelection = overrideSelection ?: viewModel.selection
+        val snapshotSizes = (overrideSizes ?: viewModel.selectedSizeBySlot).toMap()
+        val stagedRefs = viewModel.storeGarmentRefBySlot.toMutableMap()
+        val stagedPaths = mutableMapOf<String, String>()
+        val stagedStates = mutableMapOf<String, SlotAdaptationState>()
         val isPreset = targetBodyId.lowercase().startsWith("preset-")
         val apiClient = buildApi()
 
+        fun resolveStagedRef(slot: String): StoreGarmentRef? {
+            val aid = stagedSelection.idFor(slot) ?: return null
+            stagedRefs[slot]?.takeIf { it.assetId == aid }?.let { return it }
+            val matched = storeProducts.firstOrNull { it.assetId == aid } ?: return null
+            return StoreGarmentRef.fromStoreProduct(matched, snapshotSizes[slot] ?: "M").also {
+                stagedRefs[slot] = it
+            }
+        }
+
         activeAdaptJob = barScope.launch {
-            // 1. 确保目标人体 GLB 就绪（preset-s/m/l 下载预设 GLB；自定义人台下载 explicitBodyUrl）
+            // 1. 先确保目标人体 GLB 就绪；人台下载失败立即终止本代请求并回滚上一整套
+            var resolvedBodyPath: String? = if (targetBodyId == assets.personId && explicitBodyUrl == null) null else viewModel.activeBodyLocalPathOverride
             val needBodyDownload = explicitBodyUrl != null || (isPreset && targetBodyId != assets.personId)
             if (needBodyDownload) {
                 val bodyUrl = explicitBodyUrl ?: "/v1/presets/bodies/${targetBodyId.lowercase()}/asset"
@@ -583,65 +615,167 @@ private fun TryOnContent(
                     }
                 }
                 if (gen != viewModel.adaptationGeneration) return@launch
-                if (resolvedBodyFile != null) {
-                    viewModel.applyBodyOverride(targetBodyId, resolvedBodyFile.absolutePath)
-                } else {
-                    toastMessage = "切换人台 $targetBodyId 失败，保留当前人台"
+                if (resolvedBodyFile == null) {
+                    viewModel.rollbackToCommitted(
+                        expectedGen = gen,
+                        eventStatus = com.ootd.ai.data.TryOnEventState.FAILED,
+                        errorToast = "切换人台 $targetBodyId 失败，已保留原人台与搭配"
+                    )
+                    toastMessage = "切换人台 $targetBodyId 失败，已保留原人台"
+                    return@launch
                 }
-            } else if (targetBodyId == assets.personId && explicitBodyUrl == null) {
-                viewModel.applyBodyOverride(targetBodyId, null)
+                resolvedBodyPath = resolvedBodyFile.absolutePath
             }
 
-            // 2. 适配辅助函数（并行内搭与下装，随后外套携带 innerAdaptationKey）
-            suspend fun adaptSingleSlot(slot: String, innerAdaptKey: String? = null): String? {
-                val ref = resolveRefForSlot(slot) ?: return null
+            // 2. 暂存适配单槽（判定前绝不替换任何已提交 3D 层）
+            suspend fun adaptSingleSlot(slot: String, innerResp: com.ootd.ai.data.GarmentAdaptResponse? = null, innerRef: StoreGarmentRef? = null): Pair<Boolean, com.ootd.ai.data.GarmentAdaptResponse?> {
+                val ref = resolveStagedRef(slot) ?: return Pair(true, null)
                 val targetSize = snapshotSizes[slot] ?: ref.selectedSize
                 viewModel.beginTryOnEvent(ref.productId, slot, targetBodyId, gen)
-                viewModel.updateSlotAdaptationState(
-                    slot,
-                    SlotAdaptationState(status = SlotAdaptStatus.ADAPTING, size = targetSize, productId = ref.productId)
-                )
                 return try {
                     val req = GarmentAdaptRequest(
                         productId = ref.productId,
                         size = targetSize,
                         presetId = if (isPreset) targetBodyId else null,
                         personId = if (!isPreset) targetBodyId else null,
-                        innerAdaptationKey = if (slot == LayeredOutfitState.SLOT_OUTERWEAR) innerAdaptKey else null
+                        innerAdaptationKey = if (slot == LayeredOutfitState.SLOT_OUTERWEAR) innerResp?.cacheKey else null,
+                        expectedInnerProductId = if (slot == LayeredOutfitState.SLOT_OUTERWEAR) innerRef?.productId else null,
+                        expectedInnerSize = if (slot == LayeredOutfitState.SLOT_OUTERWEAR) (snapshotSizes[LayeredOutfitState.SLOT_INNER_TOP] ?: innerRef?.selectedSize) else null
                     )
                     val resp = withContext(Dispatchers.IO) { apiClient.adaptGarment(req) }
-                    if (gen != viewModel.adaptationGeneration) return null
+                    if (gen != viewModel.adaptationGeneration) return Pair(false, null)
                     val cachedGlb = adaptiveCache.getValidFile(adaptiveCache.adaptiveFile(resp.cacheKey), resp.glbSha256)
                     val glbFile = if (cachedGlb != null) {
                         cachedGlb
                     } else {
-                        viewModel.updateSlotAdaptationState(
-                            slot,
-                            SlotAdaptationState(status = SlotAdaptStatus.DOWNLOADING, size = targetSize, productId = ref.productId, cacheKey = resp.cacheKey)
-                        )
                         withContext(Dispatchers.IO) {
                             val bytes = apiClient.downloadGlbBytes(resp.adaptedAssetUrl)
                             adaptiveCache.commitAtomic(adaptiveCache.adaptiveFile(resp.cacheKey), bytes, resp.glbSha256)
                         }
                     }
-                    if (gen != viewModel.adaptationGeneration) return null
-                    viewModel.applyAdaptedSlotPath(slot, gen, glbFile.absolutePath, resp)
-                    resp.cacheKey
+                    if (gen != viewModel.adaptationGeneration) return Pair(false, null)
+                    stagedPaths[slot] = glbFile.absolutePath
+                    stagedStates[slot] = SlotAdaptationState(
+                        status = SlotAdaptStatus.READY,
+                        size = targetSize,
+                        productId = ref.productId,
+                        cacheKey = resp.cacheKey,
+                        localGlbPath = glbFile.absolutePath,
+                        glbSha256 = resp.glbSha256,
+                        confidenceLevel = resp.confidenceLevel,
+                        easeCm = resp.easeCm,
+                        fitWarnings = resp.fitWarnings,
+                        recommendedAlternative = resp.recommendedAlternative,
+                        outerClipRate = resp.outerClipRate,
+                        algoVersion = resp.algoVersion,
+                        layerConflictLevel = resp.layerConflictLevel,
+                        recommendedClientAction = resp.recommendedClientAction,
+                        layerConflictReasons = resp.layerConflictReasons,
+                        layerValidationStatus = resp.layerValidationStatus,
+                        errorMessage = null
+                    )
+                    Pair(true, resp)
                 } catch (e: Throwable) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    viewModel.markSlotAdaptationError(slot, gen, readableSyncError(e))
-                    null
+                    stagedStates[slot] = SlotAdaptationState(
+                        status = SlotAdaptStatus.ERROR,
+                        size = targetSize,
+                        productId = ref.productId,
+                        errorMessage = readableSyncError(e)
+                    )
+                    Pair(false, null)
                 }
             }
 
             val innerDef = async { adaptSingleSlot(LayeredOutfitState.SLOT_INNER_TOP) }
             val bottomDef = async { adaptSingleSlot(LayeredOutfitState.SLOT_BOTTOM) }
-            val innerKey = innerDef.await()
-            bottomDef.await()
+            val (innerOk, innerResp) = innerDef.await()
+            val (bottomOk, _) = bottomDef.await()
             if (gen != viewModel.adaptationGeneration) return@launch
 
-            adaptSingleSlot(LayeredOutfitState.SLOT_OUTERWEAR, innerKey)
+            // 内搭已选但失败时中止整套，绝不当作未选内搭继续适配外套
+            if (!innerOk) {
+                val err = stagedStates[LayeredOutfitState.SLOT_INNER_TOP]?.errorMessage ?: "网络异常"
+                viewModel.rollbackToCommitted(gen, eventStatus = com.ootd.ai.data.TryOnEventState.FAILED, errorToast = "内搭适配失败：$err")
+                toastMessage = "内搭适配失败，已保留原搭配"
+                return@launch
+            }
+            if (!bottomOk) {
+                val err = stagedStates[LayeredOutfitState.SLOT_BOTTOM]?.errorMessage ?: "网络异常"
+                viewModel.rollbackToCommitted(gen, eventStatus = com.ootd.ai.data.TryOnEventState.FAILED, errorToast = "下装适配失败：$err")
+                toastMessage = "下装适配失败，已保留原搭配"
+                return@launch
+            }
+
+            val innerRef = resolveStagedRef(LayeredOutfitState.SLOT_INNER_TOP)
+            val (outerOk, outerResp) = adaptSingleSlot(LayeredOutfitState.SLOT_OUTERWEAR, innerResp, innerRef)
             if (gen != viewModel.adaptationGeneration) return@launch
+            if (!outerOk) {
+                val err = stagedStates[LayeredOutfitState.SLOT_OUTERWEAR]?.errorMessage ?: "网络异常"
+                viewModel.rollbackToCommitted(gen, eventStatus = com.ootd.ai.data.TryOnEventState.FAILED, errorToast = "外套适配失败：$err")
+                toastMessage = "外套适配失败，已保留原搭配"
+                return@launch
+            }
+
+            // 3. 整套叠穿判定（render / render_with_warning / keep_previous_and_prompt / unverified）
+            val hasBothTops = innerResp != null && outerResp != null
+            val action = if (hasBothTops) outerResp.recommendedClientAction else "render"
+            val level = if (hasBothTops) outerResp.layerConflictLevel else "none"
+            val reasons = if (hasBothTops) outerResp.layerConflictReasons else emptyList()
+            val outerRef = resolveStagedRef(LayeredOutfitState.SLOT_OUTERWEAR)
+
+            if (hasBothTops && action == "keep_previous_and_prompt") {
+                val recSize = nextLargerSize(outerRef, snapshotSizes[LayeredOutfitState.SLOT_OUTERWEAR] ?: "M", outerResp.recommendedAlternative)
+                val prompt = LayeredConflictPromptState(
+                    level = level,
+                    title = if (viewModel.lastCommittedSnapshot != null) "叠穿冲突，已保留上一套搭配" else "叠穿冲突，未穿上冲突外套",
+                    reasons = reasons.ifEmpty { listOf("外套与内搭存在严重物理冲突") },
+                    isBlocking = true,
+                    recommendedOuterSize = recSize,
+                    attemptedSelection = stagedSelection,
+                    attemptedSizes = snapshotSizes,
+                    attemptedStoreRefs = stagedRefs
+                )
+                viewModel.rollbackToCommitted(
+                    expectedGen = gen,
+                    prompt = prompt,
+                    eventStatus = com.ootd.ai.data.TryOnEventState.BLOCKED_CONFLICT
+                )
+                toastMessage = prompt.title
+                return@launch
+            }
+
+            val nonBlockingPrompt = when {
+                hasBothTops && (level == "unverified" || outerResp.layerValidationStatus == "unverified") ->
+                    LayeredConflictPromptState(
+                        level = "unverified",
+                        title = "叠穿尚未校验",
+                        reasons = reasons.ifEmpty { listOf("服务端未返回完整叠穿判定字段") },
+                        isBlocking = false
+                    )
+                hasBothTops && action == "render_with_warning" ->
+                    LayeredConflictPromptState(
+                        level = "warning",
+                        title = "已穿上新搭配（存在偏紧或局部贴合提醒）",
+                        reasons = reasons,
+                        isBlocking = false
+                    )
+                else -> null
+            }
+
+            // 4. 整套原子提交
+            viewModel.commitStagedOutfit(
+                expectedGen = gen,
+                bodyId = targetBodyId,
+                bodyLocalPath = resolvedBodyPath,
+                bodyDigest = outerResp?.bodyDigest ?: innerResp?.bodyDigest,
+                stagedSelection = stagedSelection,
+                stagedSizes = snapshotSizes,
+                stagedRefs = stagedRefs,
+                stagedPaths = stagedPaths,
+                stagedStates = stagedStates,
+                promptAfterCommit = nonBlockingPrompt
+            )
 
             val focusState = focusSlot?.let { viewModel.slotAdaptationState[it] }
             if (focusSlot != null && focusState?.status == SlotAdaptStatus.READY) {
@@ -874,6 +1008,36 @@ private fun TryOnContent(
                         activeSlotLabel = activeSlotShort,
                         availableSizes = activeSlotSizes,
                         slotAdaptState = viewModel.slotAdaptationState[activeSlot],
+                        conflictPrompt = viewModel.conflictPrompt,
+                        onConflictUpsizeOuter = { newSize ->
+                            val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
+                            val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot).toMutableMap()
+                            nextSizes[LayeredOutfitState.SLOT_OUTERWEAR] = newSize
+                            viewModel.dismissConflictPrompt()
+                            scheduleAdaptivePipeline(
+                                targetBodyId = viewModel.selectedPresetId,
+                                focusSlot = LayeredOutfitState.SLOT_OUTERWEAR,
+                                overrideSelection = cp.attemptedSelection ?: viewModel.selection,
+                                overrideSizes = nextSizes
+                            )
+                        },
+                        onConflictRemoveOuter = {
+                            val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
+                            val baseSel = cp.attemptedSelection ?: viewModel.selection
+                            val nextSel = LayeredOutfitState.clearSlot(baseSel, LayeredOutfitState.SLOT_OUTERWEAR)
+                            val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot)
+                            viewModel.dismissConflictPrompt()
+                            scheduleAdaptivePipeline(
+                                targetBodyId = viewModel.selectedPresetId,
+                                focusSlot = LayeredOutfitState.SLOT_INNER_TOP,
+                                overrideSelection = nextSel,
+                                overrideSizes = nextSizes
+                            )
+                        },
+                        onConflictCancel = {
+                            viewModel.dismissConflictPrompt()
+                            toastMessage = "已取消本次修改，保留上一套搭配"
+                        },
                         onRetryAdapt = {
                             scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
                         },
