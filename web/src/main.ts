@@ -22,6 +22,7 @@ import {
   saveServerConfig,
   uploadAssetToServer,
 } from "./catalog";
+import { createAuthPanelController } from "./authPanel";
 import { createMerchantUploadController } from "./merchantUpload";
 import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import {
@@ -1747,5 +1748,30 @@ const v2ConsumerBar = createV2ConsumerBar({
     getDiagnostics: () => viewer.getStageDiagnostics(),
   onToast: (msg: string) => showToast(msg),
 });
+
+let authBooted = false;
+createAuthPanelController({
+  getBaseUrl: () => loadServerConfig().baseUrl,
+  onSessionApplied: (baseUrl, accessToken) => {
+    const prev = loadServerConfig();
+    saveServerConfig({
+      mode: "remote",
+      baseUrl,
+      token: accessToken,
+      personId: prev.personId || "person-001",
+    });
+    if (authBooted) void bootstrap();
+  },
+  onSessionCleared: () => {
+    const prev = loadServerConfig();
+    saveServerConfig({
+      ...prev,
+      token: "",
+    });
+    if (authBooted) void bootstrap();
+  },
+  onToast: (msg) => showToast(msg),
+});
+authBooted = true;
 
 void bootstrap();

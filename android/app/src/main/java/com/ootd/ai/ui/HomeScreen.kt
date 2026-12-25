@@ -86,6 +86,8 @@ import com.ootd.ai.ui.theme.OotdStudioColors
 fun HomeScreen(
     onEnterTryOn: () -> Unit = {},
     onEnterCaptureGuide: () -> Unit = {},
+    onOpenAccount: () -> Unit = {},
+    signedInAccountLabel: String? = null,
     onLaunchTryOnWithConfig: (TryOnLaunchConfig) -> Unit = { onEnterTryOn() },
     onOpenWardrobe: () -> Unit = {},
     onOpenLookbook: () -> Unit = {},
@@ -165,21 +167,62 @@ fun HomeScreen(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onEnterCaptureGuide)
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    OotdScanIcon(tint = OotdInk, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "3D 采集",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OotdInk,
-                        maxLines = 1
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (signedInAccountLabel != null) com.ootd.ai.ui.theme.OotdAccentIndigoSoft else OotdPaper,
+                        border = BorderStroke(1.dp, if (signedInAccountLabel != null) OotdAccentIndigo.copy(alpha = 0.35f) else OotdHairlineStrong),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenAccount)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(if (signedInAccountLabel != null) OotdAccentIndigo else OotdInk),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = signedInAccountLabel?.trim()?.firstOrNull()?.uppercase() ?: "ID",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = signedInAccountLabel?.take(6) ?: "登录",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = OotdInk,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onEnterCaptureGuide)
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OotdScanIcon(tint = OotdInk, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "3D 采集",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = OotdInk,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
+import auth_service
 import db
 from body_generator import BodySpec, generate_person_body
 from capture_guide import (
@@ -41,19 +42,24 @@ from garment_fit_service import (
 
 @dataclass(frozen=True)
 class PrincipalContext:
-    """Trusted server-side identity context resolved via static token map or dev mode.
-
-    NOTE: Static token mapping is NOT asymmetric cryptographic signature verification.
-    """
+    """Trusted server-side identity context resolved via user session, token map, or dev mode."""
 
     role: str  # "admin" | "merchant" | "consumer" | "dev"
     principal_id: str
     merchant_id: str | None = None
-    auth_mode: str = "dev_open"  # "principal_token_map" | "dev_shared_token" | "dev_open"
+    auth_mode: str = "dev_open"  # "user_session" | "principal_token_map" | "dev_shared_token" | "dev_open"
+    session_id: str | None = None
+    account_masked: str | None = None
+    device_label: str = ""
+    privacy: dict[str, Any] | None = None
+
+    @property
+    def is_strict_principal(self) -> bool:
+        return self.auth_mode in ("principal_token_map", "user_session")
 
     @property
     def cache_scope(self) -> str:
-        if self.auth_mode != "principal_token_map" or self.role == "admin":
+        if not self.is_strict_principal or self.role == "admin":
             return "public"
         if self.role == "merchant" and self.merchant_id:
             return f"merchant:{self.merchant_id}"
@@ -232,13 +238,86 @@ class CaptureGuideRequest(BaseModel):
     missing_closeups: list[str] = Field(default_factory=list)
 
 
+class AuthPasswordStrengthRequest(BaseModel):
+    password: str = Field(min_length=0, max_length=128)
+    account: str = Field(default="", max_length=120)
+
+
+class AuthRegisterRequest(BaseModel):
+    account: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=1, max_length=128)
+    display_name: str = Field(default="", max_length=48)
+    role: Literal["consumer", "merchant"] = "consumer"
+    merchant_id: str | None = Field(default=None, min_length=1, max_length=64)
+    device_label: str = Field(default="", max_length=64)
+    client_type: Literal["web", "android", "api"] = "web"
+    accept_privacy: bool = True
+    use_cookie: bool = False
+
+
+class AuthLoginRequest(BaseModel):
+    account: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=1, max_length=128)
+    device_label: str = Field(default="", max_length=64)
+    client_type: Literal["web", "android", "api"] = "web"
+    use_cookie: bool = False
+
+
+class AuthMfaVerifyRequest(BaseModel):
+    mfa_challenge_token: str = Field(min_length=8, max_length=256)
+    code: str = Field(min_length=4, max_length=32)
+
+
+class AuthRefreshRequest(BaseModel):
+    refresh_token: str | None = Field(default=None, max_length=256)
+    use_cookie: bool = False
+
+
+class AuthProfilePatchRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=48)
+
+
+class AuthPasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+class AuthStepUpPasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+class AuthTotpEnableRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=16)
+
+
+class AuthTotpDisableRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=4, max_length=32)
+
+
+class AuthPrivacyUpdateRequest(BaseModel):
+    allow_ai_preference_memory: bool | None = None
+    allow_weather_location: bool | None = None
+    allow_tryon_analytics: bool | None = None
+    allow_public_share: bool | None = None
+    allow_personal_body_in_share: bool | None = None
+
+
+class AuthAccountDeleteRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    confirm_phrase: str = Field(min_length=1, max_length=32)
+    mfa_code: str = Field(default="", max_length=32)
+
+
 ERROR_CODES = {
     400: "bad_request",
     401: "unauthorized",
+    403: "forbidden",
     404: "not_found",
     409: "version_conflict",
     413: "payload_too_large",
     422: "validation_error",
+    429: "rate_limited",
     500: "internal",
     502: "bad_gateway",
     503: "service_unavailable",
@@ -416,6 +495,7 @@ def create_app(
     presets_root=None,
     base_body_glb=None,
     principal_tokens: dict[str, dict[str, Any]] | None = None,
+    auth_config: auth_service.AuthConfig | None = None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
@@ -439,6 +519,7 @@ def create_app(
             parsed_map = json.loads(raw_map)
             if isinstance(parsed_map, dict):
                 token_map = {str(k): dict(v) for k, v in parsed_map.items() if isinstance(v, dict)}
+    auth_cfg = auth_config or auth_service.AuthConfig.from_env()
     auth_mode = (
         "principal_token_map"
         if token_map
@@ -467,6 +548,29 @@ def create_app(
         allow_headers=["Authorization", "Content-Type", "X-Request-Id", "ngrok-skip-browser-warning"],
     )
 
+    @app.exception_handler(auth_service.AuthError)
+    async def handle_auth_error(request: Request, exc: auth_service.AuthError):
+        headers = {
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+        }
+        if exc.retry_after is not None:
+            headers["Retry-After"] = str(exc.retry_after)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.error_code,
+                    "message": exc.message,
+                    "request_id": _request_id(request),
+                }
+            },
+            headers=headers,
+        )
+
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError):
         return _error_response(422, "请求字段错误", _request_id(request))
@@ -478,12 +582,91 @@ def create_app(
         code = ERROR_CODES.get(exc.status_code, "error")
         return _error_response(exc.status_code, str(exc.detail) or code, _request_id(request))
 
+    def _client_ip(request: Request) -> str:
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            return xff.split(",")[0].strip()
+        return request.client.host if request.client else ""
+
+    def _auth_json_response(
+        content: dict[str, Any],
+        *,
+        status_code: int = 200,
+        request: Request | None = None,
+        set_session_cookies: dict[str, Any] | None = None,
+        clear_cookies: bool = False,
+    ) -> JSONResponse:
+        resp = JSONResponse(
+            status_code=status_code,
+            content=content,
+            headers={
+                "Cache-Control": "no-store",
+                "Pragma": "no-cache",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
+        is_https = bool(
+            request is not None
+            and (
+                request.url.scheme == "https"
+                or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+            )
+        )
+        if clear_cookies:
+            resp.delete_cookie("ootd_access_token", path="/")
+            resp.delete_cookie("ootd_refresh_token", path="/v1/auth")
+        elif set_session_cookies:
+            resp.set_cookie(
+                key="ootd_access_token",
+                value=str(set_session_cookies["access_token"]),
+                max_age=int(set_session_cookies["expires_in"]),
+                httponly=True,
+                secure=is_https,
+                samesite="lax",
+                path="/",
+            )
+            resp.set_cookie(
+                key="ootd_refresh_token",
+                value=str(set_session_cookies["refresh_token"]),
+                max_age=int(set_session_cookies["refresh_expires_in"]),
+                httponly=True,
+                secure=is_https,
+                samesite="lax",
+                path="/v1/auth",
+            )
+        return resp
+
     def require_auth(request: Request) -> PrincipalContext:
         auth_header = request.headers.get("authorization") or ""
+        presented = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
+        cookie_token = (request.cookies.get("ootd_access_token") or "").strip()
+        candidate_user_token = presented if presented.startswith(auth_service.ACCESS_TOKEN_PREFIX) else (
+            cookie_token if (not presented and cookie_token.startswith(auth_service.ACCESS_TOKEN_PREFIX)) else ""
+        )
+        if candidate_user_token:
+            conn = db.connect(db_location)
+            try:
+                resolved = auth_service.verify_access_token(conn, candidate_user_token)
+            finally:
+                conn.close()
+            if resolved is None:
+                raise HTTPException(401, "登录凭证无效或已过期，请刷新会话或重新登录")
+            return PrincipalContext(
+                role=resolved["role"],
+                principal_id=resolved["user_id"],
+                merchant_id=resolved["merchant_id"],
+                auth_mode="user_session",
+                session_id=resolved["session_id"],
+                account_masked=resolved["account_masked"],
+                device_label=resolved["device_label"],
+                privacy=resolved["privacy"],
+            )
+
         if token_map:
             if not auth_header.startswith("Bearer "):
                 raise HTTPException(401, "未授权：缺少 Bearer 访问令牌")
-            presented = auth_header[7:].strip()
             entry = None
             for known_tok, info in token_map.items():
                 if secrets.compare_digest(presented, known_tok):
@@ -504,6 +687,11 @@ def create_app(
             raise HTTPException(401, "未授权：缺少或错误的访问令牌")
         return PrincipalContext(role="dev", principal_id="dev-shared", merchant_id=None, auth_mode="dev_shared_token")
 
+    def require_user_session(principal: PrincipalContext = Depends(require_auth)) -> PrincipalContext:
+        if principal.auth_mode != "user_session" or not principal.session_id:
+            raise HTTPException(401, "该操作需要使用已登录的衣序账号会话")
+        return principal
+
     def open_db():
         conn = db.connect(db_location)
         try:
@@ -513,7 +701,401 @@ def create_app(
 
     @app.get("/v1/health")
     def health():
-        return {"status": "ok", "auth_mode": auth_mode}
+        return {"status": "ok", "auth_mode": auth_mode, "account_auth_enabled": True}
+
+    # ---------------- Apple / Google-grade Account & Privacy Center (/v1/auth/*) ----------------
+
+    @app.get("/v1/auth/policy")
+    def auth_policy():
+        return _auth_json_response(
+            {
+                "account_auth_enabled": True,
+                "password_policy": {
+                    "min_length": auth_service.MIN_PASSWORD_LEN,
+                    "max_length": auth_service.MAX_PASSWORD_LEN,
+                    "summary": "10 位以上密码（含大小写/数字/符号至少 3 类）或 14 位以上混合短语，自动拦截常见弱口令",
+                },
+                "session_policy": {
+                    "access_ttl_seconds": auth_cfg.access_ttl_seconds,
+                    "refresh_ttl_seconds": auth_cfg.refresh_ttl_seconds,
+                    "refresh_token_rotation": True,
+                    "reuse_detection": True,
+                    "mfa_methods": ["totp", "recovery_code"],
+                },
+                "privacy_policy": {
+                    "consent_version": auth_service.PRIVACY_CONSENT_VERSION,
+                    "guarantees": [
+                        "密码采用抗 GPU 暴力破解的 scrypt 独立加盐哈希存储，永不留存明文",
+                        "会话令牌仅存单向哈希，支持多设备管理、一键下线与刷新令牌重放熔断",
+                        "账号与身材/穿搭偏好通过匿名编号隔离，公开分享绝不泄露账号、身材围度或个人人台",
+                        "支持细粒度隐私开关、随时一键导出个人数据副本及一键永久注销擦除",
+                    ],
+                },
+            }
+        )
+
+    @app.post("/v1/auth/password-strength")
+    def auth_password_strength(body: AuthPasswordStrengthRequest):
+        return _auth_json_response(
+            auth_service.evaluate_password_strength(body.password, body.account)
+        )
+
+    @app.post("/v1/auth/register")
+    def auth_register(request: Request, body: AuthRegisterRequest):
+        conn = db.connect(db_location)
+        try:
+            result = auth_service.register_user(
+                conn,
+                account=body.account,
+                password=body.password,
+                display_name=body.display_name,
+                role=body.role,
+                merchant_id=body.merchant_id,
+                device_label=body.device_label,
+                client_type=body.client_type,
+                raw_ip=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                accept_privacy=body.accept_privacy,
+                config=auth_cfg,
+            )
+            return _auth_json_response(
+                result,
+                status_code=201,
+                request=request,
+                set_session_cookies=result["session"] if body.use_cookie else None,
+            )
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/login")
+    def auth_login(request: Request, body: AuthLoginRequest):
+        conn = db.connect(db_location)
+        try:
+            result = auth_service.login_with_password(
+                conn,
+                account=body.account,
+                password=body.password,
+                device_label=body.device_label,
+                client_type=body.client_type,
+                raw_ip=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                use_cookie=body.use_cookie,
+                config=auth_cfg,
+            )
+            set_cookies = result["session"] if (body.use_cookie and result.get("status") == "authenticated") else None
+            return _auth_json_response(result, request=request, set_session_cookies=set_cookies)
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/login/mfa")
+    def auth_login_mfa(request: Request, body: AuthMfaVerifyRequest):
+        conn = db.connect(db_location)
+        try:
+            result = auth_service.complete_mfa_login(
+                conn,
+                challenge_token=body.mfa_challenge_token,
+                code=body.code,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            use_cookie = bool(result.pop("use_cookie", False))
+            return _auth_json_response(
+                result,
+                request=request,
+                set_session_cookies=result["session"] if use_cookie else None,
+            )
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/refresh")
+    def auth_refresh(request: Request, body: AuthRefreshRequest | None = None):
+        cookie_rt = (request.cookies.get("ootd_refresh_token") or "").strip()
+        raw_rt = ((body.refresh_token if body else None) or "").strip() or cookie_rt
+        use_cookie = bool((body and body.use_cookie) or (cookie_rt and not (body and body.refresh_token)))
+        conn = db.connect(db_location)
+        try:
+            result = auth_service.refresh_session(
+                conn,
+                refresh_token=raw_rt,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            return _auth_json_response(
+                result,
+                request=request,
+                set_session_cookies=result["session"] if use_cookie else None,
+            )
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/logout")
+    def auth_logout(
+        request: Request,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            revoked = auth_service.logout_session(
+                conn,
+                user_id=principal.principal_id,
+                session_id=principal.session_id or "",
+                device_label=principal.device_label,
+                raw_ip=_client_ip(request),
+            )
+            return _auth_json_response(
+                {"logged_out": True, "revoked": revoked},
+                request=request,
+                clear_cookies=True,
+            )
+        finally:
+            conn.close()
+
+    @app.get("/v1/auth/me")
+    def auth_me(principal: PrincipalContext = Depends(require_user_session)):
+        conn = db.connect(db_location)
+        try:
+            profile = auth_service.get_user_profile(conn, principal.principal_id)
+            if profile is None:
+                raise HTTPException(401, "账号不存在或已注销")
+            return _auth_json_response(
+                {
+                    "user": profile,
+                    "current_session_id": principal.session_id,
+                    "device_label": principal.device_label,
+                }
+            )
+        finally:
+            conn.close()
+
+    @app.patch("/v1/auth/me")
+    def auth_update_me(
+        body: AuthProfilePatchRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            profile = auth_service.update_user_profile(
+                conn, user_id=principal.principal_id, display_name=body.display_name
+            )
+            return _auth_json_response({"user": profile})
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/password/change")
+    def auth_change_password(
+        request: Request,
+        body: AuthPasswordChangeRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            result = auth_service.change_password(
+                conn,
+                user_id=principal.principal_id,
+                current_session_id=principal.session_id,
+                current_password=body.current_password,
+                new_password=body.new_password,
+                raw_ip=_client_ip(request),
+                device_label=principal.device_label,
+                config=auth_cfg,
+            )
+            return _auth_json_response(result)
+        finally:
+            conn.close()
+
+    @app.get("/v1/auth/sessions")
+    def auth_list_sessions(principal: PrincipalContext = Depends(require_user_session)):
+        conn = db.connect(db_location)
+        try:
+            sessions = auth_service.list_user_sessions(
+                conn, user_id=principal.principal_id, current_session_id=principal.session_id
+            )
+            return _auth_json_response({"total": len(sessions), "sessions": sessions})
+        finally:
+            conn.close()
+
+    @app.delete("/v1/auth/sessions/{session_id}")
+    def auth_revoke_session(
+        request: Request,
+        session_id: str,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        sid = _check_safe_id(session_id, "session_id")
+        conn = db.connect(db_location)
+        try:
+            revoked = auth_service.revoke_session_by_id(
+                conn,
+                user_id=principal.principal_id,
+                target_session_id=sid,
+                raw_ip=_client_ip(request),
+            )
+            if not revoked:
+                raise HTTPException(404, f"会话不存在或已下线：{sid}")
+            return _auth_json_response(
+                {"revoked": True, "session_id": sid},
+                request=request,
+                clear_cookies=(sid == principal.session_id),
+            )
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/sessions/revoke-others")
+    def auth_revoke_other_sessions(
+        request: Request,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            count = auth_service.revoke_other_sessions(
+                conn,
+                user_id=principal.principal_id,
+                keep_session_id=principal.session_id,
+                raw_ip=_client_ip(request),
+            )
+            return _auth_json_response({"revoked_count": count})
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/mfa/totp/setup")
+    def auth_mfa_totp_setup(
+        body: AuthStepUpPasswordRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            setup = auth_service.begin_totp_setup(
+                conn,
+                user_id=principal.principal_id,
+                current_password=body.current_password,
+                config=auth_cfg,
+            )
+            return _auth_json_response(setup)
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/mfa/totp/enable")
+    def auth_mfa_totp_enable(
+        request: Request,
+        body: AuthTotpEnableRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            res = auth_service.enable_totp(
+                conn,
+                user_id=principal.principal_id,
+                code=body.code,
+                device_label=principal.device_label,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            return _auth_json_response(res)
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/mfa/totp/disable")
+    def auth_mfa_totp_disable(
+        request: Request,
+        body: AuthTotpDisableRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            res = auth_service.disable_totp(
+                conn,
+                user_id=principal.principal_id,
+                current_password=body.current_password,
+                code=body.code,
+                device_label=principal.device_label,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            return _auth_json_response(res)
+        finally:
+            conn.close()
+
+    @app.get("/v1/auth/privacy")
+    def auth_get_privacy(principal: PrincipalContext = Depends(require_user_session)):
+        conn = db.connect(db_location)
+        try:
+            profile = auth_service.get_user_profile(conn, principal.principal_id)
+            if profile is None:
+                raise HTTPException(401, "账号不存在或已注销")
+            return _auth_json_response({"privacy": profile["privacy"]})
+        finally:
+            conn.close()
+
+    @app.put("/v1/auth/privacy")
+    def auth_put_privacy(
+        request: Request,
+        body: AuthPrivacyUpdateRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            updated = auth_service.update_privacy_settings(
+                conn,
+                user_id=principal.principal_id,
+                updates=body.model_dump(exclude_none=True),
+                device_label=principal.device_label,
+                raw_ip=_client_ip(request),
+            )
+            return _auth_json_response({"privacy": updated})
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/privacy/export")
+    def auth_export_data(
+        request: Request,
+        body: AuthStepUpPasswordRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            bundle = auth_service.export_user_data(
+                conn,
+                user_id=principal.principal_id,
+                current_password=body.current_password,
+                device_label=principal.device_label,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            return _auth_json_response(bundle)
+        finally:
+            conn.close()
+
+    @app.get("/v1/auth/security-events")
+    def auth_security_events(
+        limit: int = Query(default=30, ge=1, le=100),
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            events = auth_service.list_security_events(conn, user_id=principal.principal_id, limit=limit)
+            return _auth_json_response({"total": len(events), "events": events})
+        finally:
+            conn.close()
+
+    @app.post("/v1/auth/account/delete")
+    def auth_delete_account(
+        request: Request,
+        body: AuthAccountDeleteRequest,
+        principal: PrincipalContext = Depends(require_user_session),
+    ):
+        conn = db.connect(db_location)
+        try:
+            res = auth_service.delete_user_account(
+                conn,
+                user_id=principal.principal_id,
+                current_password=body.current_password,
+                confirm_phrase=body.confirm_phrase,
+                mfa_code=body.mfa_code,
+                raw_ip=_client_ip(request),
+                config=auth_cfg,
+            )
+            return _auth_json_response(res, request=request, clear_cookies=True)
+        finally:
+            conn.close()
 
     @app.get("/v1/persons", dependencies=[Depends(require_auth)])
     def persons():
@@ -761,7 +1343,10 @@ def create_app(
             conn.close()
 
     @app.post("/v1/recommendations", dependencies=[Depends(require_auth)])
-    def recommendations(body: RecommendationRequest):
+    def recommendations(
+        body: RecommendationRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         conn = db.connect(db_location)
         try:
             version = db.get_version(conn, body.person_id, body.catalog_version)
@@ -793,15 +1378,30 @@ def create_app(
                 if row["available"]
             ]
 
+            privacy = principal.privacy if principal.auth_mode == "user_session" and isinstance(principal.privacy, dict) else None
+            allow_pref_mem = privacy.get("allow_ai_preference_memory", True) if privacy is not None else True
+            allow_weather_loc = privacy.get("allow_weather_location", True) if privacy is not None else True
+
+            requested_ukey = (body.user_key or "").strip()
+            if principal.auth_mode == "user_session":
+                if not requested_ukey or requested_ukey == "me":
+                    effective_ukey = principal.principal_id
+                elif requested_ukey != principal.principal_id and principal.role != "admin":
+                    raise HTTPException(403, "无权读取他人的穿搭偏好")
+                else:
+                    effective_ukey = requested_ukey
+            else:
+                effective_ukey = requested_ukey
+
             user_prefs = (
-                db.get_user_preferences(conn, body.user_key.strip())
-                if body.user_key and body.user_key.strip()
+                db.get_user_preferences(conn, effective_ukey)
+                if (allow_pref_mem and effective_ukey)
                 else None
             )
             warm_sensitivity = (user_prefs or {}).get("warm_sensitivity") or "normal"
             weather_context = resolve_weather_context(
                 weather=body.weather,
-                weather_city=body.weather_city,
+                weather_city=(body.weather_city if allow_weather_loc else None),
                 warm_sensitivity=warm_sensitivity,
             )
             preferences_applied = user_prefs is not None
@@ -891,9 +1491,23 @@ def create_app(
         finally:
             conn.close()
 
+    def _resolve_scoped_user_key(user_key: str, principal: PrincipalContext) -> str:
+        raw = (user_key or "").strip()
+        if principal.auth_mode == "user_session":
+            if raw == "me":
+                return principal.principal_id
+            ukey = _check_safe_id(raw, "user_key")
+            if ukey != principal.principal_id and principal.role != "admin":
+                raise HTTPException(403, "无权访问或修改他人的个人穿搭偏好")
+            return ukey
+        return _check_safe_id(raw, "user_key")
+
     @app.get("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
-    def get_preferences_endpoint(user_key: str):
-        ukey = _check_safe_id(user_key, "user_key")
+    def get_preferences_endpoint(
+        user_key: str,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
+        ukey = _resolve_scoped_user_key(user_key, principal)
         conn = db.connect(db_location)
         try:
             pref = db.get_user_preferences(conn, ukey)
@@ -914,8 +1528,12 @@ def create_app(
             conn.close()
 
     @app.put("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
-    def put_preferences_endpoint(user_key: str, body: UserPreferencesPutRequest):
-        ukey = _check_safe_id(user_key, "user_key")
+    def put_preferences_endpoint(
+        user_key: str,
+        body: UserPreferencesPutRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
+        ukey = _resolve_scoped_user_key(user_key, principal)
         conn = db.connect(db_location)
         try:
             pref = db.upsert_user_preferences(
@@ -934,8 +1552,11 @@ def create_app(
             conn.close()
 
     @app.delete("/v1/preferences/{user_key}", dependencies=[Depends(require_auth)])
-    def delete_preferences_endpoint(user_key: str):
-        ukey = _check_safe_id(user_key, "user_key")
+    def delete_preferences_endpoint(
+        user_key: str,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
+        ukey = _resolve_scoped_user_key(user_key, principal)
         conn = db.connect(db_location)
         try:
             deleted = db.delete_user_preferences(conn, ukey)
@@ -952,6 +1573,11 @@ def create_app(
         body: OutfitShareCreateRequest,
         principal: PrincipalContext = Depends(require_auth),
     ):
+        if principal.auth_mode == "user_session" and isinstance(principal.privacy, dict):
+            if not principal.privacy.get("allow_public_share", True):
+                raise HTTPException(403, "你已在隐私中心关闭公开分享卡片功能，请开启后再试")
+            if body.allow_personal_body and not principal.privacy.get("allow_personal_body_in_share", False):
+                raise HTTPException(403, "隐私保护已禁止在公开分享中附带个人体型模型")
         pid = _check_safe_id(body.person_id, "person_id")
         ver_id = _check_safe_id(body.catalog_version, "catalog_version")
         conn = db.connect(db_location)
@@ -1016,7 +1642,7 @@ def create_app(
             existing = db.get_outfit_share(conn, sid)
             if existing is None:
                 raise HTTPException(404, f"分享链接不存在：{sid}")
-            if principal.auth_mode == "principal_token_map" and principal.role != "admin":
+            if principal.is_strict_principal and principal.role != "admin":
                 meta = existing.get("weather_context") or {}
                 owner_id = meta.get("_owner_principal_id") if isinstance(meta, dict) else None
                 if owner_id != principal.principal_id:
@@ -1337,11 +1963,26 @@ def create_app(
     def record_product_tryon(
         product_id: str,
         body: TryOnEventRequest | None = None,
+        principal: PrincipalContext = Depends(require_auth),
     ):
         pid = _check_safe_id(product_id, "product_id")
         event_id = body.event_id if body is not None else None
         conn = db.connect(db_location)
         try:
+            if (
+                principal.auth_mode == "user_session"
+                and isinstance(principal.privacy, dict)
+                and not principal.privacy.get("allow_tryon_analytics", True)
+            ):
+                prod = db.get_merchant_product(conn, pid)
+                if prod is None or prod.get("listing_status") != "published":
+                    raise HTTPException(404, f"已上架商品不存在：{pid}")
+                return {
+                    "product_id": pid,
+                    "tryon_count": int(prod.get("tryon_count") or 0),
+                    "deduplicated": False,
+                    "analytics_opted_out": True,
+                }
             count, deduplicated = db.increment_product_tryon_count(conn, pid, event_id=event_id)
             if count is None:
                 raise HTTPException(404, f"已上架商品不存在：{pid}")
@@ -1354,8 +1995,16 @@ def create_app(
             conn.close()
 
     @app.post("/v1/merchants", dependencies=[Depends(require_auth)])
-    def upsert_merchant_endpoint(body: MerchantUpsertRequest):
+    def upsert_merchant_endpoint(
+        body: MerchantUpsertRequest,
+        principal: PrincipalContext = Depends(require_auth),
+    ):
         mid = _check_safe_id(body.merchant_id, "merchant_id")
+        if principal.is_strict_principal:
+            if principal.role == "consumer":
+                raise HTTPException(403, "普通用户身份无权创建或修改商家店铺")
+            if principal.role == "merchant" and principal.merchant_id and principal.merchant_id != mid:
+                raise HTTPException(403, f"无权修改其他店铺资料：{mid}")
         conn = db.connect(db_location)
         try:
             existed = db.get_merchant(conn, mid) is not None
@@ -1378,12 +2027,21 @@ def create_app(
         listing_status: Literal["draft", "published", "offline"] | None = Query(default=None),
         slot: Literal["inner_top", "outerwear", "bottom"] | None = Query(default=None),
         person_id: str | None = Query(default=None, min_length=1),
+        principal: PrincipalContext = Depends(require_auth),
     ):
+        scoped_merchant_id = merchant_id
+        if principal.is_strict_principal:
+            if principal.role == "consumer":
+                raise HTTPException(403, "普通用户身份无权查看商家内部商品列表")
+            if principal.role == "merchant":
+                if merchant_id is not None and principal.merchant_id and merchant_id != principal.merchant_id:
+                    raise HTTPException(403, "无权查看其他店铺的商品列表")
+                scoped_merchant_id = principal.merchant_id
         conn = db.connect(db_location)
         try:
             items = db.list_merchant_products(
                 conn,
-                merchant_id=merchant_id,
+                merchant_id=scoped_merchant_id,
                 listing_status=listing_status,
                 slot=slot,
                 person_id=person_id,
@@ -1402,7 +2060,7 @@ def create_app(
     ):
         product_id = _check_safe_id(body.product_id, "product_id")
         merchant_id = _check_safe_id(body.merchant_id, "merchant_id")
-        if principal.auth_mode == "principal_token_map":
+        if principal.is_strict_principal:
             if principal.role == "consumer":
                 raise HTTPException(403, "消费者身份无权创建商家商品")
             if principal.role == "merchant" and principal.merchant_id != merchant_id:
@@ -1462,7 +2120,7 @@ def create_app(
             existing = db.get_merchant_product(conn, pid)
             if existing is None:
                 raise HTTPException(404, f"商品不存在：{pid}")
-            if principal.auth_mode == "principal_token_map":
+            if principal.is_strict_principal:
                 if principal.role == "consumer":
                     raise HTTPException(403, "消费者身份无权编辑商家商品")
                 if principal.role == "merchant" and existing["merchant_id"] != principal.merchant_id:
@@ -1486,7 +2144,7 @@ def create_app(
         principal: PrincipalContext = Depends(require_auth),
     ):
         scoped_merchant_id = merchant_id
-        if principal.auth_mode == "principal_token_map":
+        if principal.is_strict_principal:
             if principal.role == "consumer":
                 raise HTTPException(403, "消费者身份无权查看商家统计")
             if principal.role == "merchant":

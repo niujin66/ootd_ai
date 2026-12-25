@@ -40,6 +40,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.data.ActiveAssets
+import com.ootd.ai.data.AuthSessionStore
 import com.ootd.ai.data.CatalogApi
 import com.ootd.ai.data.CustomAssetStore
 import com.ootd.ai.data.GarmentOption
@@ -50,6 +51,7 @@ import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
+import com.ootd.ai.ui.AccountAuthScreen
 import com.ootd.ai.ui.CaptureGuideScreen
 import com.ootd.ai.ui.HomeScreen
 import com.ootd.ai.ui.LayeredOutfitState
@@ -83,6 +85,7 @@ internal sealed interface AppRoute {
     data object MainShell : AppRoute
     data class TryOn(val config: TryOnLaunchConfig = TryOnLaunchConfig()) : AppRoute
     data object CaptureGuide : AppRoute
+    data object AccountAuth : AppRoute
 }
 
 internal enum class MainTab(val title: String) {
@@ -129,6 +132,8 @@ private fun OotdAppRoot() {
     val lookbookStore = remember(context) { OutfitLookbookStore(context) }
     val localRepo = remember(context) { LocalAssetRepository(context) }
     val customStore = remember(context) { CustomAssetStore(context) }
+    val authStore = remember(context) { AuthSessionStore(context) }
+    var authSession by remember { mutableStateOf(authStore.load()) }
 
     var activeAssets by remember { mutableStateOf<ActiveAssets?>(null) }
     var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
@@ -350,6 +355,38 @@ private fun OotdAppRoot() {
             onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) }
         )
 
+        is AppRoute.AccountAuth -> {
+            val ep = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            AccountAuthScreen(
+                initialBaseUrl = ep.baseUrl,
+                sessionStore = authStore,
+                onBack = {
+                    route = AppRoute.MainShell
+                    refreshShellSnapshot(selectedPersonId)
+                },
+                onSessionChanged = { next ->
+                    authSession = next
+                    if (next != null) {
+                        ServerEndpointPrefs.save(
+                            context,
+                            rawUrl = next.baseUrl,
+                            rawToken = next.session.accessToken,
+                            defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                            defaultToken = BuildConfig.OOTD_API_TOKEN
+                        )
+                    } else {
+                        ServerEndpointPrefs.save(
+                            context,
+                            rawUrl = ep.baseUrl,
+                            rawToken = "",
+                            defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                            defaultToken = BuildConfig.OOTD_API_TOKEN
+                        )
+                    }
+                }
+            )
+        }
+
         is AppRoute.MainShell -> Scaffold(
             modifier = Modifier.fillMaxSize(),
             bottomBar = {
@@ -416,6 +453,10 @@ private fun OotdAppRoot() {
                     onEnterCaptureGuide = {
                         if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
                     },
+                    onOpenAccount = {
+                        if (route is AppRoute.MainShell) route = AppRoute.AccountAuth
+                    },
+                    signedInAccountLabel = authSession?.user?.displayName,
                     onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
                     onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
