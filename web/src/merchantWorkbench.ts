@@ -8,9 +8,9 @@
  *
  * 双模式存储策略：
  * - 连接远端后端（`source === "remote"`）：直调 `/v1/merchants`、`/v1/merchant/overview`、
- *   `/v1/store/products`、`/v1/merchant/products`（草稿/已下架同步缓存在 `localStorage`，
- *   因为 C 岗 `GET /v1/store/products` 仅返回 `published` 商品）；若远端尚未升级 2.0 返回 404，
- *   自动降级到本地演示工作台并提示。
+ *   `/v1/merchant/products`（草稿/已上架/已下架全状态直读服务端）；若旧版远端未实现
+ *   `GET /v1/merchant/products` 返回 404，自动回退 `/v1/store/products` + 本地草稿缓存；
+ *   若远端尚未升级 2.0（概览也返回 404），自动降级到本地演示工作台并提示。
  * - 本地离线演示（`source === "local"`）：读写 `localStorage` 并预置 3 条绑定真实本地 GLB
  *   的示范商品，开箱即可完整演示「录入 → 草稿 → 上架 → 圆台试穿 → 下架」。
  */
@@ -22,6 +22,7 @@ import {
   createMerchantProduct,
   fetchMerchantOverview,
   fetchMerchantProducts,
+  fetchStoreProducts,
   formatPriceYuan,
   parseSizeChartInput,
   patchMerchantProduct,
@@ -302,6 +303,7 @@ export function createMerchantWorkbenchController(
 
   let currentCatalog: ActiveCatalog | null = null;
   let useRemoteApi = false;
+  let serverSupportsMerchantList = false;
   let remoteFallbackNotified = false;
   let shop: ShopProfile = defaultShopProfile();
   let products: MerchantProduct[] = [];
@@ -558,6 +560,10 @@ export function createMerchantWorkbenchController(
   function persistCurrentLocalState(): void {
     if (!currentCatalog) return;
     if (useRemoteApi) {
+      if (serverSupportsMerchantList) {
+        writeRemoteDraftCache(remoteCacheKey(currentCatalog), []);
+        return;
+      }
       const nonPublished = products.filter((p) => p.listing_status !== "published");
       writeRemoteDraftCache(remoteCacheKey(currentCatalog), nonPublished);
     } else {
@@ -566,14 +572,41 @@ export function createMerchantWorkbenchController(
   }
 
   async function loadRemoteWorkbenchData(cat: ActiveCatalog): Promise<void> {
+    const isNotFoundErr = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : "";
+      return msg.includes("404") || msg.includes("Not Found");
+    };
+
     try {
-      const [ov, authoritativeItems] = await Promise.all([
+      const [ov, merchantListResult] = await Promise.all([
         fetchMerchantOverview(cat.baseUrl, cat.token, shop.merchant_id),
-        fetchMerchantProducts(cat.baseUrl, cat.token, { merchantId: shop.merchant_id }),
+        fetchMerchantProducts(cat.baseUrl, cat.token, { merchantId: shop.merchant_id })
+          .then((items) => ({ ok: true as const, items }))
+          .catch((err) => {
+            if (isNotFoundErr(err)) return { ok: false as const, items: null };
+            throw err;
+          }),
       ]);
+
       useRemoteApi = true;
-      products = authoritativeItems;
       overview = ov;
+
+      if (merchantListResult.ok) {
+        serverSupportsMerchantList = true;
+        products = merchantListResult.items;
+        writeRemoteDraftCache(remoteCacheKey(cat), []);
+      } else {
+        serverSupportsMerchantList = false;
+        const publishedItems = await fetchStoreProducts(cat.baseUrl, cat.token, {
+          merchantId: shop.merchant_id,
+        });
+        const cached = readRemoteDraftCache(remoteCacheKey(cat));
+        const publishedIds = new Set(publishedItems.map((p) => p.product_id));
+        products = [
+          ...publishedItems,
+          ...cached.filter((c) => !publishedIds.has(c.product_id)),
+        ];
+      }
       renderAll();
     } catch (err) {
       const status = err instanceof MerchantApiError ? err.status : 0;
@@ -582,8 +615,9 @@ export function createMerchantWorkbenchController(
         deps.onToast(`鉴权失败（HTTP ${status}）：请检查访问令牌或店铺权限`);
         return;
       }
-      if (status === 404 && msg.includes("Not Found")) {
+      if ((status === 404 && msg.includes("Not Found")) || isNotFoundErr(err)) {
         useRemoteApi = false;
+        serverSupportsMerchantList = false;
         const demo = readLocalDemo(cat);
         shop = demo.shop;
         products = demo.products;
