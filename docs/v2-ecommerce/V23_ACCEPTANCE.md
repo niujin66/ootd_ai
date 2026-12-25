@@ -131,7 +131,7 @@
 
 - **启用 V2.3 候选 `outer-002`（内部演示推荐）**：
   - 隔离验证服务：`.\server\.venv\Scripts\python.exe server/tools/serve_v22_isolated.py --candidate-overlay-dir shared-models/candidates/v23-visual-fixes`
-  - 隔离 12 组 HTTP 核验：`.\server\.venv\Scripts\python.exe server/tools/run_v22_http_acceptance.py --candidate-overlay-dir shared-models/candidates/v23-visual-fixes`
+  - 隔离 12 组 HTTP 核验：`.\server\.venv\Scripts\python.exe -B server/tools/run_v22_http_acceptance.py --cases 12cases --candidate-overlay-dir shared-models/candidates/v23-visual-fixes --output-dir outputs/v231-acceptance/run01/candidate`
 - **一键回退至原版 8-SKU**：
   - 移除 `--candidate-overlay-dir` 参数即可；原 `shared-models/fullbody-2dgs-v5-ecommerce-8sku/` 从未被修改。
 

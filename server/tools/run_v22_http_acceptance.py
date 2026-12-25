@@ -97,6 +97,34 @@ def _materialize_overlay_package(base_pkg: Path, overlay_dir: Path | None, dest_
     return dest_dir
 
 
+def _inventory_effective_pkg(effective_pkg: Path, overlay_dir: Path | None) -> list[dict[str, object]]:
+    import hashlib
+    overlaid = {p.name for p in overlay_dir.glob("*.glb")} if overlay_dir else set()
+    rows: list[dict[str, object]] = []
+    manifest_ver = ""
+    mf = effective_pkg / "manifest.json"
+    if mf.is_file():
+        try:
+            mobj = json.loads(mf.read_text(encoding="utf-8"))
+            manifest_ver = str(mobj.get("catalog_version") or mobj.get("version") or "")
+        except Exception:
+            manifest_ver = "invalid_manifest"
+    for gp in sorted(effective_pkg.glob("*.glb")):
+        if gp.name.startswith("person"):
+            continue
+        raw = gp.read_bytes()
+        rows.append(
+            {
+                "relative_file": gp.name,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size_bytes": len(raw),
+                "manifest_version": manifest_ver,
+                "source": "overlay" if gp.name in overlaid else ("custom" if effective_pkg.resolve() != DEFAULT_PACKAGE.resolve() and overlay_dir is None else "original"),
+            }
+        )
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="V2.2/V2.3 隔离本地 HTTP 12 组一键验收工具（T01/T05/A1/B2）")
     parser.add_argument("--cases", default="12cases", help="12cases | key5 | 01,02,06,08")
@@ -176,12 +204,16 @@ def main() -> int:
                     str(REPO_DIR / "reconstruction" / "tools" / "reconcile_v22_offline_and_api.py"),
                     "--mode", "http",
                     "--cases", args.cases,
+                    "--garments-dir", str(effective_pkg),
                     "--server-url", base_url,
                     "--token", temp_token,
                     "--check-warm-cache",
                     "--strict",
                     "--output-dir", str(out_dir),
                 ]
+                custom_cat_spec = effective_pkg / "catalog_spec.json"
+                if custom_cat_spec.is_file():
+                    rec_cmd.extend(["--catalog-spec", str(custom_cat_spec)])
                 rec_proc = subprocess.run(
                     rec_cmd,
                     cwd=str(REPO_DIR),
@@ -194,12 +226,19 @@ def main() -> int:
                 print(rec_proc.stdout.strip())
                 if rec_proc.stderr.strip():
                     print(rec_proc.stderr.strip(), file=sys.stderr)
+                sys.path.insert(0, str(REPO_DIR))
+                sys.path.insert(0, str(SERVER_DIR))
+                from garment_fit_service import CACHE_SCHEMA_VERSION
+                from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION
                 meta = {
                     "server_url": base_url,
                     "cases": args.cases,
                     "package_dir": str(args.package_dir),
                     "candidate_overlay_dir": str(overlay_path) if overlay_path else None,
                     "expected_garments": args.expected_garments,
+                    "algo_version": ADAPTATION_ALGO_VERSION,
+                    "cache_schema_version": CACHE_SCHEMA_VERSION,
+                    "effective_assets": _inventory_effective_pkg(effective_pkg, overlay_path),
                     "ai_mode": env["OOTD_AI_MODE"],
                     "auth_check": auth_check,
                     "seed_exit": seed_proc.returncode,

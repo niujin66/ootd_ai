@@ -84,12 +84,79 @@ def _select_cases(spec: str) -> list[dict[str, str]]:
     return chosen
 
 
-def _load_specs() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+ALL_8_GARMENT_IDS = (
+    "top-001", "top-002", "top-003",
+    "outer-001", "outer-002",
+    "bottom-001", "bottom-002", "bottom-003",
+)
+
+
+def _load_specs(catalog_spec_path: Path | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     presets_raw = json.loads(DEFAULT_PRESETS_SPEC.read_text(encoding="utf-8"))["presets"]
     presets = {p["preset_id"]: p for p in presets_raw}
-    catalog_raw = json.loads(DEFAULT_CATALOG_SPEC.read_text(encoding="utf-8"))["products"]
+    cat_path = catalog_spec_path if catalog_spec_path is not None else DEFAULT_CATALOG_SPEC
+    catalog_raw = json.loads(cat_path.read_text(encoding="utf-8"))["products"]
     products = {p["asset_id"]: p for p in catalog_raw}
     return presets, products
+
+
+def _verify_and_inventory_8sku(
+    garments_dir: Path,
+    default_dir: Path = DEFAULT_GARMENTS_DIR,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Verify all 8 garment GLBs exist & are valid glTF v2 binaries, and diff against default package."""
+    import struct
+
+    if not garments_dir.is_dir():
+        raise SystemExit(f"资产包目录不存在：{garments_dir}")
+    manifest_version = ""
+    mf = garments_dir / "manifest.json"
+    if mf.is_file():
+        try:
+            mobj = json.loads(mf.read_text(encoding="utf-8"))
+            manifest_version = str(mobj.get("catalog_version") or mobj.get("version") or "")
+        except Exception:
+            manifest_version = "invalid_manifest"
+
+    items: list[dict[str, Any]] = []
+    diffs: list[dict[str, Any]] = []
+    for aid in ALL_8_GARMENT_IDS:
+        rel = f"{aid}.glb"
+        gp = garments_dir / rel
+        if not gp.is_file():
+            raise SystemExit(f"生效资产包缺少必要模型文件：{gp}")
+        raw = gp.read_bytes()
+        if len(raw) < 12 or raw[:4] != b"glTF":
+            raise SystemExit(f"生效资产包模型不是有效 GLB（可能为 LFS 指针或已损坏）：{gp}")
+        ver, declared_len = struct.unpack_from("<II", raw, 4)
+        if ver != 2 or declared_len != len(raw):
+            raise SystemExit(f"GLB 头校验失败 ({gp}): version={ver} declared={declared_len} actual={len(raw)}")
+        sha = _sha256(raw)
+        dp = default_dir / rel
+        def_sha = _sha256(dp.read_bytes()) if dp.is_file() else ""
+        differs = bool(def_sha and sha != def_sha)
+        entry = {
+            "asset_id": aid,
+            "relative_file": rel,
+            "sha256": sha,
+            "size_bytes": len(raw),
+            "manifest_version": manifest_version,
+            "default_sha256": def_sha,
+            "differs_from_default": differs,
+        }
+        items.append(entry)
+        if differs:
+            diffs.append(entry)
+
+    inventory = {
+        "garments_dir": str(garments_dir.resolve()),
+        "default_garments_dir": str(default_dir.resolve()),
+        "manifest_version": manifest_version,
+        "checked_count": len(items),
+        "diff_count_vs_default": len(diffs),
+        "assets": items,
+    }
+    return inventory, diffs
 
 
 def _load_summary_csv(path: Path) -> dict[str, dict[str, str]]:
@@ -290,6 +357,7 @@ def compare_external_responses(
     responses_payload: Any,
     *,
     require_cold_warm_flags: bool = False,
+    require_both_digests: bool = False,
 ) -> list[dict[str, Any]]:
     """Compare B/C-delivered or live HTTP responses against offline canonical baseline rows."""
     by_case: dict[str, dict[str, Any]] = {}
@@ -380,6 +448,16 @@ def compare_external_responses(
             # Verify declared vs downloaded SHA-256 FIRST, then compare against offline SHA-256
             dec_sha = cold_f["declared_glb_sha256"]
             dl_sha = cold_f["downloaded_glb_sha256"]
+            cold_raw_obj = ext.get("cold") if "cold" in ext else (ext.get("response") if isinstance(ext.get("response"), dict) else ext)
+            if isinstance(cold_raw_obj, dict) and cold_raw_obj.get("glb_magic_ok") is False:
+                status = "MISMATCH"
+                diffs.append("下载的冷请求 GLB 文件损坏（非有效 glTF 二进制）")
+            if require_both_digests and (not dec_sha or not dl_sha):
+                status = "MISMATCH"
+                missing_dig = [
+                    name for name, val in (("declared_glb_sha256", dec_sha), ("downloaded_glb_sha256", dl_sha)) if not val
+                ]
+                diffs.append(f"严格模式缺少必要摘要字段: {', '.join(missing_dig)}")
             if dec_sha and dl_sha and dec_sha != dl_sha:
                 status = "MISMATCH"
                 diffs.append(
@@ -407,7 +485,17 @@ def compare_external_responses(
         if warm_f is not None:
             w_dec = warm_f["declared_glb_sha256"]
             w_dl = warm_f["downloaded_glb_sha256"]
-            w_sha_ok = (not w_dec or not w_dl or w_dec == w_dl)
+            warm_raw_obj = ext.get("warm") if isinstance(ext.get("warm"), dict) else None
+            if warm_raw_obj is not None and warm_raw_obj.get("glb_magic_ok") is False:
+                status = "MISMATCH"
+                diffs.append("下载的热请求 GLB 文件损坏（非有效 glTF 二进制）")
+            if require_both_digests and (not w_dec or not w_dl):
+                status = "MISMATCH"
+                missing_wdig = [
+                    name for name, val in (("declared_glb_sha256", w_dec), ("downloaded_glb_sha256", w_dl)) if not val
+                ]
+                diffs.append(f"严格模式热请求缺少必要摘要字段: {', '.join(missing_wdig)}")
+            w_sha_ok = (not w_dec or not w_dl or w_dec == w_dl) and (not require_both_digests or (bool(w_dec) and bool(w_dl)))
             if not w_sha_ok:
                 status = "MISMATCH"
                 diffs.append(
@@ -587,6 +675,8 @@ def main() -> int:
     parser.add_argument("--cases", default="12cases", help="12cases | key5 | 01,02,06,08")
     parser.add_argument("--output-dir", required=True, help="派生输出目录（请放 outputs/ 下）")
     parser.add_argument("--baseline-csv", default=str(REPO_DIR / "outputs" / "v22-after-12cases" / "summary.csv"))
+    parser.add_argument("--garments-dir", default=str(DEFAULT_GARMENTS_DIR), help="生效八件商品资产包目录（默认原版 8-SKU）")
+    parser.add_argument("--catalog-spec", default=str(DEFAULT_CATALOG_SPEC), help="商品尺码规范 JSON（默认 catalog-v2-8products.json）")
     parser.add_argument("--responses-json", default="", help="compare-files 模式读取的 B/C 响应 JSON 路径")
     parser.add_argument("--server-url", default="", help="http 模式显式指定的隔离测试服务地址")
     parser.add_argument("--token", default="", help="http 模式 Bearer Token（仅隔离测试环境）")
@@ -609,7 +699,32 @@ def main() -> int:
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    presets, products = _load_specs()
+    garments_dir = Path(args.garments_dir).resolve()
+    catalog_spec_path = Path(args.catalog_spec).resolve()
+    if not catalog_spec_path.is_file():
+        raise SystemExit(f"找不到商品尺码规范文件：{catalog_spec_path}")
+    effective_inventory, cross_diffs = _verify_and_inventory_8sku(garments_dir, DEFAULT_GARMENTS_DIR)
+    (out_dir / "effective_assets.json").write_text(
+        json.dumps(effective_inventory, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    if cross_diffs:
+        (out_dir / "cross_version_asset_diff.json").write_text(
+            json.dumps({"diff_count": len(cross_diffs), "assets": cross_diffs}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        diff_lines = [
+            "# 跨版本资产差异表（相对于默认原版 8-SKU）",
+            "",
+            "| 资产文件 | 默认原版 SHA-256 | 生效包 SHA-256 | 字节数 | 版本 |",
+            "| --- | --- | --- | ---: | --- |",
+        ]
+        for d in cross_diffs:
+            diff_lines.append(
+                f"| `{d['relative_file']}` | `{d['default_sha256'][:16]}` | `{d['sha256'][:16]}` | {d['size_bytes']} | `{d['manifest_version'] or '-'}` |"
+            )
+        (out_dir / "cross_version_asset_diff.md").write_text("\n".join(diff_lines) + "\n", encoding="utf-8")
+
+    presets, products = _load_specs(catalog_spec_path)
 
     body_cache: dict[str, bytes] = {
         pid: (REPO_DIR / pinfo["asset_file"]).read_bytes()
@@ -617,7 +732,7 @@ def main() -> int:
         if pid in ("preset-s", "preset-m", "preset-l")
     }
     garment_cache: dict[str, bytes] = {
-        aid: (DEFAULT_GARMENTS_DIR / f"{aid}.glb").read_bytes()
+        aid: (garments_dir / f"{aid}.glb").read_bytes()
         for aid in ("top-001", "top-002", "top-003", "outer-001", "outer-002")
     }
 
@@ -749,6 +864,8 @@ def main() -> int:
             {
                 "mode": args.mode,
                 "case_count": len(offline_rows),
+                "effective_assets": effective_inventory,
+                "cross_version_diff_count": len(cross_diffs),
                 "conflict_diff_cases": diff_cases,
                 "glb_bytes_diff_cases": glb_diff_cases,
                 "http_status": "PENDING_C_DELIVERY" if args.mode == "offline" else args.mode,
@@ -829,7 +946,12 @@ def main() -> int:
     if args.mode == "compare-files":
         rp = Path(args.responses_json)
         payload = json.loads(rp.read_text(encoding="utf-8"))
-        compared = compare_external_responses(offline_rows, payload, require_cold_warm_flags=args.strict and args.check_warm_cache)
+        compared = compare_external_responses(
+            offline_rows,
+            payload,
+            require_cold_warm_flags=args.strict and args.check_warm_cache,
+            require_both_digests=args.strict,
+        )
         _write_compare_outputs(out_dir, compared, "V2.2 离线基线 vs B/C 交付响应对照")
         bad = [r for r in compared if r["status"] != "MATCH"]
         mismatch = sum(1 for r in compared if r["status"] == "MISMATCH")
@@ -873,16 +995,24 @@ def main() -> int:
             cold_resp = _http_json("POST", f"{base_url}/v1/garments/adapt", token=args.token, payload=out_payload)
             cold_declared = (cold_resp.get("glb_sha256") or "").strip().lower() or None
             cold_glb = _http_bytes(f"{base_url}/v1/garments/adapted/{cold_resp['cache_key']}", token=args.token)
+            cold_magic_ok = len(cold_glb) >= 12 and cold_glb[:4] == b"glTF"
             cold_resp["declared_glb_sha256"] = cold_declared
             cold_resp["downloaded_glb_sha256"] = _sha256(cold_glb)
+            cold_resp["glb_magic_ok"] = cold_magic_ok
+            if not cold_magic_ok:
+                http_errors.append({"case_id": r["case_id"], "error": "cold GLB header corrupted"})
 
             warm_resp = None
             if args.check_warm_cache:
                 warm_resp = _http_json("POST", f"{base_url}/v1/garments/adapt", token=args.token, payload=out_payload)
                 warm_declared = (warm_resp.get("glb_sha256") or "").strip().lower() or None
                 warm_glb = _http_bytes(f"{base_url}/v1/garments/adapted/{warm_resp['cache_key']}", token=args.token)
+                warm_magic_ok = len(warm_glb) >= 12 and warm_glb[:4] == b"glTF"
                 warm_resp["declared_glb_sha256"] = warm_declared
                 warm_resp["downloaded_glb_sha256"] = _sha256(warm_glb)
+                warm_resp["glb_magic_ok"] = warm_magic_ok
+                if not warm_magic_ok:
+                    http_errors.append({"case_id": r["case_id"], "error": "warm GLB header corrupted"})
 
             live_cases.append({"case_id": r["case_id"], "cold": cold_resp, "warm": warm_resp})
         except (urllib.error.URLError, KeyError, ValueError, OSError) as exc:
@@ -898,6 +1028,7 @@ def main() -> int:
         offline_rows,
         {"cases": live_cases},
         require_cold_warm_flags=args.strict and args.check_warm_cache,
+        require_both_digests=args.strict,
     )
     _write_compare_outputs(out_dir, compared, f"V2.2 离线基线 vs 隔离测试服务 ({base_url}) 对照")
     bad = [x for x in compared if x["status"] != "MATCH"]
