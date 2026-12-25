@@ -15,6 +15,10 @@ concurrency:
 
 # 注意：CUDA / PyTorch / 2DGS / COLMAP 重建训练依赖本地 GPU 环境，不强行放入普通 CI Runner；
 # GPU 端到端集成测试结果另行记录于 docs/acceptance-record.md 与 docs/v5-final-release-notes.md。
+# 环境依赖与 Git LFS 说明（T21）：
+# - Linux CI：`reconstruction-cpu-tests` 安装 libegl1/libgl1 + numpy/scipy/trimesh/pillow/opencv-python-headless/open3d/rtree/networkx/xatlas；
+# - Windows 本地复验：建议统一使用 `.\server\.venv\Scripts\python.exe`（已装 scipy/trimesh/pillow/numpy 等），避免与全局 Conda 混用；
+# - 二进制 8-SKU 资产（`shared-models/fullbody-2dgs-v5-ecommerce-8sku/`）与候选包需先执行 `git lfs pull` 后运行 `asset-gates`。
 
 jobs:
   server-tests:
@@ -57,13 +61,16 @@ jobs:
       - name: Run person-002 unit tests (weight-optional mode)
         run: |
           OOTD_SMPLX_NPZ="" python -m unittest discover -s reconstruction/person002/tests -v
-      - name: Run garment, seam-weld, harmonization, and layered clearance CPU tests
+      - name: Run garment, seam-weld, harmonization, adaptation, and layered occlusion CPU tests
         run: |
           python -m unittest \
             reconstruction/tests/test_mesh_weld.py \
             reconstruction/tests/test_pr66_garment_pipeline.py \
             reconstruction/tests/test_head_body_harmonization.py \
-            reconstruction/tests/test_layered_outfit_math.py -v
+            reconstruction/tests/test_layered_outfit_math.py \
+            reconstruction/tests/test_garment_adaptation.py \
+            reconstruction/tests/test_v22_layered_occlusion.py \
+            reconstruction/tests/test_v22_reconciliation.py -v
 
   web-build:
     name: Web TypeScript Check & Vite Build
@@ -140,6 +147,17 @@ jobs:
               [sys.executable, "server/validate_asset_package.py", "shared-models/fullbody-2dgs-v4", "--expected-garments", "6"],
               [sys.executable, "reconstruction/mesh_weld.py", "shared-models/fullbody-2dgs-v5-final/outer-001.glb", "--quiet"],
           ]
+          glb_8sku = pathlib.Path("shared-models/fullbody-2dgs-v5-ecommerce-8sku/person-001.glb")
+          if glb_8sku.is_file() and glb_8sku.read_bytes()[:4] == b"glTF":
+              cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/fullbody-2dgs-v5-ecommerce-8sku"])
+              cmds.append([sys.executable, "server/validate_asset_package.py", "shared-models/fullbody-2dgs-v5-ecommerce-8sku", "--expected-garments", "8"])
+          else:
+              print("SKIPPED: shared-models/fullbody-2dgs-v5-ecommerce-8sku binary LFS assets not materialized.")
+          preset_glb = pathlib.Path("shared-models/body-presets/preset-M.glb")
+          if preset_glb.is_file() and preset_glb.read_bytes()[:4] == b"glTF":
+              cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/body-presets"])
+          else:
+              print("SKIPPED: shared-models/body-presets binary LFS assets not materialized.")
           for cmd in cmds:
               print("RUN:", " ".join(cmd))
               subprocess.run(cmd, check=True)

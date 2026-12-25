@@ -54,6 +54,7 @@ import com.ootd.ai.ui.CaptureGuideScreen
 import com.ootd.ai.ui.HomeScreen
 import com.ootd.ai.ui.LayeredOutfitState
 import com.ootd.ai.ui.LookbookScreen
+import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
 import com.ootd.ai.ui.WardrobeScreen
@@ -86,6 +87,7 @@ internal sealed interface AppRoute {
 
 internal enum class MainTab(val title: String) {
     HOME("灵感"),
+    STORE("发现"),
     WARDROBE("衣橱"),
     LOOKBOOK("搭配")
 }
@@ -384,6 +386,7 @@ private fun OotdAppRoot() {
                                         Spacer(Modifier.height(5.dp))
                                         when (tab) {
                                             MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                                            MainTab.STORE -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
                                             MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
                                             MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
                                         }
@@ -423,6 +426,24 @@ private fun OotdAppRoot() {
                     assetsLoading = activeAssets == null && syncErr == null,
                     syncError = syncErr,
                     savedLookCount = lookbookOutfits.size,
+                    modifier = Modifier.padding(innerPadding)
+                )
+
+                MainTab.STORE -> StoreScreen(
+                    currentPresetId = selectedPersonId,
+                    onTryOnProduct = { prod ->
+                        // V2.1 P0-09/P0-10：传递完整 StoreGarmentRef（保留商家/来源/尺码表），
+                        // 禁止点击瞬间提前上报试穿事件，统一交由 TryOnScreen 在 Filament 首帧确认后以稳定 event_id 幂等上报。
+                        val ref = com.ootd.ai.data.StoreGarmentRef.fromStoreProduct(prod)
+                        launchTryOnSafely(
+                            TryOnLaunchConfig(
+                                initialPersonId = selectedPersonId,
+                                initialGarmentIds = listOf(prod.assetId),
+                                openAiTab = false,
+                                initialStoreGarments = listOf(ref)
+                            )
+                        )
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
 

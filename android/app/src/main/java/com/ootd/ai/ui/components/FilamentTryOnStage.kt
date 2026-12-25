@@ -84,8 +84,10 @@ private val DEFAULT_PERSON_STAGE_BOUNDS = StageBounds(
  */
 data class TryOnStageSnapshot(
     val personReady: Boolean = false,
+    val loadedPersonPath: String? = null,
     val loadingAssetIdBySlot: Map<String, String> = emptyMap(),
     val loadedAssetIdBySlot: Map<String, String> = emptyMap(),
+    val loadedPathBySlot: Map<String, String> = emptyMap(),
     val appliedSelection: LayeredOutfitSelection = LayeredOutfitSelection()
 )
 
@@ -136,6 +138,11 @@ fun FilamentTryOnStage(
     autoRotateEnabled: Boolean,
     isDarkStage: Boolean,
     modifier: Modifier = Modifier,
+    personPathOverride: String? = null,
+    slotPathOverrides: Map<String, String> = emptyMap(),
+    extraGarmentOptions: List<GarmentOption> = emptyList(),
+    adaptationGeneration: Long = 0L,
+    onLayerRenderConfirmed: (slot: String, path: String, generation: Long) -> Unit = { _, _, _ -> },
     onRetry: () -> Unit,
     onBack: () -> Unit,
     onSceneReady: () -> Unit,
@@ -191,13 +198,22 @@ fun FilamentTryOnStage(
         }
     }
 
-    val garments = assets.garments
+    val garments = remember(assets.garments, extraGarmentOptions) {
+        if (extraGarmentOptions.isEmpty()) assets.garments
+        else {
+            val map = linkedMapOf<String, GarmentOption>()
+            assets.garments.forEach { map[it.assetId] = it }
+            extraGarmentOptions.forEach { map[it.assetId] = it }
+            map.values.toList()
+        }
+    }
     val garmentsById = remember(garments) { garments.associateBy { it.assetId } }
     val multiSlot = remember(garments) { LayeredOutfitState.isMultiSlot(garments) }
+    val effectivePersonPath = personPathOverride?.takeIf { it.isNotBlank() } ?: assets.personPath
 
-    var personBounds by remember(assets, sceneRetry) { mutableStateOf<StageBounds?>(null) }
+    var personBounds by remember(sceneRetry) { mutableStateOf<StageBounds?>(null) }
     var stageSizePx by remember { mutableStateOf(IntSize.Zero) }
-    var framingPivot by remember(assets, sceneRetry) { mutableStateOf(Float3(0f, 0f, 0f)) }
+    var framingPivot by remember(sceneRetry) { mutableStateOf(Float3(0f, 0f, 0f)) }
 
     LaunchedEffect(personBounds, stageSizePx, turntableReady) {
         if (stageSizePx.width <= 0 || stageSizePx.height <= 0) return@LaunchedEffect
@@ -219,8 +235,9 @@ fun FilamentTryOnStage(
         }
     }
 
-    key(assets, sceneRetry) {
-        val personState = rememberTryOnModelState(modelLoader, assets.personPath)
+    // 仅随 sceneRetry 重建整个 SceneView，单槽位/人台路径变化仅重载对应 ModelLoader，保留相机/灯光/旋转角度无闪烁替换
+    key(sceneRetry) {
+        val personState = rememberTryOnModelState(modelLoader, effectivePersonPath)
         val innerReq = selection.idFor(LayeredOutfitState.SLOT_INNER_TOP)?.let { garmentsById[it] }
         val bottomReq = selection.idFor(LayeredOutfitState.SLOT_BOTTOM)?.let { garmentsById[it] }
         val outerReq = selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR)?.let { garmentsById[it] }
@@ -228,12 +245,18 @@ fun FilamentTryOnStage(
             selection.slotAssignments.values.firstOrNull()?.let { garmentsById[it] }
         } else null
 
-        val innerState = rememberTryOnModelState(modelLoader, (innerReq ?: fallbackSingleReq)?.path)
-        val bottomState = rememberTryOnModelState(modelLoader, bottomReq?.path)
-        val outerState = rememberTryOnModelState(modelLoader, outerReq?.path)
+        val innerPath = innerReq?.let { slotPathOverrides[LayeredOutfitState.SLOT_INNER_TOP] ?: it.path }
+            ?: fallbackSingleReq?.let { slotPathOverrides[it.slot] ?: it.path }
+        val bottomPath = bottomReq?.let { slotPathOverrides[LayeredOutfitState.SLOT_BOTTOM] ?: it.path }
+        val outerPath = outerReq?.let { slotPathOverrides[LayeredOutfitState.SLOT_OUTERWEAR] ?: it.path }
+
+        val innerState = rememberTryOnModelState(modelLoader, innerPath)
+        val bottomState = rememberTryOnModelState(modelLoader, bottomPath)
+        val outerState = rememberTryOnModelState(modelLoader, outerPath)
 
         var appliedStates by remember { mutableStateOf<Map<String, ModelLoadState.Ready>>(emptyMap()) }
         var loadedAssetIdBySlot by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var loadedPathBySlot by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var appliedSelection by remember { mutableStateOf(LayeredOutfitSelection()) }
         var garmentVerified by remember { mutableStateOf(false) }
         var rollbackGuard by remember { mutableStateOf(false) }
@@ -252,12 +275,13 @@ fun FilamentTryOnStage(
         }
 
         @Composable
-        fun ObserveSlotState(slotKey: String, reqGarment: GarmentOption?, state: ModelLoadState?) {
-            LaunchedEffect(state, reqGarment?.assetId) {
+        fun ObserveSlotState(slotKey: String, reqGarment: GarmentOption?, reqPath: String?, state: ModelLoadState?) {
+            LaunchedEffect(state, reqGarment?.assetId, reqPath, adaptationGeneration, personState) {
                 if (rollbackGuard) return@LaunchedEffect
                 if (reqGarment == null) {
                     appliedStates = appliedStates - slotKey
                     loadedAssetIdBySlot = loadedAssetIdBySlot - slotKey
+                    loadedPathBySlot = loadedPathBySlot - slotKey
                     appliedSelection = LayeredOutfitState.clearSlot(appliedSelection, slotKey)
                     return@LaunchedEffect
                 }
@@ -265,8 +289,16 @@ fun FilamentTryOnStage(
                     is ModelLoadState.Ready -> {
                         appliedStates = appliedStates + (slotKey to state)
                         loadedAssetIdBySlot = loadedAssetIdBySlot + (slotKey to reqGarment.assetId)
+                        if (!reqPath.isNullOrBlank()) {
+                            loadedPathBySlot = loadedPathBySlot + (slotKey to reqPath)
+                        }
                         appliedSelection = LayeredOutfitState.selectGarment(appliedSelection, reqGarment)
                         garmentVerified = true
+                        // 仅当人体和该槽位均 Ready 且等待下一渲染帧推进后再通知上层确认试穿（注：真机屏幕实显另需 Level 6 真机验收）
+                        if (personState is ModelLoadState.Ready && !reqPath.isNullOrBlank()) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            onLayerRenderConfirmed(slotKey, reqPath, adaptationGeneration)
+                        }
                     }
 
                     is ModelLoadState.Failed -> {
@@ -297,12 +329,12 @@ fun FilamentTryOnStage(
         }
 
         if (multiSlot) {
-            ObserveSlotState(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerState)
-            ObserveSlotState(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomState)
-            ObserveSlotState(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerState)
+            ObserveSlotState(LayeredOutfitState.SLOT_INNER_TOP, innerReq, innerPath, innerState)
+            ObserveSlotState(LayeredOutfitState.SLOT_BOTTOM, bottomReq, bottomPath, bottomState)
+            ObserveSlotState(LayeredOutfitState.SLOT_OUTERWEAR, outerReq, outerPath, outerState)
         } else {
             val singleSlot = fallbackSingleReq?.slot ?: LayeredOutfitState.SLOT_INNER_TOP
-            ObserveSlotState(singleSlot, fallbackSingleReq, innerState)
+            ObserveSlotState(singleSlot, fallbackSingleReq, innerPath, innerState)
         }
 
         LaunchedEffect(selection) {
@@ -323,12 +355,14 @@ fun FilamentTryOnStage(
             }
         }
 
-        LaunchedEffect(personState, loadingIds, loadedAssetIdBySlot, appliedSelection) {
+        LaunchedEffect(personState, effectivePersonPath, loadingIds, loadedAssetIdBySlot, loadedPathBySlot, appliedSelection) {
             onSnapshotChanged(
                 TryOnStageSnapshot(
                     personReady = personState is ModelLoadState.Ready,
+                    loadedPersonPath = if (personState is ModelLoadState.Ready) effectivePersonPath else null,
                     loadingAssetIdBySlot = loadingIds,
                     loadedAssetIdBySlot = loadedAssetIdBySlot,
+                    loadedPathBySlot = loadedPathBySlot,
                     appliedSelection = appliedSelection
                 )
             )

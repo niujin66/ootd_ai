@@ -271,6 +271,194 @@ class CatalogApi(
         }
     }
 
+    /** GET /v1/store/products */
+    fun storeProducts(
+        slot: String? = null,
+        q: String? = null,
+        merchantId: String? = null
+    ): List<StoreProduct> {
+        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
+        val params = buildList {
+            if (!slot.isNullOrBlank()) add("slot=${enc(slot)}")
+            if (!q.isNullOrBlank()) add("q=${enc(q)}")
+            if (!merchantId.isNullOrBlank()) add("merchant_id=${enc(merchantId)}")
+        }
+        val qs = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        val conn = open("/v1/store/products$qs", "GET")
+        try {
+            return StoreParser.parseProducts(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/store/products/{product_id}/tryon（带 event_id 幂等去重） */
+    fun recordProductTryOn(productId: String, eventId: String? = null): Int {
+        val enc = java.net.URLEncoder.encode(productId, "UTF-8")
+        val conn = open("/v1/store/products/$enc/tryon", "POST")
+        try {
+            if (!eventId.isNullOrBlank()) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val body = org.json.JSONObject().put("event_id", eventId).toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            return org.json.JSONObject(readBody(conn)).optInt("tryon_count", 0)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /v1/presets/bodies */
+    fun bodyPresets(kind: String = "all"): List<BodyPresetOption> {
+        val enc = java.net.URLEncoder.encode(kind, "UTF-8")
+        val conn = open("/v1/presets/bodies?kind=$enc", "GET")
+        try {
+            return StoreParser.parseBodyPresets(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/fit/evaluate */
+    fun evaluateFit(
+        productId: String,
+        presetId: String? = null,
+        fitPreference: String? = null
+    ): FitEvaluateResponse {
+        val payload = org.json.JSONObject().put("product_id", productId)
+        if (!presetId.isNullOrBlank()) payload.put("preset_id", presetId)
+        if (!fitPreference.isNullOrBlank()) payload.put("fit_preference", fitPreference)
+        val conn = open("/v1/fit/evaluate", "POST")
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseFitEvaluation(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/persons/generate-body */
+    fun generateCustomBody(req: GenerateBodyRequest): GenerateBodyResponse {
+        val payload = org.json.JSONObject()
+            .put("height_cm", req.heightCm)
+            .put("weight_kg", req.weightKg)
+            .put("chest_cm", req.chestCm)
+            .put("waist_cm", req.waistCm)
+            .put("hip_cm", req.hipCm)
+            .put("engine", req.engine)
+            .put("register_preset", req.registerPreset)
+        if (!req.personId.isNullOrBlank()) payload.put("person_id", req.personId)
+        if (!req.displayName.isNullOrBlank()) payload.put("display_name", req.displayName)
+        if (req.shoulderCm != null) payload.put("shoulder_cm", req.shoulderCm)
+
+        val conn = open("/v1/persons/generate-body", "POST", connectTimeout = 10000)
+        conn.readTimeout = 30000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseGenerateBody(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/share/outfits */
+    fun createOutfitShare(
+        personId: String,
+        catalogVersion: String,
+        garmentIds: List<String>,
+        title: String,
+        reason: String = ""
+    ): OutfitShareResponse {
+        val arr = org.json.JSONArray()
+        garmentIds.forEach { arr.put(it) }
+        val payload = org.json.JSONObject()
+            .put("person_id", personId)
+            .put("catalog_version", catalogVersion)
+            .put("garment_ids", arr)
+            .put("title", title)
+            .put("reason", reason)
+        val conn = open("/v1/share/outfits", "POST")
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseOutfitShare(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /v1/garments/adapt（按体型与尺码生成并缓存适配服装 GLB） */
+    fun adaptGarment(req: GarmentAdaptRequest): GarmentAdaptResponse {
+        val payload = StoreParser.serializeGarmentAdaptRequest(req)
+        val conn = open("/v1/garments/adapt", "POST", connectTimeout = 10000)
+        conn.readTimeout = 45000
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            return StoreParser.parseGarmentAdaptResponse(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 下载二进制 GLB 模型字节并校验魔数（供适配服装 / 预设人台 / 自定义人台 / 商城商品复用） */
+    fun downloadGlbBytes(relativeOrFullUrl: String, maxBytes: Long = 80L * 1024L * 1024L): ByteArray {
+        val targetPath = if (relativeOrFullUrl.startsWith("http://") || relativeOrFullUrl.startsWith("https://")) {
+            relativeOrFullUrl
+        } else {
+            val clean = if (relativeOrFullUrl.startsWith("/")) relativeOrFullUrl else "/$relativeOrFullUrl"
+            clean
+        }
+        val conn = if (targetPath.startsWith("http://") || targetPath.startsWith("https://")) {
+            (java.net.URL(targetPath).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 60000
+                setRequestProperty("ngrok-skip-browser-warning", "true")
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+        } else {
+            open(targetPath, "GET", connectTimeout = 10000).apply { readTimeout = 60000 }
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw ApiException(code, errBody.ifBlank { "模型下载失败（HTTP $code）" })
+            }
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        throw IllegalStateException("模型文件超过允许上限")
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            val bytes = out.toByteArray()
+            if (!AdaptiveAssetCache.hasGlbMagic(bytes)) {
+                throw IllegalStateException("服务端返回的数据不是有效的 glTF 2.0 二进制 GLB")
+            }
+            return bytes
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     companion object {
         const val MAX_RECONSTRUCT_VIDEO_BYTES: Long = 512L * 1024L * 1024L
         private const val STREAM_CHUNK_BYTES = 64 * 1024

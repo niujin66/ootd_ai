@@ -44,6 +44,29 @@ _BOTTOM_HIP_EASE = (6.0, 14.0)
 
 _RELAXED_TAGS = frozenset({"oversize", "oversized", "loose", "relaxed", "hoodie", "宽松", "落肩"})
 
+_FIT_TYPE_OFFSET_CM: dict[str, float] = {
+    "slim": -2.5,
+    "regular": 0.0,
+    "relaxed": 4.0,
+    "oversized": 7.5,
+}
+_STRETCH_EASE_ALLOWANCE_CM: dict[str, float] = {
+    "none": 0.0,
+    "low": 1.0,
+    "medium": 2.5,
+    "high": 4.0,
+}
+_PREFERENCE_OFFSET_CM: dict[str, float] = {
+    "修身": -2.5,
+    "slim": -2.5,
+    "合身": 0.0,
+    "regular": 0.0,
+    "微宽松": 2.5,
+    "relaxed": 2.5,
+    "宽松": 5.0,
+    "loose": 5.0,
+}
+
 
 def _to_positive_float(val: Any) -> float | None:
     if isinstance(val, bool) or val is None:
@@ -175,10 +198,15 @@ def _score_upper_size(
     body: dict[str, float],
     slot: str,
     relaxed: bool,
+    *,
+    band_shift: float = 0.0,
+    stretch_bonus: float = 0.0,
 ) -> tuple[float, dict[str, Any]] | None:
-    lo, hi = _UPPER_CHEST_EASE.get(slot, (4.0, 10.0))
+    base_lo, base_hi = _UPPER_CHEST_EASE.get(slot, (4.0, 10.0))
     if slot == "inner_top" and relaxed:
-        lo, hi = _RELAXED_TOP_CHEST_EASE
+        base_lo, base_hi = _RELAXED_TOP_CHEST_EASE
+    lo = max(1.0, base_lo + band_shift - stretch_bonus)
+    hi = max(lo + 3.0, base_hi + band_shift)
 
     chest_g = _to_positive_float(garment.get("chest_cm"))
     shoulder_g = _to_positive_float(garment.get("shoulder_cm"))
@@ -225,6 +253,9 @@ def _score_upper_size(
 def _score_bottom_size(
     garment: dict[str, Any],
     body: dict[str, float],
+    *,
+    band_shift: float = 0.0,
+    stretch_bonus: float = 0.0,
 ) -> tuple[float, dict[str, Any]] | None:
     waist_g = _to_positive_float(garment.get("waist_cm"))
     hip_g = _to_positive_float(garment.get("hip_cm"))
@@ -236,7 +267,9 @@ def _score_bottom_size(
 
     if waist_g is not None and "waist_cm" in body:
         ease = round(waist_g - body["waist_cm"], 1)
-        score += _range_penalty(ease, *_BOTTOM_WAIST_EASE, tight_weight=3.0, loose_weight=1.1)
+        w_lo = max(0.0, _BOTTOM_WAIST_EASE[0] + band_shift * 0.4 - stretch_bonus * 0.7)
+        w_hi = max(w_lo + 2.0, _BOTTOM_WAIST_EASE[1] + band_shift * 0.6)
+        score += _range_penalty(ease, w_lo, w_hi, tight_weight=3.0, loose_weight=1.1)
         details["waist"] = {
             "garment_cm": round(waist_g, 1),
             "body_cm": round(body["waist_cm"], 1),
@@ -247,7 +280,9 @@ def _score_bottom_size(
 
     if hip_g is not None and "hip_cm" in body:
         ease = round(hip_g - body["hip_cm"], 1)
-        score += _range_penalty(ease, *_BOTTOM_HIP_EASE, tight_weight=2.4, loose_weight=0.9) * 0.85
+        h_lo = max(2.0, _BOTTOM_HIP_EASE[0] + band_shift * 0.6 - stretch_bonus * 0.8)
+        h_hi = max(h_lo + 3.0, _BOTTOM_HIP_EASE[1] + band_shift * 0.8)
+        score += _range_penalty(ease, h_lo, h_hi, tight_weight=2.4, loose_weight=0.9) * 0.85
         details["hip"] = {
             "garment_cm": round(hip_g, 1),
             "body_cm": round(body["hip_cm"], 1),
@@ -295,8 +330,11 @@ def evaluate_fit(
     body_measurements: dict[str, Any] | None,
     tags: list[str] | None = None,
     display_name: str = "",
+    fit_type: str | None = None,
+    stretch: str = "none",
+    fit_preference: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate every size in ``size_chart`` and return the recommended size with ease details."""
+    """Evaluate every size in ``size_chart`` and return an explainable recommendation."""
     if not isinstance(size_chart, dict) or not size_chart:
         raise ValueError("该商品尚未录入尺码表（size_chart），暂无法评估推荐尺码")
 
@@ -314,14 +352,24 @@ def evaluate_fit(
         kw in name_lower for kw in ("宽松", "落肩", "卫衣", "oversize")
     )
 
+    norm_fit_type = (fit_type or ("relaxed" if relaxed else "regular")).strip().lower()
+    norm_stretch = (stretch or "none").strip().lower()
+    norm_pref = (fit_preference or "").strip().lower()
+    band_shift = _FIT_TYPE_OFFSET_CM.get(norm_fit_type, 0.0) + _PREFERENCE_OFFSET_CM.get(norm_pref, 0.0)
+    stretch_bonus = _STRETCH_EASE_ALLOWANCE_CM.get(norm_stretch, 0.0)
+
+    expected_fields = ("waist_cm", "hip_cm", "height_cm") if norm_slot == "bottom" else ("chest_cm", "shoulder_cm", "height_cm")
+    missing_measurements = [f for f in expected_fields if f not in body]
+    data_completeness = round((len(expected_fields) - len(missing_measurements)) / len(expected_fields), 2)
+
     scored: list[tuple[float, str, dict[str, Any]]] = []
     for raw_size, raw_dims in sorted(size_chart.items(), key=lambda kv: _size_sort_key(kv[0])):
         if not isinstance(raw_dims, dict):
             continue
         res = (
-            _score_bottom_size(raw_dims, body)
+            _score_bottom_size(raw_dims, body, band_shift=band_shift, stretch_bonus=stretch_bonus)
             if norm_slot == "bottom"
-            else _score_upper_size(raw_dims, body, norm_slot, relaxed)
+            else _score_upper_size(raw_dims, body, norm_slot, relaxed, band_shift=band_shift, stretch_bonus=stretch_bonus)
         )
         if res is None:
             continue
@@ -345,14 +393,36 @@ def evaluate_fit(
         }
         for sc, sz, det in scored[1:]
     ]
+    risks: list[str] = []
+    for region, label_zh in (("chest", "胸围"), ("waist", "腰围"), ("hip", "臀围"), ("shoulder", "肩宽")):
+        if region in best_details and float(best_details[region].get("ease_cm", 0.0)) < 0:
+            risks.append(f"{label_zh}余量为负（{best_details[region]['ease_cm']} cm），存在明显偏紧风险")
+    if missing_measurements:
+        risks.append(f"缺少人体参数：{', '.join(missing_measurements)}，本次按可用维度估算")
+
+    alt_size = alternatives[0]["size"] if alternatives else None
+    summary = _build_fit_summary(norm_slot, best_details)
+    explanation = f"推荐 {best_size} 码：{summary}"
+    if alt_size is not None:
+        explanation += f"；若偏好略有不同，可备选 {alt_size} 码（{alternatives[0]['fit_summary']}）"
+    if risks:
+        explanation += f"。注意：{risks[0]}"
 
     return {
         "product_id": product_id,
         "slot": norm_slot,
         "recommended_size": best_size,
-        "fit_summary": _build_fit_summary(norm_slot, best_details),
+        "alternative_size": alt_size,
+        "fit_summary": summary,
+        "explanation": explanation,
         "details": best_details,
         "alternatives": alternatives,
+        "risks": risks,
+        "missing_measurements": missing_measurements,
+        "data_completeness": data_completeness,
+        "fit_type": norm_fit_type,
+        "stretch": norm_stretch,
+        "fit_preference": fit_preference,
         "disclaimer": DISCLAIMER_ZH,
         "score": round(best_score, 2),
     }

@@ -55,6 +55,9 @@
             </div>
           </div>
 
+          <!-- 只读公开分享横幅 -->
+          <div id="shareReadonlyBanner" class="share-readonly-banner" hidden></div>
+
           <!-- 极轻手势引导（首次拖拽旋转后自动淡出） -->
           <div id="gestureHint" class="gesture-hint">拖拽旋转 · 滚轮缩放</div>
 
@@ -325,6 +328,76 @@
                 </div>
                 <select id="remotePersonSelect" class="remote-person-select" aria-label="切换云端试衣模特"></select>
               </div>
+              <div id="v2ConsumerBar" class="v2-consumer-bar">
+                <div class="v2-bar-row">
+                  <span class="remote-person-badge">体型预设</span>
+                  <div id="v2PresetChips" class="chip-wrap"></div>
+                  <button type="button" id="v2OpenBodyGenBtn" class="text-action">+ 自定义五围</button>
+                </div>
+                <div id="v2SlotSizeBar" class="v2-slot-size-bar">
+                  <div class="v2-slot-size-head">
+                    <span id="v2ActiveSlotLabel"><strong>独立尺码</strong> · 正在加载…</span>
+                    <div class="v2-size-chips" role="group" aria-label="选择调整槽位">
+                      <button type="button" class="chip-btn is-active" data-v2-slot="inner_top">上衣</button>
+                      <button type="button" class="chip-btn" data-v2-slot="bottom">下装</button>
+                      <button type="button" class="chip-btn" data-v2-slot="outerwear">外套</button>
+                    </div>
+                  </div>
+                  <div id="v2SizeChips" class="v2-size-chips"></div>
+                  <div id="v2AdaptDetail" class="v2-adapt-detail" hidden></div>
+                  <div id="v2LayerConflictBar" class="v2-conflict-bar" hidden role="alert" aria-live="assertive">
+                    <div id="v2LayerConflictTitle" class="v2-conflict-title"></div>
+                    <ul id="v2LayerConflictReasons" class="v2-conflict-reasons"></ul>
+                    <div id="v2LayerConflictActions" class="v2-conflict-actions" hidden>
+                      <button type="button" id="v2ConflictUpsizeOuterBtn" class="btn btn-outline btn-xs">换外套尺码</button>
+                      <button type="button" id="v2ConflictRemoveOuterBtn" class="btn btn-outline btn-xs">移除冲突外套</button>
+                      <button type="button" id="v2ConflictCancelBtn" class="btn btn-ghost btn-xs">取消（保留原搭配）</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="v2FitStatus" class="v2-fit-status" hidden></div>
+                <div class="v2-bar-row">
+                  <button type="button" id="v2CompareBtnA" class="text-action">锁定对比 A</button>
+                  <button type="button" id="v2CompareBtnB" class="text-action">对比当前 B</button>
+                  <button type="button" id="v2CompareClearBtn" class="text-action" hidden>清除对比</button>
+                  <button type="button" id="v2ShareOutfitBtn" class="text-action">分享当前搭配</button>
+                  <button type="button" id="v2CancelShareBtn" class="text-action" hidden>取消分享</button>
+                  <span id="v2ShareHint" class="muted-note"></span>
+                </div>
+                <div id="v2CompareBox" class="v2-compare-box" hidden>
+                  <div class="v2-compare-grid">
+                    <div class="v2-compare-card">
+                      <img id="v2CompareImgA" alt="对比视图 A" hidden />
+                      <span id="v2CompareMetaA">—</span>
+                    </div>
+                    <div class="v2-compare-card">
+                      <img id="v2CompareImgB" alt="对比视图 B" hidden />
+                      <span id="v2CompareMetaB">—</span>
+                    </div>
+                  </div>
+                  <div id="v2CompareDelta" class="muted-note"></div>
+                </div>
+              </div>
+              <dialog id="v2BodyGenDialog" class="server-dialog" closedby="any" aria-labelledby="v2BodyGenTitle">
+                <form id="v2BodyGenForm" class="dialog-box">
+                  <div class="dialog-header">
+                    <h2 id="v2BodyGenTitle">在线生成专属全身人台</h2>
+                    <button type="button" id="v2CloseBodyGenX" class="icon-close-btn" aria-label="关闭">✕</button>
+                  </div>
+                  <p class="muted-note">按身高、体重与三围实时生成（约 20ms，parametric-deform；若服务器已配 SMPL-X 权重则自动升级）。</p>
+                  <div class="input-row">
+                    <label class="field"><span>身高 (cm)</span><input id="v2BodyHeight" type="number" min="140" max="210" step="0.5" value="175" required /></label>
+                    <label class="field"><span>体重 (kg)</span><input id="v2BodyWeight" type="number" min="35" max="150" step="0.5" value="66" required /></label>
+                  </div>
+                  <div class="input-row">
+                    <label class="field"><span>胸围 (cm)</span><input id="v2BodyChest" type="number" min="65" max="140" step="0.5" value="92" required /></label>
+                    <label class="field"><span>腰围 (cm)</span><input id="v2BodyWaist" type="number" min="50" max="135" step="0.5" value="76" required /></label>
+                    <label class="field"><span>臀围 (cm)</span><input id="v2BodyHip" type="number" min="70" max="145" step="0.5" value="92" required /></label>
+                  </div>
+                  <div id="v2BodyGenErr" class="form-error" hidden></div>
+                  <button type="submit" id="v2BodyGenSubmit" class="btn btn-ink btn-block">生成并切换至该人台</button>
+                </form>
+              </dialog>
               <div class="section-head">
                 <h2>当前造型</h2>
                 <span id="outfitCountNote" class="muted-note">已搭 3 件</span>

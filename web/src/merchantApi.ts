@@ -20,6 +20,9 @@ export interface BodyPreset {
   hip_cm: number;
   shoulder_cm?: number;
   body_person_id: string;
+  body_asset_url?: string | null;
+  asset_available?: boolean;
+  sha256?: string | null;
 }
 
 export type SizeChart = Record<string, Record<string, number>>;
@@ -122,6 +125,9 @@ export interface FitEvaluateInput {
   product_id: string;
   body_measurements?: Partial<BodyMeasurementsPayload> & { shoulder_cm?: number };
   preset_id?: string;
+  fit_type?: "slim" | "regular" | "relaxed" | "oversized";
+  stretch?: "none" | "low" | "medium" | "high";
+  fit_preference?: "修身" | "合身" | "微宽松" | "宽松";
 }
 
 export interface FitDetailItem {
@@ -132,9 +138,23 @@ export interface FitDetailItem {
 export interface FitEvaluateResult {
   product_id?: string;
   recommended_size: string;
+  alternative_size?: string | null;
   fit_summary: string;
+  explanation?: string;
+  risks?: string[];
+  missing_measurements?: string[];
+  data_completeness?: number;
   details: Record<string, FitDetailItem>;
   disclaimer: string;
+}
+
+export class MerchantApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "MerchantApiError";
+    this.status = status;
+  }
 }
 
 export interface OutfitShareCreateInput {
@@ -149,18 +169,25 @@ export interface OutfitShareCreateInput {
 
 export interface OutfitShareRecord {
   share_id: string;
-  person_id: string;
-  catalog_version: string;
-  garment_ids: string[];
+  person_id?: string;
+  catalog_version?: string;
+  garment_ids?: string[];
   title?: string;
   reason?: string;
   weather_context?: Record<string, unknown> | null;
   expires_at?: string;
+  public_body?: {
+    preset_id: string;
+    display_name?: string;
+    asset_url: string;
+  } | null;
   garments?: Array<{
     asset_id: string;
     slot?: string;
     display_name?: string;
+    asset_url?: string;
     url?: string;
+    size_label?: string | null;
   }>;
 }
 
@@ -180,7 +207,7 @@ async function readJsonOrThrow<T>(res: Response, fallbackMsg: string): Promise<T
     } catch {
       // Ignore non-JSON error body.
     }
-    throw new Error(msg);
+    throw new MerchantApiError(res.status, msg);
   }
   return (await res.json()) as T;
 }
@@ -255,21 +282,24 @@ export async function fetchStoreProducts(
   return Array.isArray(data.products) ? data.products : [];
 }
 
-/** POST /v1/store/products/{product_id}/tryon */
+/** POST /v1/store/products/{product_id}/tryon（支持 event_id 幂等防重复计数） */
 export async function recordProductTryOn(
   catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
   productId: string,
-): Promise<void> {
+  eventId?: string,
+): Promise<{ product_id: string; tryon_count: number; deduplicated?: boolean }> {
   const res = await fetch(
     `${endpointBase(catalog)}/v1/store/products/${encodeURIComponent(productId)}/tryon`,
     {
       method: "POST",
-      headers: buildHeaders(catalog.token),
+      headers: {
+        ...buildHeaders(catalog.token),
+        ...(eventId ? { "Content-Type": "application/json" } : {}),
+      },
+      body: eventId ? JSON.stringify({ event_id: eventId }) : undefined,
     },
   );
-  if (!res.ok) {
-    throw new Error(`记录试穿次数失败（HTTP ${res.status}）`);
-  }
+  return readJsonOrThrow(res, "记录试穿次数失败");
 }
 
 /** POST /v1/merchants */
@@ -412,6 +442,96 @@ export async function fetchPublicOutfitShare(
     },
   );
   return readJsonOrThrow<OutfitShareRecord>(res, "读取分享造型失败");
+}
+
+/** DELETE /v1/share/{share_id}（主动取消/失效分享链接） */
+export async function deleteOutfitShare(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  shareId: string,
+): Promise<{ deleted: boolean; share_id: string }> {
+  const res = await fetch(
+    `${endpointBase(catalog)}/v1/share/${encodeURIComponent(shareId)}`,
+    {
+      method: "DELETE",
+      headers: buildHeaders(catalog.token),
+    },
+  );
+  return readJsonOrThrow(res, "取消分享失败");
+}
+
+export interface GarmentAdaptRequest {
+  product_id: string;
+  size: string;
+  preset_id?: string;
+  person_id?: string;
+  inner_asset_id?: string;
+  inner_adaptation_key?: string;
+  expected_inner_product_id?: string;
+  expected_inner_size?: string;
+  reference_size?: string;
+  adaptation_config?: Record<string, unknown>;
+}
+
+export type LayerConflictLevel = "none" | "warning" | "incompatible" | "unverified";
+export type RecommendedClientAction = "render" | "render_with_warning" | "keep_previous_and_prompt";
+
+export interface GarmentAdaptReport {
+  algo_version?: string;
+  metric_version?: string;
+  slot?: string;
+  target_size?: string;
+  confidence_level?: "high" | "medium" | "low";
+  estimated_mode?: boolean;
+  ease_cm?: Record<string, number>;
+  fit_warnings?: string[];
+  recommended_alternative?: string | null;
+  clamped_regions?: string[];
+  collision_before?: Record<string, number | string>;
+  collision_after?: Record<string, number | string>;
+  collision_final?: Record<string, number | string>;
+  quality?: Record<string, unknown>;
+  layer_metrics?: Record<string, number>;
+  layer_conflict_level?: LayerConflictLevel;
+  layer_conflict_reasons?: string[];
+  recommended_client_action?: RecommendedClientAction;
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
+  vertical_anchor_shift_mm?: number;
+  disclaimer?: string;
+}
+
+export interface GarmentAdaptResponse {
+  cache_key: string;
+  cached: boolean;
+  adapted_asset_url: string;
+  size_bytes: number;
+  glb_sha256?: string;
+  body_digest?: string;
+  confidence_level: "high" | "medium" | "low";
+  fit_warnings: string[];
+  layer_conflict_level?: LayerConflictLevel;
+  recommended_client_action?: RecommendedClientAction;
+  layer_conflict_reasons?: string[];
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
+  disclaimer: string;
+  report?: GarmentAdaptReport;
+}
+
+/** POST /v1/garments/adapt（按体型与尺码生成并缓存适配服装 GLB） */
+export async function adaptGarmentForBody(
+  catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
+  payload: GarmentAdaptRequest,
+  signal?: AbortSignal,
+): Promise<GarmentAdaptResponse> {
+  const res = await fetch(`${endpointBase(catalog)}/v1/garments/adapt`, {
+    method: "POST",
+    signal,
+    headers: {
+      ...buildHeaders(catalog.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  return readJsonOrThrow<GarmentAdaptResponse>(res, "服装自适应变形失败");
 }
 
 export interface GenerateBodyPayload {

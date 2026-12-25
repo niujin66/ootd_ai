@@ -187,4 +187,33 @@ class TryOnViewModelTest {
         vm.bindSession(a, cfg)
         assertEquals("top-001", vm.selection.idFor("inner_top"))
     }
+
+    @Test
+    fun `undo clearAll size and bodySwitchSeq work cleanly`() {
+        val vm = TryOnViewModel()
+        val a = assets()
+        vm.bindSession(a, TryOnLaunchConfig(initialGarmentIds = listOf("top-001")))
+        assertFalse(vm.canUndo)
+
+        vm.selectGarment(top2)
+        assertTrue(vm.canUndo)
+        assertEquals("top-002", vm.selection.idFor("inner_top"))
+
+        assertTrue(vm.undoLastSelection())
+        assertEquals("top-001", vm.selection.idFor("inner_top"))
+        assertFalse(vm.canUndo)
+
+        vm.clearAllGarments()
+        assertNull(vm.selection.idFor("inner_top"))
+        assertTrue(vm.undoLastSelection())
+        assertEquals("top-001", vm.selection.idFor("inner_top"))
+
+        vm.selectSize("xl")
+        assertEquals("XL", vm.selectedSize)
+
+        val seq1 = vm.selectBodyPreset("preset-s")
+        val seq2 = vm.selectBodyPreset("preset-l")
+        assertTrue(seq2 > seq1)
+        assertEquals("preset-l", vm.selectedPresetId)
+    }
 }

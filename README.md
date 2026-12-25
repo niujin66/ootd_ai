@@ -1,6 +1,56 @@
-# OOTD AI · 衣序
+# OOTD ATELIER · 衣序 2.0 / 2.2
 
-衣序（OOTD ATELIER）面向日常穿搭，在 Android 与 Web 端提供高写实人物 3D 模型、多槽位分层试衣、基于场景与偏好的智能推荐，以及 360° 采集引导与端云异步 2DGS 重建闭环。
+**一句话定位**：面向中小服装商家与年轻消费者的 **B2B2C 三维电商试衣与跨店混搭平台**——商家低成本完成一次商品 3D 数字化上新，消费者按 S/M/L 标准人台或自定义五围人体免费逛店、360° 混搭新旧衣物、获取可解释尺码建议并分享搭配。
+
+> 核心商业价值（降退货、提转化、省棚拍成本）属于**待实地实验验证目标**；未采集真实用户与商家数据前，不作已验证结论宣称。
+
+## 衣序 2.2 分层叠穿与全项目集成验收（`feat/v2.2-integration-acceptance`）
+
+- **叠穿契约与缓存一致性（T01–T05）**：`server/app.py` 保留已校验内搭元数据并向 `adapt_garment_glb(inner_size_chart=...)` 透传服务端权威尺寸行；缓存升级 `cache-v2.2`（纳入内搭商品/版本/尺寸行/归属并 fail-closed）；12 组固定用例隔离 HTTP 实测实现 **12/12 冷热缓存与声明/下载/离线 GLB SHA 全一致**（`outputs/v22-integration/t05-after-fix`）。
+- **双端原子提交与三态冲突回滚（T06–T10）**：Web（`web/src/v2ConsumerBar.ts`）与 Android（`TryOnViewModel.kt`）均引入双快照状态机（`lastCommitted` vs `staged`），实现 `none / render`、`warning / render_with_warning`、`incompatible / keep_previous_and_prompt` 三按钮拦截与缺字段「叠穿尚未校验」提示；冲突/失败/取消不增加试穿计数。
+- **权限、公开分享与性能基准（T18–T22）**：补齐公开分享撤销 `owner_principal_id` 校验、私有键清洗、商品下架提示及 `/v1/merchant/overview` 店铺作用域隔离（`server/tests` 199/199 通过，1 skipped）；Web `?share=` 只读页跳过默认试穿并隐藏侧栏/编辑/上传入口；采集服务端性能基准（热缓存 P95 **`47.99 ms`**，未缓存冷启动 P95 **`1715.72 ms`**，瓶颈定位在高面数 `top-003`/`outer-002`）。
+- **可撤回候选资产与阈值研究（T13–T16）**：在独立目录 `shared-models/candidates/v22-asset-fixes/`（未覆盖原 8-SKU 资产）产出 `top-003.glb` / `outer-002.glb` 领高修整候选；288 组对比显示 `outer-002` 显著改善但 `top-003 + outer-001` 有 10 组 `none→warning` 退化，故保持独立候选状态；阈值研究确认维持 **`2.5%`** 默认警示阈值。
+- **当前明确阻塞项**：Android 真机实测与 10 分钟 FPS/PSS 压测（`adb devices` 为空）、Release 签名 APK 与 `apksigner` 验证（无授权 `release.jks`）、线上真实大模型评测（无 API Key）、商家访谈（T26）与 30–50 人用户实验（T27）。详见 [`29-v22-release-review-and-delivery.md`](docs/v2-ecommerce/29-v22-release-review-and-delivery.md)。
+
+### V2.2 常用本地复验命令（Windows PowerShell）
+
+```powershell
+$py = '.\server\.venv\Scripts\python.exe'
+# 1) 隔离 HTTP 12 组冷热缓存 + 双 SHA 严格验收（自动建临时库并关闭服务）
+& $py server/tools/run_v22_http_acceptance.py --cases 12cases --output-dir outputs/v22-integration/t05-recheck
+# 2) 服务端全量测试 & 几何/V2.2 专项 CPU 测试
+& $py -m unittest discover -s server/tests -v
+& $py -m unittest reconstruction/tests/test_garment_adaptation.py reconstruction/tests/test_mesh_weld.py reconstruction/tests/test_v22_layered_occlusion.py reconstruction/tests/test_v22_reconciliation.py -v
+# 3) 服务端适配/缓存/下载性能基准
+& $py server/tools/bench_v22_perf.py --output-dir outputs/v22-integration/t22-perf
+# 4) Web 类型检查与构建
+Push-Location web; npx tsc --noEmit; npm run build; Pop-Location
+```
+
+**V2.2 新增/关键 `report` 响应字段**：`layer_conflict_level`（`none | warning | incompatible | unverified`）、`recommended_client_action`（`render | render_with_warning | keep_previous_and_prompt`）、`layer_validation_status`（`verified | unverified`）、`layer_conflict_reasons`、`layer_metrics`、`vertical_anchor_shift_mm`。
+
+## 衣序 2.0 核心能力闭环（`feat/v2-integration-and-optimization`）
+
+- **B 端商家 3D 上新工作台（`web/`）**：直接以 `GET /v1/merchant/products` 为权威数据源同步草稿/上架/下架状态，支持 1 分钟视频重建上传、GLB 检查、尺码表录入、概览看板与明确错误分级（401/403/404/500/离线演示）。
+- **C 端消费者商城与混搭试衣（`android/` + `web/`）**：
+  - Android 新增「发现」商城 Tab（`StoreScreen.kt`）、双列商品卡片、搜索/分类/店铺/收藏筛选、商品详情与实时尺码建议、`StoreProduct` 一键试穿并上报幂等试穿埋点（`event_id`）；
+  - 试衣间支持 S/M/L 预设与个人五围人体切换、跨店商品 × 个人旧衣叠穿、撤销/清空与公开只读搭配分享（`DELETE /v1/share/{id}` 取消分享、默认不公开私有人体）。
+- **在线个性化全身生成（`POST /v1/persons/generate-body`）**：脱离外部手工工具，双轨支持 `smplx-fitted`（需本地授权权重 `OOTD_SMPLX_MODEL_DIR`）与默认零依赖 `parametric-deform`（纯 NumPy 实测 `~20 ms`，颈部接缝 `0.016 mm`），内置躯干水平截面周长近似自检（`measure_body_circumferences`）。
+- **分区域服装自适应与统一穿模口径（`reconstruction/garment_adaptation/` + `POST /v1/garments/adapt`）**：按解剖区域平滑变形、区分全顶点与可见外表面两套穿模口径、阻尼多层碰撞修正与焊接法线重建，带磁盘缓存与过紧低可信告警。
+- **可解释尺码推荐（`server/fit_evaluator.py`）**：支持版型（`slim/regular/relaxed/oversized`）、面料弹性（`none/low/medium/high`）、穿衣偏好、备选码、风险提示与数据完整度。
+
+## 快速文档导航（衣序 2.0）
+
+| 模块 | 文档入口 | 说明 |
+|---|---|---|
+| **V2.2 封版评审与交付总报告** | [29-v22-release-review-and-delivery.md](docs/v2-ecommerce/29-v22-release-review-and-delivery.md) · [V22_INTEGRATION_TRACKER.md](docs/v2-ecommerce/V22_INTEGRATION_TRACKER.md) | T01–T30 状态总表、12 组对照、候选资产与阈值研究、PR 草稿、真机手册与 150s 演示脚本 |
+| **最新全仓审计与进度** | [05-current-technical-audit.md](docs/v2-ecommerce/05-current-technical-audit.md) · [DEVELOPMENT_TRACKER.md](docs/v2-ecommerce/DEVELOPMENT_TRACKER.md) | 架构图、28 条路由调用矩阵、P0/P1/P2 问题与验证证据 |
+| **8 件商品与 S/M/L 规格** | [04-v2-catalog-and-body-spec.md](docs/v2-ecommerce/04-v2-catalog-and-body-spec.md) · [catalog-v2-8products.json](docs/v2-ecommerce/catalog-v2-8products.json) | 单一事实源清单、尺码表与 `preset-standin` 口径说明 |
+| **96 组几何适配质量报告** | [15-asset-quality-report.md](docs/v2-ecommerce/15-asset-quality-report.md) | 8 商品 × 3 体型 × 4 尺码真实双口径穿模与可信度实测 |
+| **实地验证工具包** | [店主访谈包](docs/v2-ecommerce/interviews/merchant-interview-kit.md) · [用户交叉实验问卷与脚本](docs/v2-ecommerce/user-study/crossover-study-protocol-and-survey.md) | 空白模板 + 零依赖统计脚本（无虚构数据） |
+
+<details>
+<summary>衣序 1.0 校赛阶段验收归档（2026-12-09 至 2026-12-14）</summary>
 
 ## 2026-12-14 初审前工程验收快照（`main @ a189187` 基准 + 文档同步）
 
@@ -99,6 +149,7 @@ B 已在 Xiaomi 上复测 Android PR #41 的最终提交，C 已在模拟器验�
 
 [参赛材料](competition/)的开发、技术、测试和 AI 交互记录已补充 11 月 21 日进展。文件名暂保留“待填”，报名表的队名待确认。源码 ZIP 为此前草稿，冻结时按实际实现重新生成并复验。
 
+</details>
 </details>
 
 ## 队员从这里开始

@@ -17,6 +17,7 @@ import {
   loadServerConfig,
   requestRecommendation,
   resolveGarmentMeta,
+  resolveRemoteAssetUrl,
   saveCustomLook,
   saveServerConfig,
   uploadAssetToServer,
@@ -41,6 +42,7 @@ import {
 } from "./garmentMaker";
 import { PosterTheme, renderEditorialPoster } from "./poster";
 import { escapeHtml, safeImageUrl, setFileSummary } from "./dom";
+import { createV2ConsumerBar } from "./v2ConsumerBar";
 import { CameraPreset, LayerMeshSpec, OotdStageViewer, StudioBackdrop } from "./viewer";
 
 const SLOT_SHORT_LABELS: Record<SlotName, string> = {
@@ -336,8 +338,13 @@ function refreshFitAdjustPanel(): void {
   fitAdjustBar.hidden = false;
 }
 
-async function syncStageScene(): Promise<void> {
-  if (!activeCatalog) return;
+async function syncStageScene(overrideOpts?: {
+  personId?: string;
+  personUrl?: string;
+  personIsCustom?: boolean;
+  adaptedUrlBySlot?: Partial<Record<SlotName, string>>;
+}): Promise<boolean> {
+  if (!activeCatalog) return false;
   const worn = getWornGarments();
   const headers: Record<string, string> | undefined =
     activeCatalog.source === "remote"
@@ -347,27 +354,46 @@ async function syncStageScene(): Promise<void> {
         }
       : undefined;
 
+  const bodyOv = overrideOpts?.personUrl
+    ? {
+        personId: overrideOpts.personId || activeCatalog.person.assetId,
+        personUrl: overrideOpts.personUrl,
+        isCustom: Boolean(overrideOpts.personIsCustom),
+      }
+    : v2ConsumerBar.getActiveBodyOverride();
+
+  const effectivePersonKey = bodyOv?.personId || activeCatalog.person.assetId;
+  const effectivePersonUrl = bodyOv?.personUrl || activeCatalog.person.url;
+  const adaptedUrls = overrideOpts?.adaptedUrlBySlot ?? v2ConsumerBar.getActiveAdaptedUrls();
+
   const specs: LayerMeshSpec[] = [
     {
-      key: activeCatalog.person.assetId,
-      url: activeCatalog.person.url,
-      headers: activeCatalog.person.isCustom ? undefined : headers,
-      normalizePerson: Boolean(activeCatalog.person.isCustom),
+      key: effectivePersonKey,
+      url: effectivePersonUrl,
+      headers: activeCatalog.person.isCustom && !bodyOv ? undefined : headers,
+      // 严禁对标准预设 S/M/L 自动归一化高度，否则会抵消不同体型真实身高差
+      normalizePerson: Boolean(activeCatalog.person.isCustom && !bodyOv),
     },
-    ...worn.map((g) => ({
-      key: g.assetId,
-      url: g.url,
-      headers: g.isCustom ? undefined : headers,
-      fitOffset: g.fitOffset,
-    })),
+    ...worn.map((g) => {
+      const slotKey = g.slot as SlotName;
+      const adaptedUrl = adaptedUrls[slotKey];
+      return {
+        key: g.assetId,
+        url: adaptedUrl || g.url,
+        headers: g.isCustom && !adaptedUrl ? undefined : headers,
+        fitOffset: adaptedUrl ? undefined : g.fitOffset,
+      };
+    }),
   ];
 
   stageLoader.hidden = false;
   stageLoaderText.textContent = worn.length
     ? `正在更换 ${worn.map((g) => resolveGarmentMeta(g).shortName).join(" + ")}…`
     : "正在加载试衣模型…";
+  let renderedOk = false;
   try {
-    await viewer.setOutfitLayers(specs, activeCatalog.person.assetId);
+    const seq = await viewer.setOutfitLayers(specs, effectivePersonKey);
+    renderedOk = await viewer.awaitRenderedFrame(seq);
   } catch (err) {
     showToast(err instanceof Error ? err.message : "试衣模型加载失败");
   } finally {
@@ -375,6 +401,7 @@ async function syncStageScene(): Promise<void> {
   }
   updateStatusBadges();
   refreshFitAdjustPanel();
+  return renderedOk;
 }
 
 function updateStatusBadges(): void {
@@ -568,7 +595,12 @@ function renderGarmentGrid(): void {
       }
       renderActiveOutfitStrip();
       renderGarmentGrid();
-      void syncStageScene();
+      if (activeCatalog?.source === "remote") {
+        // 远端模式统一经由 adapt -> setOutfitLayers -> awaitRenderedFrame -> 上报试穿事件
+        void v2ConsumerBar.refreshFitForSelection();
+      } else {
+        void syncStageScene();
+      }
     });
 
     card.addEventListener("keydown", (e) => {
@@ -944,6 +976,7 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   renderLookbook();
   renderCustomPersonList();
   merchantWorkbench.syncCatalog(merged);
+  void v2ConsumerBar.syncCatalog(merged);
   scanRemoteNotice.hidden = merged.source === "remote";
 
   const hdrs: Record<string, string> | undefined =
@@ -1620,6 +1653,10 @@ async function bootstrap(): Promise<void> {
   renderOccasionsAndChips();
   customStoredAssets = await listCustomAssets();
   const cfg = loadServerConfig();
+  const hasShareParam =
+    new URLSearchParams(window.location.search).has("share") ||
+    /^\/share\/[A-Za-z0-9_-]+/.test(window.location.pathname);
+
   if (cfg.mode === "remote") {
     try {
       const persons = await fetchRemotePersons(cfg.baseUrl, cfg.token).catch(() => [] as RemotePersonSummary[]);
@@ -1629,6 +1666,11 @@ async function bootstrap(): Promise<void> {
           ? cfg.personId
           : persons[0]?.personId) || "person-001";
       const cat = await fetchRemoteCatalog(cfg.baseUrl, cfg.token, targetPersonId);
+      if (hasShareParam) {
+        activeCatalog = cat;
+        await v2ConsumerBar.inspectShareFromUrl();
+        return;
+      }
       renderCatalogInfo(cat);
       return;
     } catch {
@@ -1637,7 +1679,73 @@ async function bootstrap(): Promise<void> {
     }
   }
   const localCat = await fetchLocalCatalog();
+  if (hasShareParam) {
+    activeCatalog = localCat;
+    await v2ConsumerBar.inspectShareFromUrl();
+    return;
+  }
   renderCatalogInfo(localCat);
 }
+
+const v2ConsumerBar = createV2ConsumerBar({
+  getCatalog: () => activeCatalog,
+  getSelection: () => ({ ...selection }),
+  restoreSelection: (nextSel) => {
+    selection.inner_top = nextSel.inner_top;
+    selection.outerwear = nextSel.outerwear;
+    selection.bottom = nextSel.bottom;
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+  },
+  applyAdaptedStage: async (opts) => {
+    return syncStageScene({
+      personId: opts.personId,
+      personUrl: opts.personUrl,
+      personIsCustom: opts.personIsCustom,
+      adaptedUrlBySlot: opts.adaptedUrlBySlot,
+    });
+  },
+  applyShareScene: async (share, baseUrl) => {
+    const cleanBase = baseUrl.replace(/\/+$/, "");
+    const specs: LayerMeshSpec[] = [];
+    const personUrl = share.public_body?.asset_url
+      ? resolveRemoteAssetUrl(cleanBase, share.public_body.asset_url)
+      : activeCatalog?.person.url || "/demo-assets/person-001.glb";
+    const personKey = share.public_body?.preset_id || "share-public-body";
+    specs.push({
+      key: personKey,
+      url: personUrl,
+      // 公开分享路由严禁携带任何私有 Authorization token
+      headers: { "ngrok-skip-browser-warning": "true" },
+      normalizePerson: false,
+    });
+    for (const g of share.garments || []) {
+      const rawUrl = g.asset_url || g.url;
+      if (!rawUrl) continue;
+      specs.push({
+        key: g.asset_id,
+        url: resolveRemoteAssetUrl(cleanBase, rawUrl),
+        headers: { "ngrok-skip-browser-warning": "true" },
+      });
+    }
+    stageLoader.hidden = false;
+    stageLoaderText.textContent = "正在还原公开只读 3D 搭配…";
+    try {
+      const seq = await viewer.setOutfitLayers(specs, personKey);
+      await viewer.awaitRenderedFrame(seq);
+      const sharedNames = (share.garments || []).map((g) => g.display_name || g.asset_id);
+      if (sharedNames.length) {
+        wornSummaryText.textContent = sharedNames.join(" · ");
+      }
+    } finally {
+      stageLoader.hidden = true;
+    }
+  },
+  getCameraState: () => viewer.getCameraState(),
+  setCameraState: (st) => viewer.setCameraState(st),
+  captureSnapshot: () => viewer.captureSnapshotDataUrl(),
+    getDiagnostics: () => viewer.getStageDiagnostics(),
+  onToast: (msg: string) => showToast(msg),
+});
 
 void bootstrap();

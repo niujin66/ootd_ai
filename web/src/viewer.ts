@@ -158,6 +158,64 @@ interface ThumbRig {
   root: THREE.Group;
 }
 
+export interface LayerDiagnosticInfo {
+  key: string;
+  url: string;
+  objectUuid: string;
+  visible: boolean;
+  scale: [number, number, number];
+  vertexCount: number;
+  positionDigest: string;
+  bboxMin: [number, number, number];
+  bboxMax: [number, number, number];
+  bboxSize: [number, number, number];
+  materialCount: number;
+  hasValidMaterial: boolean;
+}
+
+export interface StageDiagnostics {
+  seq: number;
+  personKey: string;
+  personUrl: string;
+  personHeightM: number;
+  layers: LayerDiagnosticInfo[];
+  rendererInfo: {
+    geometries: number;
+    textures: number;
+    calls: number;
+    triangles: number;
+  };
+  updatedAt: string;
+}
+
+function computeObjectPositionDigest(root: THREE.Object3D): { vertexCount: number; digest: string } {
+  let vertexCount = 0;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  root.updateMatrixWorld(true);
+  root.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const pos = child.geometry?.getAttribute?.("position");
+    if (!pos) return;
+    const count = pos.count;
+    vertexCount += count;
+    const step = Math.max(1, Math.floor(count / 256));
+    for (let i = 0; i < count; i += step) {
+      const x = Math.round(pos.getX(i) * 10000);
+      const y = Math.round(pos.getY(i) * 10000);
+      const z = Math.round(pos.getZ(i) * 10000);
+      h1 = Math.imul(h1 ^ (x + 17), 0x01000193) >>> 0;
+      h1 = Math.imul(h1 ^ (y + 31), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (z + 47), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (i + count), 0x01000193) >>> 0;
+    }
+  });
+  return {
+    vertexCount,
+    digest: `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`,
+  };
+}
+
 export class OotdStageViewer {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -198,10 +256,13 @@ export class OotdStageViewer {
   private thumbRig: ThumbRig | null = null;
 
   private mountedByKey = new Map<string, THREE.Object3D>();
+  private mountedUrlByKey = new Map<string, string>();
   private activePersonKey = "";
+  private activePersonUrl = "";
   private currentBackdrop: StudioBackdrop = "gallery";
   private currentPreset: CameraPreset = "full";
   private loadSeq = 0;
+  private lastRenderedSeq = 0;
   private swapPulse = 1;
   private firstInteractFired = false;
   private firstInteractCb: (() => void) | null = null;
@@ -492,7 +553,7 @@ export class OotdStageViewer {
     this.renderer.render(this.scene, this.camera);
   }
 
-  public async setOutfitLayers(specs: LayerMeshSpec[], personKey = "person-001"): Promise<void> {
+  public async setOutfitLayers(specs: LayerMeshSpec[], personKey = "person-001"): Promise<number> {
     const seq = ++this.loadSeq;
     const loadedEntries = await Promise.all(
       specs.map(async (spec) => {
@@ -503,21 +564,23 @@ export class OotdStageViewer {
     );
 
     if (this.disposed || seq !== this.loadSeq) {
-      return;
+      return seq;
     }
 
     const personEntry = loadedEntries.find((item) => item.key === personKey);
     const personObj = personEntry?.obj;
-    const personChanged = this.activePersonKey !== personKey;
+    const nextPersonUrl = personEntry?.spec.url || "";
+    const personChanged = this.activePersonKey !== personKey || this.activePersonUrl !== nextPersonUrl;
+    const firstMount = !this.personCentered;
     if (personObj && (personChanged || !this.personCentered)) {
       this.activePersonKey = personKey;
+      this.activePersonUrl = nextPersonUrl;
       personObj.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(personObj);
       if (!box.isEmpty()) {
-        let scaleFactor = 1;
         if (personEntry.spec.normalizePerson) {
           const rawHeight = Math.max(box.max.y - box.min.y, 0.01);
-          scaleFactor = 1.7 / rawHeight;
+          const scaleFactor = 1.7 / rawHeight;
           personObj.scale.setScalar(scaleFactor);
           personObj.updateMatrixWorld(true);
         }
@@ -527,36 +590,152 @@ export class OotdStageViewer {
         this.outfitRoot.position.set(-cx, -normedBox.min.y, -cz);
         this.personHeight = Math.max(normedBox.max.y - normedBox.min.y, 1.2);
         this.personCentered = true;
-        this.focusCamera("full");
+        if (firstMount) {
+          this.focusCamera("full", true);
+        }
       }
     }
 
-    // 原子替换已挂载图层，同步应用自定义成衣贴合微调与人台缩放
+    // 原子替换已挂载图层，保留相机方位/缩放/灯光，不重建 WebGLRenderer
     for (const prev of this.mountedByKey.values()) {
       this.outfitRoot.remove(prev);
     }
     const nextMap = new Map<string, THREE.Object3D>();
+    const nextUrlMap = new Map<string, string>();
     for (const entry of loadedEntries) {
       if (entry.key !== personKey) {
         this.applyLayerFitOffset(entry.obj, entry.spec.fitOffset);
       }
       this.outfitRoot.add(entry.obj);
       nextMap.set(entry.key, entry.obj);
+      nextUrlMap.set(entry.key, entry.spec.url);
     }
-    const firstMount = !personChanged;
     this.mountedByKey = nextMap;
+    this.mountedUrlByKey = nextUrlMap;
+    this.lastRenderedSeq = seq;
 
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    if (!firstMount && !reducedMotion) {
-      this.swapPulse = 0.988;
-      this.outfitRoot.scale.setScalar(this.swapPulse);
-    } else {
-      this.swapPulse = 1;
-      this.outfitRoot.scale.setScalar(1);
-    }
+    // 禁止用缩放动画伪装尺码几何变形：直接真实替换
+    this.swapPulse = 1;
+    this.outfitRoot.scale.setScalar(1);
 
     this.renderer.render(this.scene, this.camera);
-    this.needsRender = this.swapPulse < 0.9995;
+    this.needsRender = false;
+    this.publishDiagnostics();
+    return seq;
+  }
+
+  /**
+   * 显式确认真实渲染帧已执行且挂载对象有效（非零缩放、可见、含有效材质）。
+   * 仅在通过检查后才允许业务层上报“有效试穿”。
+   */
+  public async awaitRenderedFrame(expectedSeq: number): Promise<boolean> {
+    if (this.disposed || expectedSeq !== this.loadSeq || expectedSeq !== this.lastRenderedSeq) {
+      return false;
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (this.disposed || expectedSeq !== this.loadSeq || expectedSeq !== this.lastRenderedSeq) {
+      return false;
+    }
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (this.disposed || expectedSeq !== this.loadSeq || expectedSeq !== this.lastRenderedSeq) {
+      return false;
+    }
+    const diag = this.getStageDiagnostics();
+    this.publishDiagnostics(diag);
+    if (diag.layers.length === 0) return false;
+    return diag.layers.every((l) => {
+      const nonZeroScale = l.scale[0] > 0.001 && l.scale[1] > 0.001 && l.scale[2] > 0.001;
+      return l.visible && nonZeroScale && l.vertexCount > 0 && l.hasValidMaterial;
+    });
+  }
+
+  public getStageDiagnostics(): StageDiagnostics {
+    const layers: LayerDiagnosticInfo[] = [];
+    for (const [key, obj] of this.mountedByKey.entries()) {
+      obj.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = new THREE.Vector3();
+      if (!box.isEmpty()) box.getSize(size);
+      const { vertexCount, digest } = computeObjectPositionDigest(obj);
+      let matCount = 0;
+      let hasValidMat = false;
+      obj.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (!m) continue;
+          matCount += 1;
+          hasValidMat = true;
+        }
+      });
+      layers.push({
+        key,
+        url: this.mountedUrlByKey.get(key) || "",
+        objectUuid: obj.uuid,
+        visible: obj.visible,
+        scale: [
+          Number(obj.scale.x.toFixed(4)),
+          Number(obj.scale.y.toFixed(4)),
+          Number(obj.scale.z.toFixed(4)),
+        ],
+        vertexCount,
+        positionDigest: digest,
+        bboxMin: [
+          Number(box.min.x.toFixed(4)),
+          Number(box.min.y.toFixed(4)),
+          Number(box.min.z.toFixed(4)),
+        ],
+        bboxMax: [
+          Number(box.max.x.toFixed(4)),
+          Number(box.max.y.toFixed(4)),
+          Number(box.max.z.toFixed(4)),
+        ],
+        bboxSize: [
+          Number(size.x.toFixed(4)),
+          Number(size.y.toFixed(4)),
+          Number(size.z.toFixed(4)),
+        ],
+        materialCount: matCount,
+        hasValidMaterial: hasValidMat,
+      });
+    }
+    return {
+      seq: this.lastRenderedSeq,
+      personKey: this.activePersonKey,
+      personUrl: this.activePersonUrl,
+      personHeightM: Number(this.personHeight.toFixed(4)),
+      layers,
+      rendererInfo: {
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  private publishDiagnostics(diag?: StageDiagnostics): void {
+    const info = diag || this.getStageDiagnostics();
+    (window as unknown as Record<string, unknown>).__ootdStageDiagnostics = info;
+  }
+
+  public getCameraState(): { pos: [number, number, number]; target: [number, number, number] } {
+    return {
+      pos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+    };
+  }
+
+  public setCameraState(state: { pos: [number, number, number]; target: [number, number, number] }): void {
+    this.cameraTween = null;
+    this.camera.position.set(state.pos[0], state.pos[1], state.pos[2]);
+    this.controls.target.set(state.target[0], state.target[1], state.target[2]);
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    this.needsRender = false;
   }
 
   public captureTransparentStageCanvas(): HTMLCanvasElement {

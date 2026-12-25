@@ -18,6 +18,7 @@
 import { resolveGarmentMeta, type ActiveCatalog, type CatalogAsset, type SlotName } from "./catalog";
 import { escapeHtml, safeImageUrl } from "./dom";
 import {
+  MerchantApiError,
   createMerchantProduct,
   fetchMerchantOverview,
   fetchMerchantProducts,
@@ -608,7 +609,13 @@ export function createMerchantWorkbenchController(
       }
       renderAll();
     } catch (err) {
-      if (isNotFoundErr(err)) {
+      const status = err instanceof MerchantApiError ? err.status : 0;
+      const msg = err instanceof Error ? err.message : "刷新商家看板失败";
+      if (status === 401 || status === 403) {
+        deps.onToast(`鉴权失败（HTTP ${status}）：请检查访问令牌或店铺权限`);
+        return;
+      }
+      if ((status === 404 && msg.includes("Not Found")) || isNotFoundErr(err)) {
         useRemoteApi = false;
         serverSupportsMerchantList = false;
         const demo = readLocalDemo(cat);
@@ -617,13 +624,16 @@ export function createMerchantWorkbenchController(
         overview = recomputeLocalOverview(products);
         if (!remoteFallbackNotified) {
           remoteFallbackNotified = true;
-          deps.onToast("当前远端尚未部署 2.0 商家接口，已自动切至本地演示工作台");
+          deps.onToast("当前远端尚未部署 2.0 商家接口（HTTP 404），已切至离线演示工作台（仅本地缓存）");
         }
         renderAll();
-      } else {
-        const msg = err instanceof Error ? err.message : "";
-        deps.onToast(msg || "刷新商家看板失败");
+        return;
       }
+      if (status >= 500) {
+        deps.onToast(`服务端异常（HTTP ${status}）：${msg}（未回退覆盖）`);
+        return;
+      }
+      deps.onToast(`连接远端失败：${msg}`);
     }
   }
 

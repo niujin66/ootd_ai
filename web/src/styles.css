@@ -1225,11 +1225,154 @@ input:focus-visible {
 }
 
 /* 轻提示条 */
-.toast-banner {
-  position: fixed;
-  top: 66px;
+.v2-consumer-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #f7f7f5;
+  border: 1px solid #e7e9ec;
+  border-radius: 12px;
+}
+.v2-bar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.v2-slot-size-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(240, 245, 250, 0.9);
+  border: 1px solid #d5e1ee;
+}
+
+.v2-slot-size-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.v2-size-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.v2-adapt-detail {
+  font-size: 11px;
+  color: #36506c;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #dce6f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  line-height: 1.5;
+}
+
+.v2-adapt-detail.is-error {
+  color: #a63434;
+  background: #fff5f5;
+  border-color: #f0c4c4;
+}
+
+.v2-compare-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8f9fb;
+  border: 1px solid #d8dee6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v2-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.v2-compare-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid #e2e6ec;
+  border-radius: 8px;
+  padding: 4px;
+  font-size: 10px;
+  color: #465363;
+}
+
+.v2-compare-card img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f3f1ec;
+}
+
+.share-readonly-banner {
+  position: absolute;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(720px, calc(100% - 36px));
+  z-index: 12;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #d5e1ee;
+  box-shadow: 0 6px 18px rgba(24, 39, 60, 0.08);
+  font-size: 12px;
+  color: #263649;
+  text-align: center;
+}
+
+.chip-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #cfd8e3;
+  background: #fff;
+  color: #2b3a4c;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.chip-btn.is-active {
+  background: #1f3552;
+  border-color: #1f3552;
+  color: #fff;
+  font-weight: 600;
+}
+
+.chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.v2-fit-status {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #365b7d;
+  background: #ffffff;
+  border: 1px solid #dde6ee;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.toast-banner {
+  position: fixed;
+  bottom: 24px;
+  left: 24px;
   padding: 8px 16px;
   border-radius: 999px;
   background: var(--ink-primary);
@@ -1238,6 +1381,7 @@ input:focus-visible {
   font-weight: 500;
   box-shadow: 0 8px 24px rgba(20, 20, 20, 0.16);
   z-index: 20;
+  pointer-events: none;
 }
 
 .toast-banner[hidden] {
@@ -2223,4 +2367,45 @@ dialog::backdrop {
 
 .btn-chip-action.is-warn:hover {
   background: #faeae8;
+}
+
+/* V2.2 分层冲突与回退交互条 + 公开分享只读隔离 */
+.v2-conflict-bar {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #d97706;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.v2-conflict-bar.is-incompatible {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+.v2-conflict-bar.is-unverified {
+  border-color: #64748b;
+  background: #f8fafc;
+  color: #334155;
+}
+.v2-conflict-title { font-weight: 600; margin-bottom: 4px; }
+.v2-conflict-reasons { margin: 0 0 6px 16px; padding: 0; }
+.v2-conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.v2-conflict-actions[hidden] { display: none; }
+.v2-compare-card img[hidden] { display: none; }
+.is-share-readonly #openUploadBtn,
+.is-share-readonly #inlineUploadBtn,
+.is-share-readonly #openServerBtn,
+.is-share-readonly #v2OpenBodyGenBtn,
+.is-share-readonly #v2ShareOutfitBtn,
+.is-share-readonly #v2CancelShareBtn,
+.is-share-readonly #randomLookBtn,
+.is-share-readonly #bookmarkLookBtn,
+.is-share-readonly .studio-sidebar {
+  display: none !important;
+}
+.is-share-readonly .workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
 }
