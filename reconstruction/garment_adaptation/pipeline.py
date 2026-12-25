@@ -19,6 +19,7 @@ from .collision import (
     detect_and_resolve_collisions,
     measure_layered_interference,
     measure_signed_distance_metrics,
+    resolve_bottom_body_protrusion,
     resolve_residual_collisions,
 )
 from .deformation import apply_regional_deformation, build_deformation_plan, compute_vertical_anchor_shift
@@ -422,6 +423,19 @@ def adapt_garment_glb(
             )
             if mode == "E" and seam_index is not None:
                 resolved = enforce_seam_continuity(resolved, seam_index)
+
+            # V2.3 B1: Prevent baked body trousers from poking outside single-sided bottom shells
+            if (slot or "").strip().lower() == "bottom" and mode == "E":
+                pre_bnrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
+                resolved, _ = resolve_bottom_body_protrusion(
+                    resolved,
+                    pre_bnrm,
+                    body_pts,
+                    clearance_m=0.008,
+                    max_total_disp_m=0.028,
+                )
+                if seam_index is not None:
+                    resolved = enforce_seam_continuity(resolved, seam_index)
 
             if mode == "C":
                 final_pts = resolved

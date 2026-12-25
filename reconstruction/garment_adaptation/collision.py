@@ -366,3 +366,108 @@ def resolve_residual_collisions(
         if not moved:
             break
     return pts
+
+
+def resolve_bottom_body_protrusion(
+    garment_pts: np.ndarray,
+    garment_normals: np.ndarray,
+    body_pts: np.ndarray,
+    *,
+    clearance_m: float = 0.008,
+    min_protrude_m: float = 0.0015,
+    influence_radius_m: float = 0.036,
+    max_total_disp_m: float = 0.028,
+    k_neighbors: int = 8,
+    max_iters: int = 3,
+) -> tuple[np.ndarray, int]:
+    """Push pants shell outward smoothly wherever baked body legs poke outside.
+
+    Fixes Case 06 white-patch protrusion on thin single-sided denim/cargo pants
+    (where garment->body signed distance reads ~0.3% while 12%+ of baked body leg
+    vertices protrude up to ~30 mm outside the pants shell).
+    """
+    pts = np.asarray(garment_pts, dtype=np.float64).copy()
+    g_nrm = np.asarray(garment_normals, dtype=np.float64)
+    if len(pts) == 0 or len(body_pts) == 0:
+        return pts, 0
+
+    g_ymin = float(pts[:, 1].min()) + 0.025
+    g_ymax = float(pts[:, 1].max()) - 0.025
+    if g_ymax <= g_ymin:
+        return pts, 0
+
+    leg_mask = (body_pts[:, 1] >= g_ymin) & (body_pts[:, 1] <= g_ymax) & (np.abs(body_pts[:, 0]) < 0.25)
+    sub_b = body_pts[leg_mask]
+    if len(sub_b) == 0:
+        return pts, 0
+
+    orig = pts.copy()
+    sigma2 = (influence_radius_m * 0.55) ** 2
+    total_pushed_verts = 0
+
+    for _ in range(max_iters):
+        g_tree = _NearestNeighborIndex(pts)
+        sd, _ = _signed_distance_and_normals(sub_b, g_tree, pts, g_nrm)
+        prot_mask = (sd > min_protrude_m) & (sd < 0.055)
+        prot_pts = sub_b[prot_mask]
+        prot_sd = sd[prot_mask]
+        if len(prot_pts) == 0:
+            break
+
+        # Query k nearest garment vertices around each protruding body vertex
+        if g_tree._tree is not None:
+            dists, idxs = g_tree._tree.query(prot_pts, k=min(k_neighbors, len(pts)))
+            if dists.ndim == 1:
+                dists = dists[:, None]
+                idxs = idxs[:, None]
+        else:
+            dists, idxs = g_tree.query(prot_pts)
+            dists = dists[:, None]
+            idxs = idxs[:, None]
+
+        req = np.clip(prot_sd + clearance_m, 0.0, 0.014)[:, None]
+        w = np.exp(-(dists * dists) / max(2.0 * sigma2, 1e-8)) * (dists < influence_radius_m)
+        contrib = req * w  # [P, K]
+
+        # Max-accumulate push per garment vertex so dense clusters don't explode
+        push_amt = np.zeros(len(pts), dtype=np.float64)
+        np.maximum.at(push_amt, idxs.ravel(), contrib.ravel())
+
+        active = push_amt > 1e-5
+        if not np.any(active):
+            break
+        # Compute guaranteed-outward radial direction from each leg's local axis
+        # (never trust single-sided scanned pants winding, which can flip inward!)
+        active_idx = np.nonzero(active)[0]
+        ap = pts[active_idx]
+        out_dir = np.zeros_like(ap)
+        for side_mask in (ap[:, 0] < 0.0, ap[:, 0] >= 0.0):
+            if not np.any(side_mask):
+                continue
+            sp = ap[side_mask]
+            # Per-side leg midline in XZ from body vertices in matching height & side
+            b_side = sub_b[(sub_b[:, 0] < 0.0) if (sp[0, 0] < 0.0) else (sub_b[:, 0] >= 0.0)]
+            if len(b_side) >= 10:
+                cx = float(np.median(b_side[:, 0]))
+                cz = float(np.median(b_side[:, 2]))
+            else:
+                cx = float(np.median(sp[:, 0]))
+                cz = float(np.median(sp[:, 2]))
+            dx = sp[:, 0] - cx
+            dz = sp[:, 2] - cz
+            r = np.hypot(dx, dz)
+            # Only push outward along horizontal radial vector (keeps hem height clean)
+            d_vec = np.stack([dx, np.zeros_like(dx), dz], axis=1)
+            d_vec /= np.maximum(r[:, None], 1e-6)
+            out_dir[side_mask] = d_vec
+        pts[active_idx] += push_amt[active_idx, None] * out_dir
+
+        disp = pts - orig
+        dl = np.linalg.norm(disp, axis=1, keepdims=True)
+        over = dl[:, 0] > max_total_disp_m
+        if np.any(over):
+            pts[over] = orig[over] + disp[over] * (max_total_disp_m / dl[over])
+        total_pushed_verts = int(np.sum(np.linalg.norm(pts - orig, axis=1) > 1e-4))
+
+    return pts, total_pushed_verts
+
