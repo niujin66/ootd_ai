@@ -116,24 +116,30 @@ def _check_body_leg_protrusion(
     gpts: np.ndarray,
     gnrm: np.ndarray,
 ) -> dict[str, Any]:
-    """Measure how many body vertices inside the pants vertical span sit OUTSIDE the pants."""
+    """Measure how many body vertices inside the pants vertical span sit OUTSIDE the pants.
+
+    Separates designed ankle/shoe zone (y < 0.10m) and lower calf transition (0.10-0.15m)
+    from wrapped calf (0.15-0.45m), knee (0.45-0.55m), and thigh (>=0.55m).
+    """
     g_ymin = float(gpts[:, 1].min()) + 0.03  # exclude hem edge
     g_ymax = float(gpts[:, 1].max()) - 0.03  # exclude waistband edge
     leg_mask = (bpts[:, 1] >= g_ymin) & (bpts[:, 1] <= g_ymax) & (np.abs(bpts[:, 0]) < 0.25)
     sub_b = bpts[leg_mask]
-    sub_bn = bnrm[leg_mask]
     if len(sub_b) == 0:
-        return {"checked_body_verts": 0, "protruding_count": 0, "protruding_rate": 0.0}
+        return {"checked_body_verts": 0, "protruding_gt2mm_count": 0, "protruding_gt2mm_rate": 0.0, "max_protrude_mm": 0.0, "by_band": {}}
     nn = _NearestNeighborIndex(gpts)
     sd, _ = _signed_distance_and_normals(sub_b, nn, gpts, gnrm)
-    # sd > +0.002 m means body surface pokes >2 mm OUTSIDE pants shell
     prot = sd > 0.002
     prot_pts = sub_b[prot]
     y_bands = {}
-    if len(prot_pts):
-        for label, lo, hi in (("thigh", 0.45, 0.85), ("knee", 0.30, 0.45), ("calf", 0.06, 0.30)):
-            c = int(np.sum((prot_pts[:, 1] >= lo) & (prot_pts[:, 1] < hi)))
-            y_bands[label] = c
+    for label, lo, hi in (
+        ("thigh", 0.55, 1.20),
+        ("knee", 0.45, 0.55),
+        ("calf", 0.15, 0.45),
+        ("lower_calf", 0.10, 0.15),
+        ("shoe_ankle", -0.05, 0.10),
+    ):
+        y_bands[label] = int(np.sum((prot_pts[:, 1] >= lo) & (prot_pts[:, 1] < hi))) if len(prot_pts) else 0
     return {
         "checked_body_verts": int(len(sub_b)),
         "protruding_gt2mm_count": int(prot.sum()),
@@ -144,7 +150,13 @@ def _check_body_leg_protrusion(
 
 
 def main() -> int:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="8-SKU topology, material, and 5-band leg protrusion audit")
+    parser.add_argument("--output-dir", default=str(OUT_DIR))
+    args = parser.parse_args()
+    out_dir = Path(args.output_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
     catalog = {p["asset_id"]: p for p in json.loads(CATALOG_SPEC.read_text(encoding="utf-8"))["products"]}
     presets = {p["preset_id"]: p for p in json.loads(PRESETS_SPEC.read_text(encoding="utf-8"))["presets"]}
 
@@ -196,10 +208,10 @@ def main() -> int:
             )
 
     report = {"skus": sku_rows, "body_leg_protrusion": leg_checks}
-    (OUT_DIR / "8sku_audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (out_dir / "8sku_audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     md = [
-        "# V2.3 B1 八件商品拓扑、材质与下装腿部穿出核验报告",
+        "# V2.3.1 八件商品拓扑、材质与下装五分区穿出核验报告",
         "",
         "## 1. 八件原始商品拓扑与材质检查",
         "",
@@ -217,9 +229,9 @@ def main() -> int:
     md.extend(
         [
             "",
-            "## 2. 双向腿部穿出核验（排查 06 号 `bottom-002` 裤腿白斑根因）",
+            "## 2. 双向腿部穿出五分区核验（区分鞋踝区与被包裹小腿/膝/大腿）",
             "",
-            "| 人台 | 裤装 | 尺码 | 裤→体 外表面穿模 | 体→裤 (>2mm外露) | 最大穿出 (mm) | 分区 (大腿/膝/小腿) |",
+            "| 人台 | 裤装 | 尺码 | 裤→体 外表面穿模 | 体→裤 (>2mm外露) | 最大穿出 (mm) | 分区 (大腿/膝/小腿/踝上/鞋踝) |",
             "| :---: | --- | :---: | ---: | ---: | ---: | :---: |",
         ]
     )
@@ -229,10 +241,10 @@ def main() -> int:
         md.append(
             f"| `{lc['preset']}` | `{lc['bottom_id']}` | {lc['size']} | {lc['garment_outer_clip_pct']:.2f}% | "
             f"{bp['protruding_gt2mm_rate']*100:.2f}% ({bp['protruding_gt2mm_count']}) | {bp['max_protrude_mm']:.1f} | "
-            f"{bands.get('thigh',0)}/{bands.get('knee',0)}/{bands.get('calf',0)} |"
+            f"{bands.get('thigh',0)}/{bands.get('knee',0)}/{bands.get('calf',0)}/{bands.get('lower_calf',0)}/{bands.get('shoe_ankle',0)} |"
         )
-    (OUT_DIR / "8sku_audit.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-    print(f"[DONE] audit written to {OUT_DIR / '8sku_audit.md'}")
+    (out_dir / "8sku_audit.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(f"[DONE] audit written to {out_dir / '8sku_audit.md'}")
     return 0
 
 

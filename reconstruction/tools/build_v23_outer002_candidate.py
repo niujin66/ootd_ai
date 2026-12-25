@@ -138,6 +138,18 @@ def build_candidate(src_path: Path = SRC_PATH, out_dir: Path = OUT_DIR) -> dict[
             if nc == (e_i - s_i):
                 _write_vec3(bin_buf, no, ns, normals_after[s_i:e_i])
 
+    # Calibrate outer-002 material per-asset (V2.3.1):
+    # - Raw baseColor PNG averages [126,126,130] (mid-light grey under studio exposure),
+    #   mismatching product title "深灰拉链夹克". Multiply by [0.44, 0.46, 0.49, 1.0]
+    #   for realistic charcoal dark-grey while keeping baseColorTexture crisp.
+    # - Set per-asset normalTexture.scale = 0.18 to soften twill banding ONLY on outer-002
+    #   without globally flattening normal maps on denim, hoodie, or skin.
+    for mat in gltf.get("materials") or []:
+        pbr = mat.setdefault("pbrMetallicRoughness", {})
+        pbr["baseColorFactor"] = [0.44, 0.46, 0.49, 1.0]
+        if isinstance(mat.get("normalTexture"), dict):
+            mat["normalTexture"]["scale"] = 0.18
+
     cand_bytes = _pack_glb(gltf, bin_buf)
     dst_path = out_dir / "outer-002.glb"
     dst_path.write_bytes(cand_bytes)
@@ -147,45 +159,57 @@ def build_candidate(src_path: Path = SRC_PATH, out_dir: Path = OUT_DIR) -> dict[
     max_below_disp = float(disp_mm[below_134].max()) if np.any(below_134) else 0.0
     collar_hi = pos_after[pos_after[:, 1] > 1.35]
 
-    manifest = {
-        "schema_version": 1,
-        "candidate_id": "v23-visual-fixes",
-        "source_file": "shared-models/fullbody-2dgs-v5-ecommerce-8sku/outer-002.glb",
-        "originals_modified": False,
-        "scope_note": "仅包含 outer-002.glb 领口精准重塑候选，不混入 top-003，避免重现 top-003+outer-001 退化。",
-        "rollback_instructions": "删除 shared-models/candidates/v23-visual-fixes/ 或启动隔离服务时不传 --candidate-overlay-dir 即可完全回退。",
-        "edited_assets": [
-            {
-                "file": "outer-002.glb",
-                "src_sha256": _sha256(src_bytes),
-                "src_size_bytes": len(src_bytes),
-                "candidate_sha256": _sha256(cand_bytes),
-                "candidate_size_bytes": len(cand_bytes),
-                "verts": int(len(pos_before)),
-                "faces": int(len(faces_all)),
-                "bbox_before": {
-                    "min": [round(float(v), 4) for v in pos_before.min(axis=0)],
-                    "max": [round(float(v), 4) for v in pos_before.max(axis=0)],
-                },
-                "bbox_after": {
-                    "min": [round(float(v), 4) for v in pos_after.min(axis=0)],
-                    "max": [round(float(v), 4) for v in pos_after.max(axis=0)],
-                },
-                "collar_zone_z_max_after": round(float(collar_hi[:, 2].max()), 4) if len(collar_hi) else None,
-                "max_disp_below_134m_mm": round(max_below_disp, 6),
-                "mean_disp_mm": round(float(disp_mm.mean()), 3),
-                "max_disp_mm": round(float(disp_mm.max()), 3),
-                "params": {
-                    "y_start_m": 1.34,
-                    "target_max_m": 1.422,
-                    "front_scoop_m": 0.026,
-                    "z_front_ref_m": 0.052,
-                    "z_front_tuck_ratio": 0.80,
-                },
-            }
-        ],
+    entry = {
+        "file": "outer-002.glb",
+        "src_sha256": _sha256(src_bytes),
+        "src_size_bytes": len(src_bytes),
+        "candidate_sha256": _sha256(cand_bytes),
+        "candidate_size_bytes": len(cand_bytes),
+        "verts": int(len(pos_before)),
+        "faces": int(len(faces_all)),
+        "bbox_before": {
+            "min": [round(float(v), 4) for v in pos_before.min(axis=0)],
+            "max": [round(float(v), 4) for v in pos_before.max(axis=0)],
+        },
+        "bbox_after": {
+            "min": [round(float(v), 4) for v in pos_after.min(axis=0)],
+            "max": [round(float(v), 4) for v in pos_after.max(axis=0)],
+        },
+        "collar_zone_z_max_after": round(float(collar_hi[:, 2].max()), 4) if len(collar_hi) else None,
+        "max_disp_below_134m_mm": round(max_below_disp, 6),
+        "mean_disp_mm": round(float(disp_mm.mean()), 3),
+        "max_disp_mm": round(float(disp_mm.max()), 3),
+        "material_calibration": {
+            "baseColorFactor": [0.44, 0.46, 0.49, 1.0],
+            "normalTexture_scale": 0.18,
+            "reason": "原 baseColor PNG 均值 [126.2,126.2,129.9] 在影棚光下偏浅灰，校准至深灰炭色并将法线柔化限定于本资产。",
+        },
+        "params": {
+            "y_start_m": 1.34,
+            "target_max_m": 1.422,
+            "front_scoop_m": 0.026,
+            "z_front_ref_m": 0.052,
+            "z_front_tuck_ratio": 0.80,
+        },
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    mf = out_dir / "manifest.json"
+    if mf.is_file():
+        manifest = json.loads(mf.read_text(encoding="utf-8"))
+        manifest["candidate_id"] = "v23-visual-fixes"
+        manifest["originals_modified"] = False
+        manifest["scope_note"] = "V2.3.1 独立视觉候选目录：含 outer-002.glb（领口重塑+深灰材质校准+自身法线柔化）与 top-003.glb（领口重塑），未修改任何原始 8-SKU 文件。"
+        assets = [a for a in (manifest.get("edited_assets") or []) if a.get("file") != "outer-002.glb"]
+        assets.insert(0, entry)
+        manifest["edited_assets"] = assets
+    else:
+        manifest = {
+            "schema_version": 1,
+            "candidate_id": "v23-visual-fixes",
+            "originals_modified": False,
+            "rollback_instructions": "删除 shared-models/candidates/v23-visual-fixes/ 或启动隔离服务时不传 --candidate-overlay-dir 即可完全回退。",
+            "edited_assets": [entry],
+        }
+    mf.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
 
 

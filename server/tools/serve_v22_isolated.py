@@ -63,6 +63,7 @@ def main() -> int:
         overlaid_files: list[str] = []
         if args.candidate_overlay_dir.strip():
             ov_dir = Path(args.candidate_overlay_dir).resolve()
+            os.environ["OOTD_ASSET_OVERLAY_LABEL"] = ov_dir.name
             if not ov_dir.is_dir():
                 raise FileNotFoundError(f"候选覆盖目录不存在：{ov_dir}")
             tmp_pkg = tmp_dir / "effective-pkg"

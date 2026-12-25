@@ -958,9 +958,10 @@ export class OotdStageViewer {
         tex.needsUpdate = true;
       }
       if (mat.normalMap) {
-        // 限幅法线贴图强度，保留细腻织物微纹理并避免斜向波纹伪影（V2.3 A2）
-        const cur = Math.abs(mat.normalScale?.x || 0.35);
-        const ns = Math.min(cur, 0.22);
+        // 尊重各 GLB 资产自身的 normalTexture.scale（问题资产已在模型内单独标定为 0.18），
+        // 仅对极端 > 0.85 的值做温和限幅，避免全局压低牛仔/卫衣/皮肤正常法线细节（V2.3.1）
+        const cur = Math.abs(mat.normalScale?.x ?? 0.5);
+        const ns = Math.min(cur > 0 ? cur : 0.5, 0.85);
         mat.normalScale.set(ns, ns);
       }
       // 防止皮肤与棉质织物在影棚环境光下出现塑料反光或曝光冲白

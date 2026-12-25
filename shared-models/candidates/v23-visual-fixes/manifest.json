@@ -3,15 +3,15 @@
   "candidate_id": "v23-visual-fixes",
   "source_file": "shared-models/fullbody-2dgs-v5-ecommerce-8sku/outer-002.glb",
   "originals_modified": false,
-  "scope_note": "V2.3.1 独立视觉候选目录：含 outer-002.glb 与 top-003.glb 领口精准重塑，未修改任何原始 8-SKU 文件。",
+  "scope_note": "V2.3.1 独立视觉候选目录：含 outer-002.glb（领口重塑+深灰材质校准+自身法线柔化）与 top-003.glb（领口重塑），未修改任何原始 8-SKU 文件。",
   "rollback_instructions": "删除 shared-models/candidates/v23-visual-fixes/ 或启动隔离服务时不传 --candidate-overlay-dir 即可完全回退。",
   "edited_assets": [
     {
       "file": "outer-002.glb",
       "src_sha256": "76f9fcacd1ee535fbf25b0ff534cefb8db5bab986a5361f791f4045fa1d123a4",
       "src_size_bytes": 1958844,
-      "candidate_sha256": "994489c2bc47aeebd7771f5bc70954c3c89aec31369a8ffd61abbab67c030e91",
-      "candidate_size_bytes": 1958780,
+      "candidate_sha256": "d0368787c05236f7a38bf7195890157e205b5cb7a94a0039e320f7a2a4aca875",
+      "candidate_size_bytes": 1958820,
       "verts": 27164,
       "faces": 34776,
       "bbox_before": {
@@ -42,6 +42,16 @@
       "max_disp_below_134m_mm": 0.0,
       "mean_disp_mm": 18.189,
       "max_disp_mm": 184.458,
+      "material_calibration": {
+        "baseColorFactor": [
+          0.44,
+          0.46,
+          0.49,
+          1.0
+        ],
+        "normalTexture_scale": 0.18,
+        "reason": "原 baseColor PNG 均值 [126.2,126.2,129.9] 在影棚光下偏浅灰，校准至深灰炭色并将法线柔化限定于本资产。"
+      },
       "params": {
         "y_start_m": 1.34,
         "target_max_m": 1.422,

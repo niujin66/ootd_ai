@@ -440,7 +440,7 @@ def adapt_garment_glb(
             if mode == "E" and seam_index is not None:
                 resolved = enforce_seam_continuity(resolved, seam_index)
 
-            # V2.3 B1: Prevent baked body trousers from poking outside single-sided bottom shells
+            # V2.3.1: Prevent baked body legs/calves from poking outside bottom shells
             if (slot or "").strip().lower() == "bottom" and mode == "E":
                 pre_bnrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
                 resolved, _ = resolve_bottom_body_protrusion(
@@ -448,7 +448,10 @@ def adapt_garment_glb(
                     pre_bnrm,
                     body_pts,
                     clearance_m=0.008,
-                    max_total_disp_m=0.028,
+                    max_total_disp_m=0.042,
+                    max_iters=4,
+                    ankle_preserve_margin_m=0.030,
+                    slice_height_m=0.060,
                 )
                 if seam_index is not None:
                     resolved = enforce_seam_continuity(resolved, seam_index)

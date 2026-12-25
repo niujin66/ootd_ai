@@ -514,7 +514,13 @@ def create_app(
 
     @app.get("/v1/health")
     def health():
-        return {"status": "ok", "auth_mode": auth_mode}
+        from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION
+        return {
+            "status": "ok",
+            "auth_mode": auth_mode,
+            "algo_version": ADAPTATION_ALGO_VERSION,
+            "asset_overlay": os.environ.get("OOTD_ASSET_OVERLAY_LABEL", "original-8sku"),
+        }
 
     @app.get("/v1/persons", dependencies=[Depends(require_auth)])
     def persons():

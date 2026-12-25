@@ -942,6 +942,18 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   activeCatalog = merged;
   sourceDot.className = `status-dot ${merged.source === "remote" ? "is-remote" : "is-local"}`;
   sourceLabel.textContent = merged.source === "remote" ? "已连云端" : "设置";
+  if (merged.source === "remote" && merged.baseUrl) {
+    const baseClean = merged.baseUrl.replace(/\/+$/, "");
+    void fetch(`${baseClean}/v1/health`, { headers: { "ngrok-skip-browser-warning": "true" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((h: { asset_overlay?: string; algo_version?: string } | null) => {
+        if (!h || activeCatalog?.source !== "remote") return;
+        const overlay = (h.asset_overlay || "original-8sku").trim();
+        sourceLabel.textContent = `已连云端 · ${overlay}`;
+        sourceLabel.title = `算法版本：${h.algo_version || "—"} | 生效资产：${overlay}（移除 --candidate-overlay-dir 即可回退 original-8sku）`;
+      })
+      .catch(() => undefined);
+  }
 
   const byId = new Set(merged.garments.map((g) => g.assetId));
   // 切换人物/目录时，立即清除不再属于当前人物目录的衣物选择，避免跨人物资产串用

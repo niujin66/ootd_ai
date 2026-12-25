@@ -55,10 +55,11 @@ def _make_v23_pkg(pkg_dir: Path) -> Path:
     for src in ORIG_DIR.iterdir():
         if src.is_file():
             shutil.copy2(src, pkg_dir / src.name)
-    cand_outer = V23_CAND_DIR / "outer-002.glb"
-    if not cand_outer.is_file():
-        raise FileNotFoundError(f"缺少 V2.3 候选文件：{cand_outer}")
-    shutil.copy2(cand_outer, pkg_dir / "outer-002.glb")
+    cand_glbs = sorted(V23_CAND_DIR.glob("*.glb"))
+    if not cand_glbs:
+        raise FileNotFoundError(f"候选目录缺少 GLB 文件：{V23_CAND_DIR}")
+    for cg in cand_glbs:
+        shutil.copy2(cg, pkg_dir / cg.name)
     return pkg_dir
 
 

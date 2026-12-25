@@ -402,23 +402,27 @@ def resolve_bottom_body_protrusion(
     *,
     clearance_m: float = 0.008,
     min_protrude_m: float = 0.0015,
-    influence_radius_m: float = 0.036,
-    max_total_disp_m: float = 0.028,
+    influence_radius_m: float = 0.038,
+    max_total_disp_m: float = 0.042,
     k_neighbors: int = 8,
-    max_iters: int = 3,
+    max_iters: int = 4,
+    ankle_preserve_margin_m: float = 0.030,
+    slice_height_m: float = 0.060,
 ) -> tuple[np.ndarray, int]:
     """Push pants shell outward smoothly wherever baked body legs poke outside.
 
-    Fixes Case 06 white-patch protrusion on thin single-sided denim/cargo pants
-    (where garment->body signed distance reads ~0.3% while 12%+ of baked body leg
-    vertices protrude up to ~30 mm outside the pants shell).
+    V2.3.1 upgrades:
+    - Uses per-height-slice (0.06 m) left/right leg midlines ``(cx(y), cz(y))``
+      to accurately track calf curvature instead of one straight leg axis.
+    - Explicitly preserves the designed ankle opening (bottom ``ankle_preserve_margin_m``)
+      from being artificially stretched downward/outward to cover ankles.
     """
     pts = np.asarray(garment_pts, dtype=np.float64).copy()
     g_nrm = np.asarray(garment_normals, dtype=np.float64)
     if len(pts) == 0 or len(body_pts) == 0:
         return pts, 0
 
-    g_ymin = float(pts[:, 1].min()) + 0.025
+    g_ymin = float(pts[:, 1].min()) + ankle_preserve_margin_m
     g_ymax = float(pts[:, 1].max()) - 0.025
     if g_ymax <= g_ymin:
         return pts, 0
@@ -428,6 +432,21 @@ def resolve_bottom_body_protrusion(
     if len(sub_b) == 0:
         return pts, 0
 
+    # Precompute per-side, per-height-slice leg centerlines in XZ
+    n_slices = max(1, int(np.ceil((g_ymax - g_ymin) / max(slice_height_m, 0.02))))
+    slice_centers: dict[tuple[int, int], tuple[float, float]] = {}
+    side_fallback: dict[int, tuple[float, float]] = {}
+    for side_idx in (0, 1):
+        b_side = sub_b[(sub_b[:, 0] < 0.0) if side_idx == 0 else (sub_b[:, 0] >= 0.0)]
+        if len(b_side) >= 6:
+            side_fallback[side_idx] = (float(np.median(b_side[:, 0])), float(np.median(b_side[:, 2])))
+        for si in range(n_slices):
+            ylo = g_ymin + si * slice_height_m
+            yhi = ylo + slice_height_m
+            b_sl = b_side[(b_side[:, 1] >= ylo) & (b_side[:, 1] < yhi)]
+            if len(b_sl) >= 6:
+                slice_centers[(side_idx, si)] = (float(np.median(b_sl[:, 0])), float(np.median(b_sl[:, 2])))
+
     orig = pts.copy()
     sigma2 = (influence_radius_m * 0.55) ** 2
     total_pushed_verts = 0
@@ -435,13 +454,12 @@ def resolve_bottom_body_protrusion(
     for _ in range(max_iters):
         g_tree = _NearestNeighborIndex(pts)
         sd, _ = _signed_distance_and_normals(sub_b, g_tree, pts, g_nrm)
-        prot_mask = (sd > min_protrude_m) & (sd < 0.055)
+        prot_mask = (sd > min_protrude_m) & (sd < 0.060)
         prot_pts = sub_b[prot_mask]
         prot_sd = sd[prot_mask]
         if len(prot_pts) == 0:
             break
 
-        # Query k nearest garment vertices around each protruding body vertex
         if g_tree._tree is not None:
             try:
                 dists, idxs = g_tree._tree.query(prot_pts, k=min(k_neighbors, len(pts)), workers=-1)
@@ -455,41 +473,33 @@ def resolve_bottom_body_protrusion(
             dists = dists[:, None]
             idxs = idxs[:, None]
 
-        req = np.clip(prot_sd + clearance_m, 0.0, 0.014)[:, None]
+        req = np.clip(prot_sd + clearance_m, 0.0, 0.016)[:, None]
         w = np.exp(-(dists * dists) / max(2.0 * sigma2, 1e-8)) * (dists < influence_radius_m)
-        contrib = req * w  # [P, K]
+        contrib = req * w
 
-        # Max-accumulate push per garment vertex so dense clusters don't explode
         push_amt = np.zeros(len(pts), dtype=np.float64)
         np.maximum.at(push_amt, idxs.ravel(), contrib.ravel())
+
+        # Preserve designed ankle opening margin (never stretch bottom hem rim)
+        push_amt[pts[:, 1] < g_ymin] = 0.0
 
         active = push_amt > 1e-5
         if not np.any(active):
             break
-        # Compute guaranteed-outward radial direction from each leg's local axis
-        # (never trust single-sided scanned pants winding, which can flip inward!)
         active_idx = np.nonzero(active)[0]
         ap = pts[active_idx]
+        side_ids = (ap[:, 0] >= 0.0).astype(np.int64)
+        slice_ids = np.clip(((ap[:, 1] - g_ymin) / max(slice_height_m, 0.02)).astype(np.int64), 0, n_slices - 1)
         out_dir = np.zeros_like(ap)
-        for side_mask in (ap[:, 0] < 0.0, ap[:, 0] >= 0.0):
-            if not np.any(side_mask):
-                continue
-            sp = ap[side_mask]
-            # Per-side leg midline in XZ from body vertices in matching height & side
-            b_side = sub_b[(sub_b[:, 0] < 0.0) if (sp[0, 0] < 0.0) else (sub_b[:, 0] >= 0.0)]
-            if len(b_side) >= 10:
-                cx = float(np.median(b_side[:, 0]))
-                cz = float(np.median(b_side[:, 2]))
-            else:
-                cx = float(np.median(sp[:, 0]))
-                cz = float(np.median(sp[:, 2]))
-            dx = sp[:, 0] - cx
-            dz = sp[:, 2] - cz
-            r = np.hypot(dx, dz)
-            # Only push outward along horizontal radial vector (keeps hem height clean)
-            d_vec = np.stack([dx, np.zeros_like(dx), dz], axis=1)
-            d_vec /= np.maximum(r[:, None], 1e-6)
-            out_dir[side_mask] = d_vec
+        for k_i in range(len(ap)):
+            s_i = int(side_ids[k_i])
+            sl_i = int(slice_ids[k_i])
+            cx_cz = slice_centers.get((s_i, sl_i)) or side_fallback.get(s_i) or (float(ap[k_i, 0]), float(ap[k_i, 2]))
+            dx = ap[k_i, 0] - cx_cz[0]
+            dz = ap[k_i, 2] - cx_cz[1]
+            r = max(float(np.hypot(dx, dz)), 1e-6)
+            out_dir[k_i, 0] = dx / r
+            out_dir[k_i, 2] = dz / r
         pts[active_idx] += push_amt[active_idx, None] * out_dir
 
         disp = pts - orig
