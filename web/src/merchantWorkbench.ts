@@ -33,8 +33,26 @@ import {
   type SizeChart,
 } from "./merchantApi";
 
-const DEMO_STORE_KEY = "ootd_v2_merchant_demo_v1";
+const DEMO_STORE_KEY = "ootd_v2_merchant_demo_v2";
 const REMOTE_DRAFT_CACHE_KEY = "ootd_v2_merchant_drafts_v1";
+
+const PRESET_SHOPS: ShopProfile[] = [
+  {
+    merchant_id: "merchant-csu-atelier",
+    shop_name: "麓南原创服饰工作室",
+    contact_hint: "示范店铺（校园休闲与日常基础款）",
+  },
+  {
+    merchant_id: "merchant-urban-craft",
+    shop_name: "轻工装通勤严选店",
+    contact_hint: "示范店铺（通勤外套、衬衫与裤装）",
+  },
+  {
+    merchant_id: "shop-atelier-demo",
+    shop_name: "衣序示范概念店",
+    contact_hint: "本地演示店铺",
+  },
+];
 
 const SLOT_LABELS: Record<string, string> = {
   inner_top: "内搭",
@@ -78,10 +96,12 @@ interface ShopProfile {
 interface LocalDemoPayload {
   shop: ShopProfile;
   products: MerchantProduct[];
+  shops?: ShopProfile[];
 }
 
 export interface MerchantWorkbenchElements {
   modeBadge: HTMLElement;
+  shopSelect: HTMLSelectElement;
   shopNameLabel: HTMLElement;
   toggleShopEditBtn: HTMLButtonElement;
   refreshBtn: HTMLButtonElement;
@@ -131,14 +151,23 @@ export interface MerchantWorkbenchController {
 }
 
 function defaultShopProfile(): ShopProfile {
-  return {
-    merchant_id: "shop-atelier-demo",
-    shop_name: "衣序示范概念店",
-    contact_hint: "校赛演示店铺",
-  };
+  return { ...PRESET_SHOPS[0] };
 }
 
-function buildSeedProducts(catalog: ActiveCatalog, shop: ShopProfile): MerchantProduct[] {
+function mergeShopsList(base: ShopProfile[], extra: ShopProfile[] = []): ShopProfile[] {
+  const byId = new Map<string, ShopProfile>();
+  for (const s of [...base, ...extra]) {
+    if (!s.merchant_id) continue;
+    byId.set(s.merchant_id, {
+      merchant_id: s.merchant_id,
+      shop_name: s.shop_name || s.merchant_id,
+      contact_hint: s.contact_hint || "",
+    });
+  }
+  return [...byId.values()];
+}
+
+function buildSeedProducts(catalog: ActiveCatalog): MerchantProduct[] {
   const garments = catalog.garments;
   const pick = (preferredId: string, fallbackSlot: SlotName): CatalogAsset | undefined =>
     garments.find((g) => g.assetId === preferredId) ?? garments.find((g) => g.slot === fallbackSlot);
@@ -146,77 +175,117 @@ function buildSeedProducts(catalog: ActiveCatalog, shop: ShopProfile): MerchantP
   const now = new Date().toISOString();
   const seeds: MerchantProduct[] = [];
 
-  const outer = pick("outer-001", "outerwear");
-  if (outer) {
-    const meta = resolveGarmentMeta(outer);
+  const pushSeed = (
+    item: CatalogAsset | undefined,
+    merchantId: string,
+    brand: string,
+    priceCents: number,
+    fabric: string,
+    careTip: string,
+    styleTip: string,
+    status: ListingStatus,
+    tryonCount: number,
+    suffix = "",
+  ) => {
+    if (!item) return;
+    const meta = resolveGarmentMeta(item);
+    const slotKey = (item.slot in SIZE_CHART_PRESETS ? item.slot : "outerwear") as
+      | "inner_top"
+      | "outerwear"
+      | "bottom";
     seeds.push({
-      product_id: `sku-${outer.assetId}`,
-      merchant_id: shop.merchant_id,
+      product_id: `sku-${item.assetId}${suffix}`,
+      merchant_id: merchantId,
       person_id: catalog.personId,
       catalog_version: catalog.catalogVersion,
-      asset_id: outer.assetId,
-      slot: outer.slot,
+      asset_id: item.assetId,
+      slot: item.slot,
       display_name: meta.shortName,
-      brand: "OOTD Atelier",
-      price_cents: 19900,
+      brand,
+      price_cents: priceCents,
       currency: "CNY",
-      fabric: "100% 纯棉 · 380g 重磅毛圈",
-      care_tip: "冷水反面轻柔机洗，避免暴晒",
-      style_tip: "建议内搭浅色短袖形成层次感",
-      size_chart: SIZE_CHART_PRESETS.outerwear,
-      listing_status: "published",
-      tryon_count: 142,
+      fabric,
+      care_tip: careTip,
+      style_tip: styleTip,
+      size_chart: SIZE_CHART_PRESETS[slotKey],
+      listing_status: status,
+      tryon_count: tryonCount,
       updated_at: now,
     });
-  }
+  };
 
-  const top = pick("top-002", "inner_top");
-  if (top) {
-    const meta = resolveGarmentMeta(top);
-    seeds.push({
-      product_id: `sku-${top.assetId}`,
-      merchant_id: shop.merchant_id,
-      person_id: catalog.personId,
-      catalog_version: catalog.catalogVersion,
-      asset_id: top.assetId,
-      slot: top.slot,
-      display_name: meta.shortName,
-      brand: "OOTD Atelier",
-      price_cents: 8900,
-      currency: "CNY",
-      fabric: "精梳长绒棉 · 220g 透气织",
-      care_tip: "中性洗涤剂常温清洗，平铺晾干",
-      style_tip: "通勤外搭西装或单穿工装裤皆宜",
-      size_chart: SIZE_CHART_PRESETS.inner_top,
-      listing_status: "published",
-      tryon_count: 96,
-      updated_at: now,
-    });
-  }
+  // 示范店 1：麓南原创服饰工作室
+  pushSeed(
+    pick("outer-001", "outerwear"),
+    "merchant-csu-atelier",
+    "麓南原创",
+    19900,
+    "100% 纯棉 · 380g 重磅毛圈",
+    "冷水反面轻柔机洗，避免暴晒",
+    "建议内搭浅色短袖形成层次感",
+    "published",
+    142,
+  );
+  pushSeed(
+    pick("top-002", "inner_top"),
+    "merchant-csu-atelier",
+    "麓南原创",
+    8900,
+    "精梳长绒棉 · 220g 透气织",
+    "中性洗涤剂常温清洗，平铺晾干",
+    "通勤外搭外套或单穿工装裤皆宜",
+    "published",
+    96,
+  );
+  pushSeed(
+    pick("bottom-001", "bottom"),
+    "merchant-csu-atelier",
+    "麓南原创",
+    15900,
+    "斜纹棉弹混纺 · 微阔直筒",
+    "建议低温熨烫裤线，深浅分洗",
+    "搭配德训鞋或复古跑鞋显腿长",
+    "draft",
+    18,
+  );
 
-  const bottom = pick("bottom-001", "bottom");
-  if (bottom) {
-    const meta = resolveGarmentMeta(bottom);
-    seeds.push({
-      product_id: `sku-${bottom.assetId}`,
-      merchant_id: shop.merchant_id,
-      person_id: catalog.personId,
-      catalog_version: catalog.catalogVersion,
-      asset_id: bottom.assetId,
-      slot: bottom.slot,
-      display_name: meta.shortName,
-      brand: "OOTD Studio",
-      price_cents: 15900,
-      currency: "CNY",
-      fabric: "斜纹棉弹混纺 · 微阔直筒",
-      care_tip: "建议低温熨烫裤线，深浅分洗",
-      style_tip: "搭配德训鞋或复古跑鞋显腿长",
-      size_chart: SIZE_CHART_PRESETS.bottom,
-      listing_status: "draft",
-      tryon_count: 18,
-      updated_at: now,
-    });
-  }
+  // 示范店 2：轻工装通勤严选店
+  pushSeed(
+    pick("outer-002", "outerwear"),
+    "merchant-urban-craft",
+    "轻工装严选",
+    26900,
+    "防风微皱斜纹尼龙 · 立领拉链",
+    "轻柔冷水手洗，悬挂阴干",
+    "内搭基础白/黑 T 打造利落通勤风",
+    "published",
+    118,
+    "-uc",
+  );
+  pushSeed(
+    pick("bottom-002", "bottom"),
+    "merchant-urban-craft",
+    "轻工装严选",
+    18900,
+    "水洗直筒牛仔 · 12oz 棉弹",
+    "首次单独冷水浸泡，反面晾晒",
+    "配夹克或宽松衬衫都耐穿",
+    "published",
+    84,
+    "-uc",
+  );
+  pushSeed(
+    pick("top-001", "inner_top"),
+    "merchant-urban-craft",
+    "轻工装严选",
+    7900,
+    "高密精梳棉 · 240g 抗变形",
+    "常规轻柔机洗，避免高温烘干",
+    "作为内搭打底显利落",
+    "draft",
+    12,
+    "-uc",
+  );
 
   return seeds;
 }
@@ -227,6 +296,7 @@ function readLocalDemo(catalog: ActiveCatalog): LocalDemoPayload {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalDemoPayload>;
       if (parsed.shop && Array.isArray(parsed.products)) {
+        const shops = mergeShopsList(PRESET_SHOPS, parsed.shops || [parsed.shop]);
         return {
           shop: {
             merchant_id: parsed.shop.merchant_id || defaultShopProfile().merchant_id,
@@ -234,6 +304,7 @@ function readLocalDemo(catalog: ActiveCatalog): LocalDemoPayload {
             contact_hint: parsed.shop.contact_hint || "",
           },
           products: parsed.products,
+          shops,
         };
       }
     }
@@ -243,7 +314,8 @@ function readLocalDemo(catalog: ActiveCatalog): LocalDemoPayload {
   const shop = defaultShopProfile();
   const payload: LocalDemoPayload = {
     shop,
-    products: buildSeedProducts(catalog, shop),
+    products: buildSeedProducts(catalog),
+    shops: [...PRESET_SHOPS],
   };
   writeLocalDemo(payload);
   return payload;
@@ -305,7 +377,9 @@ export function createMerchantWorkbenchController(
   let useRemoteApi = false;
   let serverSupportsMerchantList = false;
   let remoteFallbackNotified = false;
+  let knownShops: ShopProfile[] = [...PRESET_SHOPS];
   let shop: ShopProfile = defaultShopProfile();
+  let allLocalProducts: MerchantProduct[] = [];
   let products: MerchantProduct[] = [];
   let overview: MerchantOverview = {
     total_products: 0,
@@ -365,7 +439,25 @@ export function createMerchantWorkbenchController(
     };
   }
 
+  function renderShopSelect(): void {
+    knownShops = mergeShopsList(knownShops, [shop]);
+    elements.shopSelect.innerHTML = "";
+    for (const s of knownShops) {
+      const opt = document.createElement("option");
+      opt.value = s.merchant_id;
+      opt.textContent = `${s.shop_name} (${s.merchant_id})`;
+      opt.selected = s.merchant_id === shop.merchant_id;
+      elements.shopSelect.appendChild(opt);
+    }
+  }
+
+  function applyLocalShopView(): void {
+    products = allLocalProducts.filter((p) => p.merchant_id === shop.merchant_id);
+    overview = recomputeLocalOverview(products);
+  }
+
   function renderHeaderAndKpis(): void {
+    renderShopSelect();
     elements.shopNameLabel.textContent = shop.shop_name;
     elements.merchantIdInput.value = shop.merchant_id;
     elements.shopNameInput.value = shop.shop_name;
@@ -567,7 +659,11 @@ export function createMerchantWorkbenchController(
       const nonPublished = products.filter((p) => p.listing_status !== "published");
       writeRemoteDraftCache(remoteCacheKey(currentCatalog), nonPublished);
     } else {
-      writeLocalDemo({ shop, products });
+      allLocalProducts = [
+        ...products,
+        ...allLocalProducts.filter((p) => p.merchant_id !== shop.merchant_id),
+      ];
+      writeLocalDemo({ shop, products: allLocalProducts, shops: knownShops });
     }
   }
 
@@ -619,9 +715,10 @@ export function createMerchantWorkbenchController(
         useRemoteApi = false;
         serverSupportsMerchantList = false;
         const demo = readLocalDemo(cat);
+        knownShops = mergeShopsList(PRESET_SHOPS, demo.shops || [demo.shop]);
         shop = demo.shop;
-        products = demo.products;
-        overview = recomputeLocalOverview(products);
+        allLocalProducts = demo.products;
+        applyLocalShopView();
         if (!remoteFallbackNotified) {
           remoteFallbackNotified = true;
           deps.onToast("当前远端尚未部署 2.0 商家接口（HTTP 404），已切至离线演示工作台（仅本地缓存）");
@@ -655,9 +752,12 @@ export function createMerchantWorkbenchController(
           status: "active",
         });
         shop = { merchant_id: nextId, shop_name: nextName, contact_hint: nextContact };
+        knownShops = mergeShopsList(knownShops, [shop]);
         await loadRemoteWorkbenchData(currentCatalog);
       } else {
         shop = { merchant_id: nextId, shop_name: nextName, contact_hint: nextContact };
+        knownShops = mergeShopsList(knownShops, [shop]);
+        applyLocalShopView();
         persistCurrentLocalState();
         renderAll();
       }
@@ -858,6 +958,27 @@ export function createMerchantWorkbenchController(
   }
 
   // --------- 绑定控件事件 ---------
+  listen(elements.shopSelect, "change", () => {
+    const nextId = elements.shopSelect.value.trim();
+    if (!nextId || nextId === shop.merchant_id) return;
+    const found = knownShops.find((s) => s.merchant_id === nextId);
+    if (!found) return;
+    shop = { ...found };
+    if (editingProductId) {
+      resetForm();
+    }
+    if (useRemoteApi && currentCatalog) {
+      void loadRemoteWorkbenchData(currentCatalog).then(() => {
+        deps.onToast(`已切换店铺「${shop.shop_name}」`);
+      });
+    } else {
+      applyLocalShopView();
+      persistCurrentLocalState();
+      renderAll();
+      deps.onToast(`已切换店铺「${shop.shop_name}」`);
+    }
+  });
+
   listen(elements.toggleShopEditBtn, "click", () => {
     elements.shopEditBox.hidden = !elements.shopEditBox.hidden;
   });
@@ -872,9 +993,10 @@ export function createMerchantWorkbenchController(
       void loadRemoteWorkbenchData(currentCatalog);
     } else {
       const demo = readLocalDemo(currentCatalog);
+      knownShops = mergeShopsList(PRESET_SHOPS, demo.shops || [demo.shop]);
       shop = demo.shop;
-      products = demo.products;
-      overview = recomputeLocalOverview(products);
+      allLocalProducts = demo.products;
+      applyLocalShopView();
       renderAll();
       deps.onToast("已刷新本地演示看板");
     }
@@ -941,9 +1063,10 @@ export function createMerchantWorkbenchController(
       } else {
         useRemoteApi = false;
         const demo = readLocalDemo(catalog);
+        knownShops = mergeShopsList(PRESET_SHOPS, demo.shops || [demo.shop]);
         shop = demo.shop;
-        products = demo.products;
-        overview = recomputeLocalOverview(products);
+        allLocalProducts = demo.products;
+        applyLocalShopView();
         renderAll();
         if (!editingProductId && !elements.productIdInput.value.trim()) {
           resetForm();

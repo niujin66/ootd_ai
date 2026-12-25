@@ -1359,6 +1359,7 @@ importGlbBtn.addEventListener("click", async () => {
 const merchantWorkbench = createMerchantWorkbenchController({
   elements: {
     modeBadge: document.getElementById("merchantModeBadge")!,
+    shopSelect: document.getElementById("merchantShopSelect") as HTMLSelectElement,
     shopNameLabel: document.getElementById("merchantShopNameLabel")!,
     toggleShopEditBtn: document.getElementById("toggleShopEditBtn") as HTMLButtonElement,
     refreshBtn: document.getElementById("refreshMerchantBtn") as HTMLButtonElement,
