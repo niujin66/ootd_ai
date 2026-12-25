@@ -466,14 +466,29 @@ export function formatPersonLabel(personId: string): string {
   return personId || "默认模特";
 }
 
+export function resolveDefaultBackendUrl(): string {
+  if (typeof window !== "undefined" && window.location) {
+    const { protocol, origin, port } = window.location;
+    // 在 Vite 本地开发端口 5173 走 /api 代理；部署或由 FastAPI 同源托管时直接连当前后端域名
+    if (protocol.startsWith("http") && port !== "5173") {
+      return origin;
+    }
+  }
+  return "/api";
+}
+
 export function loadServerConfig(): ServerConfig {
+  const defaultUrl = resolveDefaultBackendUrl();
   try {
     const raw = localStorage.getItem(SERVER_CFG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ServerConfig>;
+      const savedBase = typeof parsed.baseUrl === "string" && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : defaultUrl;
+      // 若此前保存的是 Vite 开发态 /api，而当前实际运行在同源后端域名上，自动升级为同源地址
+      const effectiveBase = savedBase === "/api" && defaultUrl !== "/api" ? defaultUrl : savedBase;
       return {
         mode: parsed.mode === "remote" ? "remote" : "local",
-        baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : "/api",
+        baseUrl: effectiveBase,
         token: typeof parsed.token === "string" ? parsed.token.trim() : "",
         personId: typeof parsed.personId === "string" && parsed.personId.trim() ? parsed.personId.trim() : "person-001",
       };
@@ -481,7 +496,7 @@ export function loadServerConfig(): ServerConfig {
   } catch {
     // 忽略损坏缓存
   }
-  return { mode: "local", baseUrl: "/api", token: "", personId: "person-001" };
+  return { mode: "local", baseUrl: defaultUrl, token: "", personId: "person-001" };
 }
 
 export function saveServerConfig(cfg: ServerConfig): void {

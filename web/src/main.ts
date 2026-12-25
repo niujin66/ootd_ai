@@ -25,6 +25,7 @@ import {
 import { createAuthPanelController } from "./authPanel";
 import { createMerchantUploadController } from "./merchantUpload";
 import { createMerchantWorkbenchController } from "./merchantWorkbench";
+import { createRackShowroom } from "./rackShowroom";
 import {
   DEFAULT_FIT_OFFSET,
   FitOffset,
@@ -1809,6 +1810,82 @@ if (toggleBlindWebBtn) {
     applyBlindWeb(true);
     showToast(blindOn ? "已开启无障碍高对比与中文语音播报" : "已关闭无障碍语音模式");
   });
+}
+
+// On-the-Rack 数字衣架展厅：与 3D 试衣工作室和真实后端无缝联动
+const rackShowroomRoot = document.getElementById("rackShowroomRoot");
+const openRackShowroomBtn = document.getElementById("openRackShowroomBtn") as HTMLButtonElement | null;
+let liveBackendStatus = { online: false, label: "检测后端连接中…", baseUrl: loadServerConfig().baseUrl };
+
+function tryOnLinkedAssetFromShowroom(linkedAssetId?: string): void {
+  // 切换右侧面板至「试衣间」
+  const layersTabBtn = document.querySelector<HTMLButtonElement>('.tab-btn[data-tab="layers"]');
+  if (layersTabBtn) layersTabBtn.click();
+
+  if (!linkedAssetId || !activeCatalog) return;
+  const matched = activeCatalog.garments.find((g) => g.assetId === linkedAssetId);
+  if (!matched) {
+    showToast(`已进入 3D 试衣工作室，可在右侧试穿对应款型`);
+    return;
+  }
+  const slotKey: SlotName =
+    matched.slot === "outerwear" || matched.slot === "bottom" || matched.slot === "inner_top"
+      ? matched.slot
+      : "inner_top";
+  selection[slotKey] = matched.assetId;
+  renderActiveOutfitStrip();
+  renderGarmentGrid();
+  if (activeCatalog.source === "remote") {
+    void v2ConsumerBar.refreshFitForSelection();
+  } else {
+    void syncStageScene();
+  }
+  showToast(`已从衣架展厅上身 3D 试穿：${resolveGarmentMeta(matched).shortName}`);
+}
+
+const rackShowroom = rackShowroomRoot
+  ? createRackShowroom(rackShowroomRoot, {
+      onEnter3DStudio: (linkedAssetId) => {
+        tryOnLinkedAssetFromShowroom(linkedAssetId);
+      },
+      onOpenAccount: () => {
+        document.getElementById("openAccountBtn")?.click();
+      },
+      getBackendStatus: () => liveBackendStatus,
+      onToast: (msg) => showToast(msg),
+    })
+  : null;
+
+if (rackShowroom) {
+  const urlParams = new URLSearchParams(window.location.search);
+  // 公开只读分享链接 ?share= 或显式 ?view=3d 直接进入 3D 影棚，确保分享验收 100% 兼容
+  if (urlParams.has("share") || urlParams.get("view") === "3d") {
+    rackShowroom.closeShowroom();
+  }
+  openRackShowroomBtn?.addEventListener("click", () => {
+    rackShowroom.openShowroom();
+  });
+
+  // 主动探测实时后端健康状态，点亮展厅在线绿点
+  const probeBase = loadServerConfig().baseUrl.replace(/\/+$/, "");
+  fetch(`${probeBase}/v1/health`, {
+    headers: { Accept: "application/json", "ngrok-skip-browser-warning": "true" },
+  })
+    .then(async (resp) => {
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as { status?: string; auth_mode?: string };
+      const online = data.status === "ok";
+      liveBackendStatus = {
+        online,
+        label: online ? "FastAPI 后端在线" : "本地资产模式",
+        baseUrl: probeBase,
+      };
+      rackShowroom.setBackendStatus(online, liveBackendStatus.label);
+    })
+    .catch(() => {
+      liveBackendStatus = { online: false, label: "离线演示资产", baseUrl: probeBase };
+      rackShowroom.setBackendStatus(false, liveBackendStatus.label);
+    });
 }
 
 void bootstrap();

@@ -57,9 +57,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   min-height: 54px;
-  padding: 8px 22px;
+  padding: 6px 16px;
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--hairline);
@@ -90,16 +90,31 @@ body {
 
 .brand-tag {
   font-size: 10.5px;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.14em;
   color: var(--ink-secondary);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .bar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bar-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.bar-actions .btn,
+.bar-actions .seg-btn {
+  padding-inline: 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .person-switcher {
@@ -1371,7 +1386,7 @@ input:focus-visible {
 
 .toast-banner {
   position: fixed;
-  bottom: 24px;
+  bottom: 84px;
   left: 24px;
   padding: 8px 16px;
   border-radius: 999px;
