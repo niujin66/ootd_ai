@@ -3,7 +3,7 @@
   "candidate_id": "v23-visual-fixes",
   "source_file": "shared-models/fullbody-2dgs-v5-ecommerce-8sku/outer-002.glb",
   "originals_modified": false,
-  "scope_note": "仅包含 outer-002.glb 领口精准重塑候选，不混入 top-003，避免重现 top-003+outer-001 退化。",
+  "scope_note": "V2.3.1 独立视觉候选目录：含 outer-002.glb 与 top-003.glb 领口精准重塑，未修改任何原始 8-SKU 文件。",
   "rollback_instructions": "删除 shared-models/candidates/v23-visual-fixes/ 或启动隔离服务时不传 --candidate-overlay-dir 即可完全回退。",
   "edited_assets": [
     {
@@ -48,6 +48,50 @@
         "front_scoop_m": 0.026,
         "z_front_ref_m": 0.052,
         "z_front_tuck_ratio": 0.8
+      }
+    },
+    {
+      "file": "top-003.glb",
+      "src_sha256": "595cec31374efd3be3edd1ba42db16622d14932758d9e4c20bd3d9efeabf3cb9",
+      "src_size_bytes": 2138296,
+      "candidate_sha256": "c8764e810cac05e023b6189882da92eb2c384b192bcc00e1c51da07715cde05b",
+      "candidate_size_bytes": 2138232,
+      "verts": 30165,
+      "faces": 40054,
+      "bbox_before": {
+        "min": [
+          -0.3172,
+          0.74,
+          -0.1786
+        ],
+        "max": [
+          0.3238,
+          1.5186,
+          0.1742
+        ]
+      },
+      "bbox_after": {
+        "min": [
+          -0.3172,
+          0.74,
+          -0.1786
+        ],
+        "max": [
+          0.3238,
+          1.3977,
+          0.1742
+        ]
+      },
+      "collar_zone_z_max_after": 0.0679,
+      "max_disp_below_132m_mm": 0.0,
+      "mean_disp_mm": 13.939,
+      "max_disp_mm": 162.514,
+      "params": {
+        "y_start_m": 1.32,
+        "target_max_m": 1.398,
+        "front_scoop_m": 0.03,
+        "z_front_ref_m": 0.048,
+        "z_front_tuck_ratio": 0.78
       }
     }
   ]

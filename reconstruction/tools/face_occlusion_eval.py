@@ -1,13 +1,14 @@
-"""Automated face-occlusion detector and multi-view overlay generator (V2.3 A2).
+"""Automated face-occlusion detector and multi-view overlay generator (V2.3.1).
 
-Uses a pure-NumPy orthographic Z-buffer rasterizer comparing:
-1. Reference render: body + inner top (NO outerwear) -> calibrates visible face pixels
-   strictly within the anatomical mouth / nose / eye height bands (excluding hair and
-   non-face back/side self-occluded views).
-2. Test render: body + inner top + FINAL reparsed adapted outerwear GLB.
-
-Measures per-region occlusion ratio (pixels where outerwear sits strictly in front of
-calibrated body face pixels) across azimuths ``[0, 45, -45, 90, -90, 180]``.
+Upgraded from V2.3 A2 to eliminate inner-top false negatives:
+- Calibrates visible face pixels (eyes / nose / mouth) strictly from the **body-only**
+  standard preset render (NOT body + inner top).
+- Renders four layers separately at identical orthographic cameras:
+  1. ``body_only`` (reference mask for visible face pixels)
+  2. ``body + inner`` (measures ``inner_rate`` per face band)
+  3. ``body + outer`` (measures ``outer_rate`` independently so inner cannot mask outer)
+  4. ``body + inner + outer`` (measures ``combined_rate`` as pixel union, never double-counted)
+- Flags ``needs_human_review`` when reference face pixels are missing (``ref_px < 10``).
 """
 
 from __future__ import annotations
@@ -87,7 +88,6 @@ def _rasterize_ortho(
         pz = p[:, 2]
 
         f = mesh.faces.astype(np.int64)
-        # Filter triangles completely outside crop window
         x0, x1, x2 = px[f[:, 0]], px[f[:, 1]], px[f[:, 2]]
         y0, y1, y2 = py[f[:, 0]], py[f[:, 1]], py[f[:, 2]]
         z0, z1, z2 = pz[f[:, 0]], pz[f[:, 1]], pz[f[:, 2]]
@@ -135,8 +135,8 @@ def _rasterize_ortho(
 
 def evaluate_face_occlusion(
     body_mesh: MeshData,
-    inner_mesh: MeshData,
-    outer_mesh: MeshData,
+    inner_mesh: MeshData | None = None,
+    outer_mesh: MeshData | None = None,
     *,
     azimuths: tuple[int, ...] = AZIMUTHS_DEG,
     width: int = 200,
@@ -144,81 +144,150 @@ def evaluate_face_occlusion(
     overlay_path: Path | None = None,
 ) -> dict[str, Any]:
     bpts = body_mesh.positions.astype(np.float64)
+    if len(bpts) == 0 or len(body_mesh.faces) == 0:
+        return {
+            "overall_status": "needs_human_review",
+            "threshold": OCCLUSION_FAIL_THRESHOLD,
+            "baseline_mode": "body_only",
+            "max_inner_occlusion": None,
+            "max_outer_occlusion": None,
+            "max_combined_occlusion": None,
+            "max_frontal_region_occlusion": None,
+            "views": [],
+            "overlay_png": None,
+        }
+
     b_min_y = float(bpts[:, 1].min())
     b_max_y = float(bpts[:, 1].max())
     body_h = max(b_max_y - b_min_y, 0.5)
 
-    # Crop tightly around upper chest / neck / head for high face-pixel resolution
     crop_y_min = b_min_y + body_h * 0.68
     crop_y_max = b_max_y + body_h * 0.03
     crop_x_half = body_h * 0.20
-
-    # Horizontal half-width of anterior face strip (avoids outer ears/hair)
     face_half_w = body_h * 0.048
+
     view_reports: list[dict[str, Any]] = []
     panels: list[np.ndarray] = []
 
     for yaw in azimuths:
-        ref_id, ref_z, ref_y = _rasterize_ortho(
-            [(body_mesh, ID_BODY), (inner_mesh, ID_INNER)],
+        kw = dict(
             yaw_deg=yaw, x_min=-crop_x_half, x_max=crop_x_half,
             y_min=crop_y_min, y_max=crop_y_max, width=width, height=height,
         )
-        tst_id, tst_z, _ = _rasterize_ortho(
-            [(body_mesh, ID_BODY), (inner_mesh, ID_INNER), (outer_mesh, ID_OUTER)],
-            yaw_deg=yaw, x_min=-crop_x_half, x_max=crop_x_half,
-            y_min=crop_y_min, y_max=crop_y_max, width=width, height=height,
-        )
+        # 1) Body-only baseline reference
+        ref_id, ref_z, ref_y = _rasterize_ortho([(body_mesh, ID_BODY)], **kw)
+
+        # 2) Body + inner
+        if inner_mesh is not None:
+            in_id, in_z, _ = _rasterize_ortho([(body_mesh, ID_BODY), (inner_mesh, ID_INNER)], **kw)
+        else:
+            in_id, in_z = ref_id, ref_z
+
+        # 3) Body + outer
+        if outer_mesh is not None:
+            out_id, out_z, _ = _rasterize_ortho([(body_mesh, ID_BODY), (outer_mesh, ID_OUTER)], **kw)
+        else:
+            out_id, out_z = ref_id, ref_z
+
+        # 4) Full combination (body + inner + outer)
+        combo_meshes: list[tuple[MeshData, int]] = [(body_mesh, ID_BODY)]
+        if inner_mesh is not None:
+            combo_meshes.append((inner_mesh, ID_INNER))
+        if outer_mesh is not None:
+            combo_meshes.append((outer_mesh, ID_OUTER))
+        cmb_id, cmb_z, _ = _rasterize_ortho(combo_meshes, **kw)
 
         xs_world = np.linspace(-crop_x_half, crop_x_half, width)[None, :]
-        # For side/back views, face is naturally self-occluded or invalid for frontal face check
         is_frontal_valid = abs(yaw) <= 50
         front_band_x = np.abs(xs_world) <= (face_half_w if abs(yaw) < 20 else face_half_w * 1.15)
         rel_y = (ref_y - b_min_y) / body_h
 
         region_metrics: dict[str, dict[str, Any]] = {}
-        occluded_mask_any = np.zeros((height, width), dtype=bool)
+        occ_inner_any = np.zeros((height, width), dtype=bool)
+        occ_outer_any = np.zeros((height, width), dtype=bool)
+
         for rname, (rlo, rhi) in FACE_BANDS_REL_HEIGHT.items():
             if not is_frontal_valid:
-                region_metrics[rname] = {"valid": False, "ref_px": 0, "occluded_px": 0, "rate": None}
+                region_metrics[rname] = {
+                    "valid": False,
+                    "ref_px": 0,
+                    "inner_px": 0,
+                    "outer_px": 0,
+                    "combined_px": 0,
+                    "inner_rate": None,
+                    "outer_rate": None,
+                    "combined_rate": None,
+                    "rate": None,
+                }
                 continue
             ref_mask = (ref_id == ID_BODY) & (rel_y >= rlo) & (rel_y < rhi) & front_band_x
             ref_px = int(ref_mask.sum())
             if ref_px < 10:
-                region_metrics[rname] = {"valid": False, "ref_px": ref_px, "occluded_px": 0, "rate": None}
+                region_metrics[rname] = {
+                    "valid": False,
+                    "ref_px": ref_px,
+                    "inner_px": 0,
+                    "outer_px": 0,
+                    "combined_px": 0,
+                    "inner_rate": None,
+                    "outer_rate": None,
+                    "combined_rate": None,
+                    "rate": None,
+                }
                 continue
-            occ_mask = ref_mask & (tst_id == ID_OUTER) & (tst_z > ref_z + 0.001)
-            occ_px = int(occ_mask.sum())
-            occluded_mask_any |= occ_mask
+
+            m_in = ref_mask & (in_id == ID_INNER) & (in_z > ref_z + 0.001)
+            m_out = ref_mask & (out_id == ID_OUTER) & (out_z > ref_z + 0.001)
+            # Pixel union of combined render covering body face pixels (never double-counts)
+            m_cmb = ref_mask & ((cmb_id == ID_INNER) | (cmb_id == ID_OUTER)) & (cmb_z > ref_z + 0.001)
+            occ_inner_any |= m_in
+            occ_outer_any |= m_out
+            in_px = int(m_in.sum())
+            out_px = int(m_out.sum())
+            cmb_px = int(m_cmb.sum())
+            in_rate = round(in_px / ref_px, 4)
+            out_rate = round(out_px / ref_px, 4)
+            cmb_rate = round(cmb_px / ref_px, 4)
             region_metrics[rname] = {
                 "valid": True,
                 "ref_px": ref_px,
-                "occluded_px": occ_px,
-                "rate": round(occ_px / ref_px, 4),
+                "inner_px": in_px,
+                "outer_px": out_px,
+                "combined_px": cmb_px,
+                "inner_rate": in_rate,
+                "outer_rate": out_rate,
+                "combined_rate": cmb_rate,
+                "rate": cmb_rate,
             }
 
-        valid_rates = [m["rate"] for m in region_metrics.values() if m["valid"] and m["rate"] is not None]
-        view_max = max(valid_rates) if valid_rates else None
+        valid_in = [m["inner_rate"] for m in region_metrics.values() if m["valid"] and m["inner_rate"] is not None]
+        valid_out = [m["outer_rate"] for m in region_metrics.values() if m["valid"] and m["outer_rate"] is not None]
+        valid_cmb = [m["combined_rate"] for m in region_metrics.values() if m["valid"] and m["combined_rate"] is not None]
+        v_max_in = max(valid_in) if valid_in else None
+        v_max_out = max(valid_out) if valid_out else None
+        v_max_cmb = max(valid_cmb) if valid_cmb else None
         view_reports.append(
             {
                 "yaw_deg": yaw,
                 "frontal_valid": is_frontal_valid,
                 "regions": region_metrics,
-                "max_region_occlusion": view_max,
+                "max_inner_occlusion": v_max_in,
+                "max_outer_occlusion": v_max_out,
+                "max_combined_occlusion": v_max_cmb,
+                "max_region_occlusion": v_max_cmb,
                 "status": (
                     "INVALID_NON_FRONTAL"
                     if not is_frontal_valid
-                    else ("NEEDS_HUMAN_REVIEW" if view_max is None else ("FAIL" if view_max > OCCLUSION_FAIL_THRESHOLD else "PASS"))
+                    else ("NEEDS_HUMAN_REVIEW" if v_max_cmb is None else ("FAIL" if v_max_cmb > OCCLUSION_FAIL_THRESHOLD else "PASS"))
                 ),
             }
         )
 
-        # Render annotated panel (gray bg, skin/body beige, inner blue, outer slate, occluded face RED)
+        # Annotated panel: inner occlusion = ORANGE, outer = RED, overlap = MAGENTA
         rgb = np.full((height, width, 3), (242, 240, 236), dtype=np.uint8)
-        rgb[tst_id == ID_BODY] = (212, 179, 152)
-        rgb[tst_id == ID_INNER] = (72, 92, 128)
-        rgb[tst_id == ID_OUTER] = (96, 102, 110)
-        # Draw subtle guide lines for mouth/nose/eye bands on frontal views
+        rgb[cmb_id == ID_BODY] = (212, 179, 152)
+        rgb[cmb_id == ID_INNER] = (72, 108, 152)
+        rgb[cmb_id == ID_OUTER] = (92, 98, 106)
         if is_frontal_valid:
             for rlo, rhi in FACE_BANDS_REL_HEIGHT.values():
                 for ry in (rlo, rhi):
@@ -226,13 +295,14 @@ def evaluate_face_occlusion(
                     py_i = int(round((crop_y_max - wy) / max(crop_y_max - crop_y_min, 1e-6) * (height - 1)))
                     if 0 <= py_i < height:
                         rgb[py_i, :] = (rgb[py_i, :].astype(np.int32) * 3 + np.array([60, 140, 200])) // 4
-        rgb[occluded_mask_any] = (230, 42, 42)
-        # Draw status bar strip at top (red bar if FAIL, green bar if PASS, gray if non-frontal)
+        rgb[occ_inner_any & (~occ_outer_any)] = (238, 132, 32)
+        rgb[occ_outer_any & (~occ_inner_any)] = (230, 42, 42)
+        rgb[occ_inner_any & occ_outer_any] = (205, 45, 175)
         if not is_frontal_valid:
             rgb[:5, :] = (140, 148, 160)
-        elif view_max is None:
+        elif v_max_cmb is None:
             rgb[:5, :] = (230, 180, 40)
-        elif view_max > OCCLUSION_FAIL_THRESHOLD:
+        elif v_max_cmb > OCCLUSION_FAIL_THRESHOLD:
             rgb[:5, :] = (220, 40, 40)
         else:
             rgb[:5, :] = (36, 160, 88)
@@ -240,28 +310,36 @@ def evaluate_face_occlusion(
 
     if overlay_path is not None and panels:
         overlay_path.parent.mkdir(parents=True, exist_ok=True)
-        sheet = np.concatenate(panels, axis=1)
-        write_png_rgb(overlay_path, sheet)
+        write_png_rgb(overlay_path, np.concatenate(panels, axis=1))
 
-    frontal_maxes = [v["max_region_occlusion"] for v in view_reports if v["frontal_valid"] and v["max_region_occlusion"] is not None]
-    if not frontal_maxes:
+    f_in = [v["max_inner_occlusion"] for v in view_reports if v["frontal_valid"] and v["max_inner_occlusion"] is not None]
+    f_out = [v["max_outer_occlusion"] for v in view_reports if v["frontal_valid"] and v["max_outer_occlusion"] is not None]
+    f_cmb = [v["max_combined_occlusion"] for v in view_reports if v["frontal_valid"] and v["max_combined_occlusion"] is not None]
+    if not f_cmb:
         overall = "needs_human_review"
-        max_occ = None
+        max_in = max_out = max_cmb = None
     else:
-        max_occ = round(max(frontal_maxes), 4)
-        overall = "FAIL" if max_occ > OCCLUSION_FAIL_THRESHOLD else "PASS"
+        max_in = round(max(f_in), 4) if f_in else None
+        max_out = round(max(f_out), 4) if f_out else None
+        max_cmb = round(max(f_cmb), 4)
+        overall = "FAIL" if max_cmb > OCCLUSION_FAIL_THRESHOLD else "PASS"
 
     return {
         "overall_status": overall,
         "threshold": OCCLUSION_FAIL_THRESHOLD,
-        "max_frontal_region_occlusion": max_occ,
+        "baseline_mode": "body_only",
+        "max_inner_occlusion": max_in,
+        "max_outer_occlusion": max_out,
+        "max_combined_occlusion": max_cmb,
+        "max_frontal_region_occlusion": max_cmb,
         "views": view_reports,
         "overlay_png": str(overlay_path) if overlay_path else None,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate face (eyes/nose/mouth) occlusion by outerwear GLB (V2.3 A2)")
+    parser = argparse.ArgumentParser(description="Evaluate face (eyes/nose/mouth) occlusion for inner, outer, and combined GLBs (V2.3.1)")
+    parser.add_argument("--inner-dir", default=str(DEFAULT_GARMENTS_DIR))
     parser.add_argument("--outer-dir", default=str(DEFAULT_GARMENTS_DIR))
     parser.add_argument("--outer-id", default="outer-002")
     parser.add_argument("--inner-id", default="top-002")
@@ -280,7 +358,7 @@ def main() -> int:
     products = {p["asset_id"]: p for p in catalog_raw}
 
     outer_path = Path(args.outer_dir) / f"{args.outer_id}.glb"
-    inner_path = DEFAULT_GARMENTS_DIR / f"{args.inner_id}.glb"
+    inner_path = Path(args.inner_dir) / f"{args.inner_id}.glb"
     outer_raw = outer_path.read_bytes()
     inner_raw = inner_path.read_bytes()
 
@@ -305,9 +383,10 @@ def main() -> int:
         bm = _extract_mesh(body_raw, ID_BODY)
         im = _extract_mesh(in_b, ID_INNER)
         om = _extract_mesh(out_b, ID_OUTER)
-        ov_png = out_dir / f"{args.tag}_{pid}_{args.outer_id}_{args.outer_size}.png"
+        ov_png = out_dir / f"{args.tag}_{pid}_{args.inner_id}_{args.inner_size}_{args.outer_id}_{args.outer_size}.png"
         ev = evaluate_face_occlusion(bm, im, om, overlay_path=ov_png)
         ev["preset_id"] = pid
+        ev["inner_raw_sha256"] = hashlib.sha256(inner_raw).hexdigest()[:16]
         ev["outer_raw_sha256"] = hashlib.sha256(outer_raw).hexdigest()[:16]
         ev["outer_adapted_sha256"] = hashlib.sha256(out_b).hexdigest()[:16]
         ev["layer_conflict_level"] = orep.layer_conflict_level
@@ -315,7 +394,8 @@ def main() -> int:
         results.append(ev)
         print(
             f"[{args.tag}] {pid} {args.inner_id}({args.inner_size})+{args.outer_id}({args.outer_size}) -> "
-            f"face_status={ev['overall_status']} max_frontal_occ={(ev['max_frontal_region_occlusion'] or 0)*100:.1f}% "
+            f"status={ev['overall_status']} in={(ev['max_inner_occlusion'] or 0)*100:.1f}% "
+            f"out={(ev['max_outer_occlusion'] or 0)*100:.1f}% cmb={(ev['max_combined_occlusion'] or 0)*100:.1f}% "
             f"layer={orep.layer_conflict_level} png={ov_png.name}"
         )
 
