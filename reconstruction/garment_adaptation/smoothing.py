@@ -125,37 +125,53 @@ def pack_seam_index(weld_groups: list[np.ndarray]) -> tuple[np.ndarray, np.ndarr
 def measure_seam_continuity(
     vertices: np.ndarray,
     normals: np.ndarray,
-    weld_groups: list[np.ndarray],
+    weld_groups: list[np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray],
 ) -> SeamMetrics:
     if not weld_groups or len(vertices) == 0:
         return SeamMetrics(0, 0.0, 0.0, 0.0, 0)
-    max_gap = 0.0
-    total_gap = 0.0
-    exceed = 0
+    if isinstance(weld_groups, tuple):
+        flat_idx, group_id, counts = weld_groups
+    else:
+        flat_idx, group_id, counts = pack_seam_index(weld_groups)
+    n_groups = len(counts)
+    if n_groups == 0 or len(flat_idx) == 0:
+        return SeamMetrics(0, 0.0, 0.0, 0.0, 0)
+
+    pts = np.asarray(vertices, dtype=np.float64)[flat_idx]
+    gmin = np.full((n_groups, 3), np.inf, dtype=np.float64)
+    gmax = np.full((n_groups, 3), -np.inf, dtype=np.float64)
+    np.minimum.at(gmin, group_id, pts)
+    np.maximum.at(gmax, group_id, pts)
+    gaps_mm = np.linalg.norm(gmax - gmin, axis=1) * 1000.0
+    max_gap = float(gaps_mm.max())
+    total_gap = float(gaps_mm.sum())
+    exceed = int(np.sum(gaps_mm > 0.5))
+
     max_ang = 0.0
-    has_nrm = normals is not None and len(normals) == len(vertices)
-    for grp in weld_groups:
-        c = vertices[grp]
-        gap = float(np.linalg.norm(c.max(axis=0) - c.min(axis=0)) * 1000.0)
-        total_gap += gap
-        if gap > max_gap:
-            max_gap = gap
-        if gap > 0.5:
-            exceed += 1
-        if has_nrm:
-            ns = normals[grp].astype(np.float64)
-            ls = np.linalg.norm(ns, axis=1, keepdims=True)
-            valid = ls[:, 0] > 1e-8
-            if np.sum(valid) >= 2:
-                nu = ns[valid] / ls[valid]
-                dots = np.clip(nu @ nu[0], -1.0, 1.0)
-                ang = float(np.degrees(np.arccos(dots)).max())
-                if ang > max_ang:
-                    max_ang = ang
+    if normals is not None and len(normals) == len(vertices):
+        ns = np.asarray(normals, dtype=np.float64)[flat_idx]
+        ls = np.linalg.norm(ns, axis=1)
+        valid = ls > 1e-8
+        if np.any(valid):
+            v_pos = np.nonzero(valid)[0]
+            v_gid = group_id[valid]
+            valid_cnt = np.bincount(v_gid, minlength=n_groups)
+            keep = valid_cnt[v_gid] >= 2
+            if np.any(keep):
+                first_pos = np.full(n_groups, len(flat_idx), dtype=np.int64)
+                np.minimum.at(first_pos, v_gid, v_pos)
+                kv_pos = v_pos[keep]
+                kv_gid = v_gid[keep]
+                nu = ns[kv_pos] / ls[kv_pos, None]
+                fp = first_pos[kv_gid]
+                n0 = ns[fp] / ls[fp, None]
+                dots = np.clip(np.sum(nu * n0, axis=1), -1.0, 1.0)
+                max_ang = float(np.degrees(np.arccos(dots)).max())
+
     return SeamMetrics(
-        seam_group_count=len(weld_groups),
+        seam_group_count=n_groups,
         max_gap_mm=round(max_gap, 4),
-        mean_gap_mm=round(total_gap / len(weld_groups), 4),
+        mean_gap_mm=round(total_gap / n_groups, 4),
         max_normal_angle_deg=round(max_ang, 2),
         exceed_05mm_count=exceed,
     )

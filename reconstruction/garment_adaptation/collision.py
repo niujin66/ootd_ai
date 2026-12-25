@@ -34,9 +34,12 @@ class _NearestNeighborIndex:
             step = max(1, len(self._ref) // 6000)
             self._ref = self._ref[::step]
 
-    def query(self, pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def query(self, pts: np.ndarray, k: int = 1) -> tuple[np.ndarray, np.ndarray]:
         if self._tree is not None:
-            dists, idxs = self._tree.query(pts, k=1)
+            try:
+                dists, idxs = self._tree.query(pts, k=k, workers=-1)
+            except TypeError:
+                dists, idxs = self._tree.query(pts, k=k)
             return dists, idxs
         q = np.asarray(pts, dtype=np.float32)
         n = len(q)
@@ -117,6 +120,10 @@ def measure_layered_interference(
     inner_normals: np.ndarray,
     *,
     body_center_xz: np.ndarray | None = None,
+    inner_ext_pts: np.ndarray | None = None,
+    inner_ext_nrm: np.ndarray | None = None,
+    inner_tree: _NearestNeighborIndex | None = None,
+    inner_ext_fraction: float | None = None,
 ) -> dict[str, float | int]:
     """Measure both legacy all-vertex and V2.2 exterior-filtered bidirectional layer metrics."""
     if len(outer_pts) == 0 or len(inner_pts) == 0:
@@ -142,10 +149,19 @@ def measure_layered_interference(
         else np.array([float(i_pts[:, 0].mean()), float(i_pts[:, 2].mean())], dtype=np.float64)
     )
     legacy = measure_signed_distance_metrics(o_pts, o_nrm, i_pts, i_nrm, body_center_xz=center_xz)
-    i_ext_pts, i_ext_nrm, i_ext_mask = extract_exterior_surface(i_pts, i_nrm, center_xz)
+    if inner_ext_pts is None or inner_ext_nrm is None:
+        i_ext_pts, i_ext_nrm, i_ext_mask = extract_exterior_surface(i_pts, i_nrm, center_xz)
+        i_ext_frac = round(float(i_ext_mask.mean()), 4)
+    else:
+        i_ext_pts, i_ext_nrm = inner_ext_pts, inner_ext_nrm
+        i_ext_frac = (
+            round(float(inner_ext_fraction), 4)
+            if inner_ext_fraction is not None
+            else round(float(len(i_ext_pts) / max(len(i_pts), 1)), 4)
+        )
     o_ext_pts, o_ext_nrm, o_ext_mask = extract_exterior_surface(o_pts, o_nrm, center_xz)
 
-    i_tree = _NearestNeighborIndex(i_ext_pts)
+    i_tree = inner_tree if inner_tree is not None else _NearestNeighborIndex(i_ext_pts)
     sd_oi, _ = _signed_distance_and_normals(o_ext_pts, i_tree, i_ext_pts, i_ext_nrm)
     oi_pen = sd_oi < 0.0
 
@@ -176,7 +192,7 @@ def measure_layered_interference(
         "ext_inner_outside_outer_count": io_cnt,
         "ext_inner_max_protrude_mm": io_max_mm,
         "ext_inner_p95_protrude_mm": io_p95_mm,
-        "inner_ext_fraction": round(float(i_ext_mask.mean()), 4),
+        "inner_ext_fraction": i_ext_frac,
         "outer_ext_fraction": round(float(o_ext_mask.mean()), 4),
     }
 
@@ -208,6 +224,7 @@ def measure_signed_distance_metrics(
     ref_normals: np.ndarray,
     *,
     body_center_xz: np.ndarray | None = None,
+    ref_tree: _NearestNeighborIndex | None = None,
 ) -> CollisionMetrics:
     if len(garment_pts) == 0 or len(ref_pts) == 0:
         return CollisionMetrics(0, 0, 0.0, 0.0, 0.0, 0.0, 0)
@@ -217,7 +234,7 @@ def measure_signed_distance_metrics(
         if body_center_xz is not None
         else np.array([float(ref_pts[:, 0].mean()), float(ref_pts[:, 2].mean())], dtype=np.float64)
     )
-    tree = _NearestNeighborIndex(ref_pts)
+    tree = ref_tree if ref_tree is not None else _NearestNeighborIndex(ref_pts)
     sd, _ = _signed_distance_and_normals(garment_pts, tree, ref_pts, ref_normals)
     outer_mask = _outer_surface_mask(garment_pts, garment_normals, center_xz)
     outer_count = int(outer_mask.sum())
@@ -259,6 +276,10 @@ def detect_and_resolve_collisions(
     max_step_m: float = 0.0045,
     max_total_disp_m: float = 0.022,
     only_outer_surface: bool = True,
+    body_tree: _NearestNeighborIndex | None = None,
+    inner_ext_pts: np.ndarray | None = None,
+    inner_ext_nrm: np.ndarray | None = None,
+    inner_tree: _NearestNeighborIndex | None = None,
 ) -> tuple[np.ndarray, CollisionMetrics, CollisionMetrics, int]:
     """Iteratively push penetrating garment vertices outside body (+ optional inner layer)."""
     pts = np.asarray(garment_pts, dtype=np.float64).copy()
@@ -268,32 +289,33 @@ def detect_and_resolve_collisions(
         return pts, empty, empty, 0
 
     center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
-    before = measure_signed_distance_metrics(pts, g_nrm, body_pts, body_normals, body_center_xz=center_xz)
+    b_tree = body_tree if body_tree is not None else _NearestNeighborIndex(body_pts)
+    before = measure_signed_distance_metrics(pts, g_nrm, body_pts, body_normals, body_center_xz=center_xz, ref_tree=b_tree)
 
     outer_mask = _outer_surface_mask(pts, g_nrm, center_xz) if only_outer_surface else np.ones(len(pts), dtype=bool)
-    body_tree = _NearestNeighborIndex(body_pts)
-    inner_ext_pts = inner_ext_nrm = None
-    inner_tree = None
-    if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
+    i_ext_pts = inner_ext_pts
+    i_ext_nrm = inner_ext_nrm
+    i_tree = inner_tree
+    if i_tree is None and inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
         # Filter double-sided inner-layer lining vertices before building inner KD-tree
-        inner_ext_pts, inner_ext_nrm, _ = extract_exterior_surface(
+        i_ext_pts, i_ext_nrm, _ = extract_exterior_surface(
             inner_garment_pts, inner_garment_normals, center_xz
         )
-        inner_tree = _NearestNeighborIndex(inner_ext_pts)
+        i_tree = _NearestNeighborIndex(i_ext_pts)
 
     orig = pts.copy()
     iters_run = 0
     for _ in range(max(1, max_iters)):
         moved_any = False
-        sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
+        sd, nn_nrm = _signed_distance_and_normals(pts, b_tree, body_pts, body_normals)
         hit = outer_mask & (sd < clearance_m) & (sd > -0.08)
         if np.any(hit):
             push = np.clip(damping * (clearance_m - sd[hit]), 0.0, max_step_m)[:, None]
             pts[hit] += push * nn_nrm[hit]
             moved_any = True
 
-        if inner_tree is not None and inner_ext_pts is not None and inner_ext_nrm is not None:
-            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_ext_pts, inner_ext_nrm)
+        if i_tree is not None and i_ext_pts is not None and i_ext_nrm is not None:
+            isd, inrm = _signed_distance_and_normals(pts, i_tree, i_ext_pts, i_ext_nrm)
             ihit = outer_mask & (isd < inner_clearance_m) & (isd > -0.06)
             if np.any(ihit):
                 ipush = np.clip(damping * (inner_clearance_m - isd[ihit]), 0.0, max_step_m)[:, None]
@@ -310,7 +332,7 @@ def detect_and_resolve_collisions(
         if not moved_any:
             break
 
-    after = measure_signed_distance_metrics(pts, g_nrm, body_pts, body_normals, body_center_xz=center_xz)
+    after = measure_signed_distance_metrics(pts, g_nrm, body_pts, body_normals, body_center_xz=center_xz, ref_tree=b_tree)
     return pts, before, after, iters_run
 
 
@@ -326,6 +348,10 @@ def resolve_residual_collisions(
     max_iters: int = 3,
     max_step_m: float = 0.003,
     max_total_disp_m: float = 0.010,
+    body_tree: _NearestNeighborIndex | None = None,
+    inner_ext_pts: np.ndarray | None = None,
+    inner_ext_nrm: np.ndarray | None = None,
+    inner_tree: _NearestNeighborIndex | None = None,
 ) -> np.ndarray:
     """Gentle stage-2 collision polish after smoothing to eliminate pullback clips."""
     pts = np.asarray(garment_pts, dtype=np.float64).copy()
@@ -334,25 +360,26 @@ def resolve_residual_collisions(
         return pts
     center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
     outer_mask = _outer_surface_mask(pts, g_nrm, center_xz)
-    body_tree = _NearestNeighborIndex(body_pts)
-    inner_ext_pts = inner_ext_nrm = None
-    inner_tree = None
-    if inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
-        inner_ext_pts, inner_ext_nrm, _ = extract_exterior_surface(
+    b_tree = body_tree if body_tree is not None else _NearestNeighborIndex(body_pts)
+    i_ext_pts = inner_ext_pts
+    i_ext_nrm = inner_ext_nrm
+    i_tree = inner_tree
+    if i_tree is None and inner_garment_pts is not None and inner_garment_normals is not None and len(inner_garment_pts) > 0:
+        i_ext_pts, i_ext_nrm, _ = extract_exterior_surface(
             inner_garment_pts, inner_garment_normals, center_xz
         )
-        inner_tree = _NearestNeighborIndex(inner_ext_pts)
+        i_tree = _NearestNeighborIndex(i_ext_pts)
     orig = pts.copy()
     for _ in range(max_iters):
         moved = False
-        sd, nn_nrm = _signed_distance_and_normals(pts, body_tree, body_pts, body_normals)
+        sd, nn_nrm = _signed_distance_and_normals(pts, b_tree, body_pts, body_normals)
         hit = outer_mask & (sd < clearance_m) & (sd > -0.06)
         if np.any(hit):
             push = np.clip(0.58 * (clearance_m - sd[hit]), 0.0, max_step_m)[:, None]
             pts[hit] += push * nn_nrm[hit]
             moved = True
-        if inner_tree is not None and inner_ext_pts is not None and inner_ext_nrm is not None:
-            isd, inrm = _signed_distance_and_normals(pts, inner_tree, inner_ext_pts, inner_ext_nrm)
+        if i_tree is not None and i_ext_pts is not None and i_ext_nrm is not None:
+            isd, inrm = _signed_distance_and_normals(pts, i_tree, i_ext_pts, i_ext_nrm)
             ihit = outer_mask & (isd < 0.002) & (isd > -0.05)
             if np.any(ihit):
                 ipush = np.clip(0.55 * (0.002 - isd[ihit]), 0.0, max_step_m)[:, None]
@@ -416,7 +443,10 @@ def resolve_bottom_body_protrusion(
 
         # Query k nearest garment vertices around each protruding body vertex
         if g_tree._tree is not None:
-            dists, idxs = g_tree._tree.query(prot_pts, k=min(k_neighbors, len(pts)))
+            try:
+                dists, idxs = g_tree._tree.query(prot_pts, k=min(k_neighbors, len(pts)), workers=-1)
+            except TypeError:
+                dists, idxs = g_tree._tree.query(prot_pts, k=min(k_neighbors, len(pts)))
             if dists.ndim == 1:
                 dists = dists[:, None]
                 idxs = idxs[:, None]
