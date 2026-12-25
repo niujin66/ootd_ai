@@ -26,10 +26,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
+      - name: Verify Git LFS GLB binary assets
+        run: python server/tools/check_glb_lfs_assets.py
       - name: Install server dependencies
         run: |
           python -m pip install --upgrade pip
@@ -44,10 +48,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
+      - name: Verify Git LFS GLB binary assets
+        run: python server/tools/check_glb_lfs_assets.py
       - name: Install Open3D system runtime libraries
         run: |
           sudo apt-get update

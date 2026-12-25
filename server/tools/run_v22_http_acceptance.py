@@ -15,11 +15,13 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -48,11 +50,59 @@ def _wait_health(url: str, timeout_s: float = 20.0) -> None:
     raise RuntimeError(f"隔离测试服务健康检查超时：{last_err}")
 
 
+def _check_auth_contract(base_url: str, valid_token: str) -> dict[str, int]:
+    """Verify protected routes reject missing/invalid tokens and accept valid token (never logs tokens)."""
+    results: dict[str, int] = {}
+    url = f"{base_url}/v1/merchant/overview"
+    for label, headers in [
+        ("missing_token", {}),
+        ("invalid_token", {"Authorization": "Bearer invalid-probe-token"}),
+        ("valid_token", {"Authorization": f"Bearer {valid_token}"}),
+    ]:
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                results[label] = r.status
+        except urllib.error.HTTPError as exc:
+            results[label] = exc.code
+    if results["missing_token"] != 401 or results["invalid_token"] != 401 or results["valid_token"] != 200:
+        raise RuntimeError(f"鉴权契约异常：{results}")
+    return results
+
+
+def _materialize_overlay_package(base_pkg: Path, overlay_dir: Path | None, dest_dir: Path) -> Path:
+    if overlay_dir is None:
+        return base_pkg
+    if not overlay_dir.is_dir():
+        raise FileNotFoundError(f"候选覆盖目录不存在：{overlay_dir}")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for src in base_pkg.iterdir():
+        if src.is_file():
+            shutil.copy2(src, dest_dir / src.name)
+    for ov in sorted(overlay_dir.glob("*.glb")):
+        shutil.copy2(ov, dest_dir / ov.name)
+    # Refresh manifest.json sha256/size_bytes for overlaid GLBs when manifest exists
+    mf = dest_dir / "manifest.json"
+    if mf.is_file():
+        import hashlib
+        meta = json.loads(mf.read_text(encoding="utf-8"))
+        for entry in (meta.get("garments") or []):
+            rel = entry.get("file") or ""
+            gp = dest_dir / rel
+            if gp.is_file():
+                raw = gp.read_bytes()
+                entry["sha256"] = hashlib.sha256(raw).hexdigest()
+                entry["size_bytes"] = len(raw)
+        mf.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return dest_dir
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="V2.2 隔离本地 HTTP 12 组一键验收工具（T01/T05）")
+    parser = argparse.ArgumentParser(description="V2.2/V2.3 隔离本地 HTTP 12 组一键验收工具（T01/T05/A1/B2）")
     parser.add_argument("--cases", default="12cases", help="12cases | key5 | 01,02,06,08")
-    parser.add_argument("--output-dir", required=True, help="验收输出目录（建议 outputs/v22-integration/<tag>）")
+    parser.add_argument("--output-dir", required=True, help="验收输出目录（建议 outputs/v23-acceptance/<tag>）")
     parser.add_argument("--package-dir", default=str(DEFAULT_PACKAGE), help="八件商品资产包目录")
+    parser.add_argument("--candidate-overlay-dir", default="", help="可选：候选单品 GLB 叠加目录（仅在临时包中覆盖，不动原资产）")
     parser.add_argument("--expected-garments", type=int, default=8)
     args = parser.parse_args()
 
@@ -67,24 +117,26 @@ def main() -> int:
         db_path = tmp_path / "ootd_isolated.db"
         assets_root = tmp_path / "server-assets"
         jobs_root = tmp_path / "reconstruct-jobs"
+        overlay_path = Path(args.candidate_overlay_dir).resolve() if args.candidate_overlay_dir.strip() else None
+        effective_pkg = _materialize_overlay_package(Path(args.package_dir).resolve(), overlay_path, tmp_path / "effective-pkg")
 
         env = dict(os.environ)
         env["OOTD_DB_PATH"] = str(db_path)
         env["OOTD_ASSETS_ROOT"] = str(assets_root)
         env["OOTD_JOBS_ROOT"] = str(jobs_root)
-        env["OOTD_API_TOKEN"] = temp_token
+        env["OOTD_AUTH_TOKEN"] = temp_token
         env["OOTD_BODY_PRESETS_ROOT"] = str(REPO_DIR / "shared-models" / "body-presets")
-        env["OOTD_LLM_MODE"] = "mock"
+        env["OOTD_AI_MODE"] = "mock"
         env["PYTHONUTF8"] = "1"
 
-        # 1) Seed isolated SQLite & import 8-SKU package
+        # 1) Seed isolated SQLite & import 8-SKU package (or temp overlay copy)
         seed_proc = subprocess.run(
             [
                 sys.executable,
                 str(SERVER_DIR / "seed_v2_catalog.py"),
                 "--db-path", str(db_path),
                 "--assets-root", str(assets_root),
-                "--import-package", str(args.package_dir),
+                "--import-package", str(effective_pkg),
                 "--expected-garments", str(args.expected_garments),
             ],
             cwd=str(REPO_DIR),
@@ -117,6 +169,8 @@ def main() -> int:
             )
             try:
                 _wait_health(base_url, timeout_s=25.0)
+                auth_check = _check_auth_contract(base_url, temp_token)
+                print(f"[AUTH-CHECK] {auth_check}")
                 rec_cmd = [
                     sys.executable,
                     str(REPO_DIR / "reconstruction" / "tools" / "reconcile_v22_offline_and_api.py"),
@@ -144,7 +198,10 @@ def main() -> int:
                     "server_url": base_url,
                     "cases": args.cases,
                     "package_dir": str(args.package_dir),
+                    "candidate_overlay_dir": str(overlay_path) if overlay_path else None,
                     "expected_garments": args.expected_garments,
+                    "ai_mode": env["OOTD_AI_MODE"],
+                    "auth_check": auth_check,
                     "seed_exit": seed_proc.returncode,
                     "reconcile_exit": rec_proc.returncode,
                     "note": "临时隔离 SQLite/缓存/资产目录已随进程自动销毁，未记录任何令牌明文。",

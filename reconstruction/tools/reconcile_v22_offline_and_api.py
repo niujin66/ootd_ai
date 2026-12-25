@@ -598,6 +598,15 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=320)
     args = parser.parse_args()
 
+    # Validate mode-required CLI args BEFORE expensive offline geometry calculations
+    if args.mode == "http" and not args.server_url.strip():
+        raise SystemExit("http 模式必须显式指定已授权的隔离测试服务 --server-url")
+    if args.mode == "compare-files":
+        if not args.responses_json.strip():
+            raise SystemExit("compare-files 模式必须指定 --responses-json")
+        if not Path(args.responses_json).is_file():
+            raise SystemExit(f"找不到响应文件：{args.responses_json}")
+
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     presets, products = _load_specs()
@@ -818,11 +827,7 @@ def main() -> int:
         return 0
 
     if args.mode == "compare-files":
-        if not args.responses_json:
-            raise SystemExit("compare-files 模式必须指定 --responses-json")
         rp = Path(args.responses_json)
-        if not rp.is_file():
-            raise SystemExit(f"找不到响应文件：{rp}")
         payload = json.loads(rp.read_text(encoding="utf-8"))
         compared = compare_external_responses(offline_rows, payload, require_cold_warm_flags=args.strict and args.check_warm_cache)
         _write_compare_outputs(out_dir, compared, "V2.2 离线基线 vs B/C 交付响应对照")
