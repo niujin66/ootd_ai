@@ -22,6 +22,7 @@ import {
   createMerchantProduct,
   fetchMerchantOverview,
   fetchMerchantProducts,
+  fetchMerchants,
   fetchStoreProducts,
   formatPriceYuan,
   parseSizeChartInput,
@@ -30,6 +31,7 @@ import {
   type ListingStatus,
   type MerchantOverview,
   type MerchantProduct,
+  type MerchantRecord,
   type SizeChart,
 } from "./merchantApi";
 
@@ -306,7 +308,26 @@ export function createMerchantWorkbenchController(
   let serverSupportsMerchantList = false;
   let remoteFallbackNotified = false;
   let shop: ShopProfile = defaultShopProfile();
+  let authorizedMerchants: MerchantRecord[] = [];
   let products: MerchantProduct[] = [];
+  const shopSelectEl = document.getElementById("merchantShopSelect") as HTMLSelectElement | null;
+  if (shopSelectEl) {
+    shopSelectEl.addEventListener("change", () => {
+      const nextId = shopSelectEl.value.trim();
+      const found = authorizedMerchants.find((m) => m.merchant_id === nextId);
+      if (!found) return;
+      shop = {
+        merchant_id: found.merchant_id,
+        shop_name: found.shop_name,
+        contact_hint: found.contact_hint || "",
+      };
+      if (currentCatalog && currentCatalog.source === "remote") {
+        void loadRemoteWorkbenchData(currentCatalog);
+      } else {
+        renderAll();
+      }
+    });
+  }
   let overview: MerchantOverview = {
     total_products: 0,
     published_products: 0,
@@ -578,6 +599,35 @@ export function createMerchantWorkbenchController(
     };
 
     try {
+      // 拉取授权店铺列表（旧版服务端返回 404 时平滑回退）
+      const mList = await fetchMerchants(cat.baseUrl, cat.token).catch((err) => {
+        if (isNotFoundErr(err)) return null;
+        throw err;
+      });
+      if (mList && mList.length > 0) {
+        authorizedMerchants = mList;
+        const matched = mList.find((m) => m.merchant_id === shop.merchant_id);
+        const activeShop = matched ?? mList[0];
+        shop = {
+          merchant_id: activeShop.merchant_id,
+          shop_name: activeShop.shop_name,
+          contact_hint: activeShop.contact_hint || "",
+        };
+        if (shopSelectEl) {
+          shopSelectEl.hidden = false;
+          shopSelectEl.innerHTML = "";
+          for (const m of mList) {
+            const opt = document.createElement("option");
+            opt.value = m.merchant_id;
+            opt.textContent = m.shop_name || m.merchant_id;
+            opt.selected = m.merchant_id === shop.merchant_id;
+            shopSelectEl.appendChild(opt);
+          }
+        }
+      } else if (shopSelectEl) {
+        shopSelectEl.hidden = true;
+      }
+
       const [ov, merchantListResult] = await Promise.all([
         fetchMerchantOverview(cat.baseUrl, cat.token, shop.merchant_id),
         fetchMerchantProducts(cat.baseUrl, cat.token, { merchantId: shop.merchant_id })

@@ -401,15 +401,29 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
           typeof col?.outer_surface_visible_clip_rate === "number"
             ? `${(col.outer_surface_visible_clip_rate * 100).toFixed(2)}%`
             : "—";
-        const warnText = st.fitWarnings.length ? ` | 提示：${st.fitWarnings.join("；")}` : "";
         const confLabel =
           st.confidenceLevel === "high" ? "高" : st.confidenceLevel === "medium" ? "中" : "低";
         adaptDetailEl.hidden = false;
         adaptDetailEl.className = "v2-adapt-detail";
-        adaptDetailEl.textContent =
-          `当前 ${st.size} 码（缓存 ${st.cacheKey?.slice(0, 8) || "—"}）｜` +
-          `松量：${easeEntries || "已按尺码表计算"}｜` +
-          `外表面近似穿模 ${clipVal}（计算质量：${confLabel}）${warnText}`;
+        const friendlySummary =
+          `当前 ${st.size} 码｜松紧余量：${easeEntries || "已按尺码表匹配"}` +
+          `${st.fitWarnings.length ? `｜提醒：${st.fitWarnings.join("；")}` : "｜版型自然"}`;
+        const techMeta =
+          `cache=${st.cacheKey?.slice(0, 12) || "—"} | outer_clip=${clipVal} | confidence=${confLabel} | algo=${st.report.algo_version || "—"}`;
+        adaptDetailEl.innerHTML = "";
+        const sumSpan = document.createElement("div");
+        sumSpan.textContent = friendlySummary;
+        const details = document.createElement("details");
+        details.className = "v2-tech-details";
+        const summary = document.createElement("summary");
+        summary.textContent = "查看技术参数";
+        const body = document.createElement("div");
+        body.className = "v2-tech-body";
+        body.textContent = techMeta;
+        details.appendChild(summary);
+        details.appendChild(body);
+        adaptDetailEl.appendChild(sumSpan);
+        adaptDetailEl.appendChild(details);
       } else {
         adaptDetailEl.hidden = true;
       }

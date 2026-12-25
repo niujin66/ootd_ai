@@ -1353,6 +1353,24 @@ def create_app(
         finally:
             conn.close()
 
+    @app.get("/v1/merchants", dependencies=[Depends(require_auth)])
+    def list_merchants_endpoint(principal: PrincipalContext = Depends(require_auth)):
+        conn = db.connect(db_location)
+        try:
+            if principal.auth_mode == "principal_token_map":
+                if principal.role == "consumer":
+                    raise HTTPException(403, "消费者身份无权查看商家管理列表")
+                if principal.role == "merchant":
+                    row = db.get_merchant(conn, principal.merchant_id or "")
+                    return {"merchants": [row] if row is not None else []}
+            rows = conn.execute(
+                "SELECT merchant_id, shop_name, contact_hint, status, created_at "
+                "FROM merchants ORDER BY merchant_id ASC"
+            ).fetchall()
+            return {"merchants": [dict(r) for r in rows]}
+        finally:
+            conn.close()
+
     @app.post("/v1/merchants", dependencies=[Depends(require_auth)])
     def upsert_merchant_endpoint(body: MerchantUpsertRequest):
         mid = _check_safe_id(body.merchant_id, "merchant_id")

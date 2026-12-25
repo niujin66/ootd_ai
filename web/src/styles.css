@@ -1321,12 +1321,12 @@ input:focus-visible {
 
 .share-readonly-banner {
   position: absolute;
-  top: 16px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(720px, calc(100% - 36px));
+  max-width: min(680px, calc(100% - 32px));
   z-index: 12;
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid #d5e1ee;
@@ -1334,6 +1334,34 @@ input:focus-visible {
   font-size: 12px;
   color: #263649;
   text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-share-readonly .stage-overlay-top {
+  top: auto !important;
+  bottom: 72px !important;
+  left: 18px !important;
+}
+.v2-tech-details {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #5b6b7d;
+}
+.v2-tech-details summary {
+  cursor: pointer;
+  color: #425a75;
+  user-select: none;
+}
+.v2-tech-body {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #334155;
+  word-break: break-all;
 }
 
 .chip-btn {

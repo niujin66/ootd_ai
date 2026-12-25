@@ -302,6 +302,18 @@ export async function recordProductTryOn(
   return readJsonOrThrow(res, "记录试穿次数失败");
 }
 
+/** GET /v1/merchants（按服务端可信身份返回授权店铺列表） */
+export async function fetchMerchants(
+  baseUrl: string,
+  token: string,
+): Promise<MerchantRecord[]> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchants`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ merchants?: MerchantRecord[] }>(res, "获取店铺列表失败");
+  return Array.isArray(data.merchants) ? data.merchants : [];
+}
+
 /** POST /v1/merchants */
 export async function upsertMerchant(
   catalog: Pick<ActiveCatalog, "baseUrl" | "token">,
