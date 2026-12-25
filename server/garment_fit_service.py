@@ -24,7 +24,7 @@ if str(REPO_DIR) not in sys.path:
 from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION, adapt_garment_glb
 from reconstruction.garment_adaptation.pipeline import METRIC_VERSION
 
-CACHE_SCHEMA_VERSION = "cache-v2.3.1"
+CACHE_SCHEMA_VERSION = "cache-v2.3.2"
 _CACHE_KEY_RE = re.compile(r"^[0-9a-f]{24,64}$")
 _GLB_MAGIC = b"glTF"
 UNVERIFIED_LAYER_REASON = "叠穿尚未校验：缺少服务端可信内搭尺码表"

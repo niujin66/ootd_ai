@@ -37,7 +37,7 @@ from .smoothing import (
     pack_seam_index,
 )
 
-ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.1"
+ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.2"
 METRIC_VERSION = "metric-v2.2"
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = b"JSON"
@@ -208,6 +208,7 @@ def _evaluate_layer_compatibility(
     outer_dims: dict[str, Any] | None,
     inner_dims: dict[str, Any] | None,
     layer_metrics: dict[str, float | int] | None,
+    body_measurements: dict[str, Any] | None = None,
 ) -> tuple[str, list[str], str]:
     """Classify layering compatibility using physical garment dimensions (cm) & final GLB residuals.
 
@@ -254,10 +255,24 @@ def _evaluate_layer_compatibility(
         ext_io = float(layer_metrics.get("ext_inner_outside_outer_rate", 0.0))
         ext_oi = float(layer_metrics.get("ext_outer_vs_inner_clip_rate", 0.0))
         max_prot = float(layer_metrics.get("ext_inner_max_protrude_mm", 0.0))
+        outer_tight_on_body = False
+        if isinstance(outer_dims, dict) and isinstance(body_measurements, dict):
+            oc = _pos_float(outer_dims, "chest_cm")
+            bc = _pos_float(body_measurements, "chest_cm")
+            os_ = _pos_float(outer_dims, "shoulder_cm")
+            bs = _pos_float(body_measurements, "shoulder_cm")
+            if oc is not None and bc is not None and os_ is not None and bs is not None:
+                # Jacket is smaller than the wearer's own torso in BOTH chest and shoulder
+                outer_tight_on_body = (oc - bc) < 0.0 and (os_ - bs) < 0.0
         if ext_io >= 0.08 or ext_oi >= 0.08:
             _bump("incompatible")
             reasons.append(
                 f"导出 GLB 双向外表面残留叠穿严重（内穿外 {ext_io*100:.1f}%，外陷内 {ext_oi*100:.1f}%，最大穿出 {max_prot:.1f} mm）"
+            )
+        elif outer_tight_on_body and (ext_io >= 0.035 or max_prot >= 50.0):
+            _bump("incompatible")
+            reasons.append(
+                f"外套胸围与肩宽相对当前体型均为负余量且存在显著内穿外风险（内穿外 {ext_io*100:.1f}%，最大穿出 {max_prot:.1f} mm），建议升码重试"
             )
         elif ext_io >= 0.025 or ext_oi >= 0.025:
             _bump("warning")
@@ -557,6 +572,7 @@ def adapt_garment_glb(
             outer_dims=target_size_chart,
             inner_dims=inner_size_chart,
             layer_metrics=layer_metrics,
+            body_measurements=body_measurements,
         )
 
     final_confidence = quality_final.confidence_level
