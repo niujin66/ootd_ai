@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "candidate_id": "v23-visual-fixes",
+  "source_file": "shared-models/fullbody-2dgs-v5-ecommerce-8sku/outer-002.glb",
+  "originals_modified": false,
+  "scope_note": "仅包含 outer-002.glb 领口精准重塑候选，不混入 top-003，避免重现 top-003+outer-001 退化。",
+  "rollback_instructions": "删除 shared-models/candidates/v23-visual-fixes/ 或启动隔离服务时不传 --candidate-overlay-dir 即可完全回退。",
+  "edited_assets": [
+    {
+      "file": "outer-002.glb",
+      "src_sha256": "76f9fcacd1ee535fbf25b0ff534cefb8db5bab986a5361f791f4045fa1d123a4",
+      "src_size_bytes": 1958844,
+      "candidate_sha256": "994489c2bc47aeebd7771f5bc70954c3c89aec31369a8ffd61abbab67c030e91",
+      "candidate_size_bytes": 1958780,
+      "verts": 27164,
+      "faces": 34776,
+      "bbox_before": {
+        "min": [
+          -0.3412,
+          0.6116,
+          -0.1974
+        ],
+        "max": [
+          0.3428,
+          1.5602,
+          0.2103
+        ]
+      },
+      "bbox_after": {
+        "min": [
+          -0.3412,
+          0.6116,
+          -0.1974
+        ],
+        "max": [
+          0.3428,
+          1.418,
+          0.2103
+        ]
+      },
+      "collar_zone_z_max_after": 0.0901,
+      "max_disp_below_134m_mm": 0.0,
+      "mean_disp_mm": 18.189,
+      "max_disp_mm": 184.458,
+      "params": {
+        "y_start_m": 1.34,
+        "target_max_m": 1.422,
+        "front_scoop_m": 0.026,
+        "z_front_ref_m": 0.052,
+        "z_front_tuck_ratio": 0.8
+      }
+    }
+  ]
+}

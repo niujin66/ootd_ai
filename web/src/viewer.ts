@@ -345,6 +345,7 @@ export class OotdStageViewer {
     this.keyLight.shadow.mapSize.set(2048, 2048);
     this.keyLight.shadow.radius = 6;
     this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.025;
     this.keyLight.shadow.camera.near = 0.5;
     this.keyLight.shadow.camera.far = 9.5;
     const d = 1.45;
@@ -957,7 +958,10 @@ export class OotdStageViewer {
         tex.needsUpdate = true;
       }
       if (mat.normalMap) {
-        mat.normalScale.set(1.05, 1.05);
+        // 限幅法线贴图强度，保留细腻织物微纹理并避免斜向波纹伪影（V2.3 A2）
+        const cur = Math.abs(mat.normalScale?.x || 0.35);
+        const ns = Math.min(cur, 0.22);
+        mat.normalScale.set(ns, ns);
       }
       // 防止皮肤与棉质织物在影棚环境光下出现塑料反光或曝光冲白
       mat.roughness = Math.max(mat.roughness ?? 0.8, 0.68);
@@ -990,7 +994,8 @@ export class OotdStageViewer {
       root.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.castShadow = true;
-          child.receiveShadow = true;
+          // 关闭双面薄层网格自阴影接收以彻底消除斜向 shadow acne 条纹；保留地面与圆台受光投影
+          child.receiveShadow = false;
           if (Array.isArray(child.material)) {
             child.material.forEach((m) => this.tuneLoadedMaterial(m));
           } else if (child.material) {
