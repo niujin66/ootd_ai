@@ -1768,7 +1768,9 @@ const v2ConsumerBar = createV2ConsumerBar({
   getCameraState: () => viewer.getCameraState(),
   setCameraState: (st) => viewer.setCameraState(st),
   captureSnapshot: () => viewer.captureSnapshotDataUrl(),
-    getDiagnostics: () => viewer.getStageDiagnostics(),
+  getDiagnostics: () => viewer.getStageDiagnostics(),
+  resetLoadTimings: () => viewer.resetLoadTimings(),
+  getLastPerfStats: () => viewer.getLastPerfStats(),
   onToast: (msg: string) => showToast(msg),
 });
 

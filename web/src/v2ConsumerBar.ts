@@ -103,6 +103,8 @@ export interface V2ConsumerBarDeps {
   setCameraState: (state: { pos: [number, number, number]; target: [number, number, number] }) => void;
   captureSnapshot: () => string;
   getDiagnostics: () => StageDiagnostics;
+  resetLoadTimings?: () => void;
+  getLastPerfStats?: () => { download_ms: number; parse_ms: number; render_ms: number; cache_hits: number; model_loads: number };
   onToast: (msg: string) => void;
 }
 
@@ -545,8 +547,32 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     let outerRespRef: GarmentAdaptResponse | null = null;
     let innerMetaForOuter: { key: string; productId: string; size: string } | null = null;
 
+    const tClick = performance.now();
+    deps.resetLoadTimings?.();
+    const reusedSlots: SlotName[] = [];
+    const requestedSlots: SlotName[] = [];
+    const requestMsBySlot: Partial<Record<SlotName, number>> = {};
+    let queueWaitMs = 0;
+
     adaptingBusy = true;
     renderSlotControls();
+
+    const canReuseSlot = (slot: SlotName, resolvedSize: string, prodId: string): boolean => {
+      if (!lastCommitted || reason === "retry") return false;
+      if (lastCommitted.presetId.toLowerCase() !== targetPresetId.toLowerCase()) return false;
+      if ((lastCommitted.bodyUrlOverride || null) !== (targetBodyOverride || null)) return false;
+      if (lastCommitted.selection[slot] !== sel[slot]) return false;
+      if (lastCommitted.sizeBySlot[slot]?.toUpperCase() !== resolvedSize.toUpperCase()) return false;
+      const prevSt = lastCommitted.adaptStateBySlot[slot];
+      if (!prevSt || prevSt.status !== "ready" || !prevSt.adaptedUrl || !prevSt.cacheKey) return false;
+      if (prevSt.productId !== prodId) return false;
+      if (slot === "outerwear") {
+        const prevInnerKey = lastCommitted.adaptStateBySlot.inner_top?.cacheKey ?? null;
+        const curInnerKey = innerMetaForOuter?.key ?? null;
+        if (prevInnerKey !== curInnerKey) return false;
+      }
+      return true;
+    };
 
     const runSlotAdapt = async (slot: SlotName): Promise<{ ok: boolean; resp?: GarmentAdaptResponse; size?: string; productId?: string; errMsg?: string }> => {
       const prod = findProductForAsset(sel[slot]);
@@ -555,17 +581,41 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         return { ok: true };
       }
 
+      const availableSizes = Object.keys(prod.size_chart || {}).map((k) => k.toUpperCase());
+      const requested = stagedSizes[slot].toUpperCase();
+      const resolvedSize = availableSizes.includes(requested) ? requested : (availableSizes[0] || "M");
+      stagedSizes[slot] = resolvedSize;
+
+      // Fast path: reuse unchanged committed slot instead of hammering /v1/garments/adapt & /fit
+      if (canReuseSlot(slot, resolvedSize, prod.product_id) && lastCommitted) {
+        const prevSt = lastCommitted.adaptStateBySlot[slot];
+        reusedSlots.push(slot);
+        stagedUrls[slot] = prevSt.adaptedUrl!;
+        stagedStates[slot] = { ...prevSt, fitWarnings: [...prevSt.fitWarnings] };
+        if (lastCommitted.fitBySlot[slot]) stagedFits[slot] = lastCommitted.fitBySlot[slot];
+        return {
+          ok: true,
+          size: resolvedSize,
+          productId: prod.product_id,
+          resp: {
+            cache_key: prevSt.cacheKey!,
+            adapted_asset_url: prevSt.adaptedUrl!,
+            glb_sha256: prevSt.glbSha256 || "",
+            report: prevSt.report,
+            confidence_level: prevSt.confidenceLevel,
+            fit_warnings: prevSt.fitWarnings,
+          } as GarmentAdaptResponse,
+        };
+      }
+
+      requestedSlots.push(slot);
       const ev = createOrUpdateTryOnEvent(prod.product_id, bodyId, slot, gen);
       ev.state = "LOADING";
       touchedEvents.push(ev);
 
       try {
+        const tReq = performance.now();
         const fitReq = evaluateProductFit(cat, { product_id: prod.product_id, preset_id: bodyId }).catch(() => null);
-        const availableSizes = Object.keys(prod.size_chart || {}).map((k) => k.toUpperCase());
-        const requested = stagedSizes[slot].toUpperCase();
-        const resolvedSize = availableSizes.includes(requested) ? requested : (availableSizes[0] || "M");
-        stagedSizes[slot] = resolvedSize;
-
         const adaptResp = await adaptGarmentForBody(
           cat,
           {
@@ -583,6 +633,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
           controller.signal,
         );
         const fit = await fitReq;
+        requestMsBySlot[slot] = Math.round((performance.now() - tReq) * 100) / 100;
         if (controller.signal.aborted || gen !== generationSeq) {
           ev.state = "STALE";
           return { ok: false, errMsg: "aborted" };
@@ -616,10 +667,12 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
 
     try {
       // 1) 并行准备基础层（inner_top || bottom）
+      const tQueue = performance.now();
       const [innerRes, bottomRes] = await Promise.all([
         runSlotAdapt("inner_top"),
         runSlotAdapt("bottom"),
       ]);
+      queueWaitMs = Math.round((performance.now() - tQueue) * 100) / 100;
       if (controller.signal.aborted || gen !== generationSeq) return;
 
       // 关键红线：内搭已选但失败 -> 整套中止并保持上一套，绝不当作未选内搭继续适配外套
@@ -709,6 +762,28 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       }
 
       // 仅在渲染确认成功后提交新状态并上报事件
+      const totalMs = Math.round((performance.now() - tClick) * 100) / 100;
+      const vStats = deps.getLastPerfStats?.() ?? { download_ms: 0, parse_ms: 0, render_ms: 0, cache_hits: 0, model_loads: 0 };
+      const reqSum = Object.values(requestMsBySlot).reduce((s, n) => s + (n || 0), 0);
+      const perfRecord = {
+        reason,
+        focus_slot: focusSlot || null,
+        preset: bodyId,
+        sizes: { ...stagedSizes },
+        reused_slots: reusedSlots,
+        requested_slots: requestedSlots,
+        request_ms: Math.round(reqSum * 100) / 100,
+        queue_ms: queueWaitMs,
+        download_ms: vStats.download_ms,
+        parse_ms: vStats.parse_ms,
+        render_ms: vStats.render_ms,
+        cache_hits: vStats.cache_hits,
+        total_ms: totalMs,
+        ok: true,
+        timestamp: Date.now(),
+      };
+      (window as unknown as { __ootdLastSwitchPerf?: unknown }).__ootdLastSwitchPerf = perfRecord;
+
       activePresetId = targetPresetId;
       activeBodyUrlOverride = targetBodyOverride;
       sizeBySlot = { ...stagedSizes };

@@ -1340,8 +1340,15 @@ input:focus-visible {
 }
 .is-share-readonly .stage-overlay-top {
   top: auto !important;
-  bottom: 72px !important;
+  bottom: 78px !important;
   left: 18px !important;
+  max-width: calc(100% - 36px);
+}
+.is-share-readonly .toast-banner {
+  bottom: auto !important;
+  top: 62px !important;
+  left: 50% !important;
+  transform: translateX(-50%);
 }
 .v2-tech-details {
   margin-top: 4px;
@@ -1399,8 +1406,9 @@ input:focus-visible {
 
 .toast-banner {
   position: fixed;
-  bottom: 24px;
+  bottom: 84px;
   left: 24px;
+  max-width: min(520px, calc(100vw - 48px));
   padding: 8px 16px;
   border-radius: 999px;
   background: var(--ink-primary);
@@ -1410,6 +1418,9 @@ input:focus-visible {
   box-shadow: 0 8px 24px rgba(20, 20, 20, 0.16);
   z-index: 20;
   pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toast-banner[hidden] {
