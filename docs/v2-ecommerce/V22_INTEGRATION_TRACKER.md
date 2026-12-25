@@ -22,10 +22,10 @@
 | T10 | P0 双端 | 试穿事件仅渲染确认后上报，拦截/失败/取消不增计数 | DONE | `6238e66` + C3 | Web E2E 验证 02 取消回滚后试穿计数未增（保持 7 次请求）、`?share=` 零默认 `/tryon` | — |
 | T11 | P0 双端 | 12 组及失败/乱序/恢复双端必测 | DONE | 待提交 C3 | Web 真实本地服务 (`127.0.0.1:18082`+`5174`) 验证 01/02/取消/L码恢复/06警告/07→08拦截/S→M→L→XL→M 乱序收敛（`outputs/v22-integration/web-e2e/`） | Android 真机实测见 T25（`BLOCKED`） |
 | T12 | P0 全链路 | 商家草稿→上架→检索→混搭→自定义人台→下架提示 | DONE | 待提交 C3 | Web 真实验证两店 8 商品（`merchant-csu-atelier` 4 件/15 试穿、`merchant-urban-craft` 4 件/10 试穿）与操作按钮 | 发现默认店铺 ID 为 `shop-atelier-demo` 缺多店下拉选择器（待后续 UX 增强） |
-| T13 | P0 视觉 | 定位 `top-003/outer-002/bottom-001,002` 资产问题与留旧图 | TODO | — | — | 待执行 |
-| T14 | P0 资产 | 生成独立目录可撤回候选资产（不覆盖原资产） | TODO | — | — | 待执行 |
-| T15 | P0 评估 | 区域标注模板实例化与 `2.5%/1.8%/1.5%` 阈值对照 | TODO | — | — | 待执行 |
-| T16 | P0 回归 | 原/候选 96/24/288 回归与补抽未测正常组 8 视角光栅 | TODO | — | — | 待执行 |
+| T13 | P0 视觉 | 定位 `top-003/outer-002/bottom-001,002` 资产问题与留旧图 | DONE | 待提交 C4 | 实测 `top-003 Y_max=1.519m`（高出 `top-002` 11.6cm）、`outer-002 Y_max=1.560m`（高出 `outer-001` 13.3cm）；`bottom-001/002` 距地 6.8/7.1cm 属九分露踝设计确认项；已留 `compare-orig` 9 组旧图 | `bottom-001/002` 裤长待 A 岗确认 |
+| T14 | P0 资产 | 生成独立目录可撤回候选资产（不覆盖原资产） | DONE | 待提交 C4 | `reconstruction/tools/build_v22_asset_candidates.py` -> `shared-models/candidates/v22-asset-fixes/`（`export_glb_guard.py` 2/2 clean，原 8-SKU 零修改） | 建议仅独立合入 `outer-002`，暂缓 `top-003` 整体竖压 |
+| T15 | P0 评估 | 区域标注模板实例化与 `2.5%/1.8%/1.5%` 阈值对照 | DONE | 待提交 C4 | `a_zone_annotation_auto_candidate.json`（标 `auto_candidate_pending_human_review`）；`2.5%` 误升 `0/105`，`1.8%` `30.5%`，`1.5%` `38.1%` -> 保持 `2.5%` | 人工真值掩码待 A 岗审阅 |
+| T16 | P0 回归 | 原/候选 96/24/288 回归与补抽未测正常组 8 视角光栅 | DONE | 待提交 C4 | `t15_t16_summary.md`：候选 96/24 均穿 `0.86%/0.35%`（diff 0.0%）；候选 288 `113/94/81`（原 `105/101/82`），`outer-002` 改善但 `top-003+outer-001` 退化 10 组已如实披露；正常组光栅覆盖 `18→30/105` | 剩余 75 组未测正常组 ID 已留档 |
 | T17 | P0 证据 | 固定机位 WebGL PBR 多场景截图、清理破图 | DONE | 待提交 C3 | `outputs/v22-integration/web-e2e/`（14 张截图含 `compare_A_only` 无破图、`compare_AB` 差值 `6.29/5.41/2.32cm` 顶点变化 `729e26→9fe187`） | 离线光栅与 Android 实拍分列 |
 | T18 | P1 分享 | 公开分享隐私、只读、过期/撤销/下架回归 | DONE | `6238e66` + C3 | `test_v22_rbac_share_ai.py` 通过 + Web `?share=5b2e4ad9a7aa` 复验（无默认 `/tryon`、LOOK 显示 `top-001`、隐藏侧栏/编辑/随机/收藏） | `961px` 窄视口下横幅与左侧 LOOK 胶囊轻微水平重叠 |
 | T19 | P1 权限 | 两商家+两消费者+匿名 RBAC 全路径回归 | DONE | `6238e66` | `server/app.py` 补 `/v1/merchant/overview` 与分享撤销归属校验 + `test_v22_rbac_share_ai.py`（199/199 server tests ok） | 静态令牌仅限受控测试 |
@@ -45,5 +45,6 @@
 
 - **阶段 1（Commit `2d664df`）**：已完成 T01–T05，`outputs/v22-integration/t05-after-fix` 实现 12/12 冷热缓存与声明/下载/离线 GLB SHA 全一致。
 - **阶段 2（Commit `6238e66`）**：已完成 T06–T10、T18–T19 与 T20（规则/降级已过，线上真实模型评测因无 API Key 标 `BLOCKED`）。`server/tests` 199 passed (1 skipped)；`web` `tsc`+`vite build` 退出码 `0`；`android` `:app:assembleDebug :app:testDebugUnitTest` 退出码 `0`。
-- **阶段 3（待提交 Commit 3）**：已完成 T11、T12、T17、T18（Web 复验通过）与 T22 服务端性能采集（冷启动 P95=1715.72ms 瓶颈已定位，热缓存 P95=47.99ms）。已终止临时 uvicorn 与 Vite 进程。
-- **下一步**：完成阶段 4（`task-10131` 候选资产 288 组几何/阈值/光栅对比/补抽）并提交 Commit 4，随后进入阶段 5（CI/全量构建/README/29号交付评审报告）。
+- **阶段 3（Commit `8f14173`）**：已完成 T11、T12、T17、T18（Web 复验通过）与 T22 服务端性能采集（冷启动 P95=1715.72ms 瓶颈已定位，热缓存 P95=47.99ms）。已终止临时 uvicorn 与 Vite 进程。
+- **阶段 4（待提交 Commit 4）**：已完成 T13–T16。候选资产 `v22-asset-fixes` 保持独立可撤回（未覆盖原 8-SKU）；发现 `outer-002` 显著改善但 `top-003+outer-001` 因垂直压缩影响固定锚点有 10 组 `none→warning` 退化；阈值保持 `2.5%`；正常组 8 视角光栅覆盖提升至 `30/105`。
+- **下一步**：阶段 5（T21 更新 `.github/workflows/ci.yml`、T23/T24 全量构建与隐私扫描、T29 更新 `README.md`、T24–T30 撰写 `29-v22-release-review-and-delivery.md`）并提交 Commit 5。

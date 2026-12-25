@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "candidate_id": "v22-asset-fixes",
+  "source_dir": "shared-models/fullbody-2dgs-v5-ecommerce-8sku",
+  "originals_modified": false,
+  "rollback_instructions": "删除 shared-models/candidates/v22-asset-fixes/ 即可完整撤回；默认服务与前端仍指向原资产目录，需显式通过 --garments-dir 启用候选版评估。",
+  "edited_assets": [
+    {
+      "file": "top-003.glb",
+      "src_sha256": "595cec31374efd3be3edd1ba42db16622d14932758d9e4c20bd3d9efeabf3cb9",
+      "src_size_bytes": 2138296,
+      "candidate_sha256": "0e65572fffc498c5cc52a452477e1ba90bfb519f467a9fdac67689a837b4c335",
+      "candidate_size_bytes": 2138232,
+      "change_note": "压低高领顶缘至 ~1.425m（消除遮嘴），温和收拢内袖弯（≤8mm）与下摆（上提 1.2cm + 径向微收 3.5–4.5%），保留 UV/贴图/材质/拓扑",
+      "geometry_stats": {
+        "verts": 30165,
+        "faces": 40054,
+        "bbox_before": {
+          "min": [
+            -0.3172,
+            0.74,
+            -0.1786
+          ],
+          "max": [
+            0.3238,
+            1.5186,
+            0.1742
+          ]
+        },
+        "bbox_after": {
+          "min": [
+            -0.3168,
+            0.752,
+            -0.1785
+          ],
+          "max": [
+            0.3238,
+            1.425,
+            0.174
+          ]
+        },
+        "mean_disp_mm": 11.185,
+        "p95_disp_mm": 79.952,
+        "max_disp_mm": 93.631
+      }
+    },
+    {
+      "file": "outer-002.glb",
+      "src_sha256": "76f9fcacd1ee535fbf25b0ff534cefb8db5bab986a5361f791f4045fa1d123a4",
+      "src_size_bytes": 1958844,
+      "candidate_sha256": "329b201a8e89f3f767c43b81dc7f9fe337b62a7d922cb9c9f3dd6ed94baee673",
+      "candidate_size_bytes": 1958780,
+      "change_note": "平滑压低立领顶缘至 ~1.470m（缓解与下巴/高领视觉挤压），保留肩宽/拉链/UV/贴图/材质/拓扑",
+      "geometry_stats": {
+        "verts": 27164,
+        "faces": 34776,
+        "bbox_before": {
+          "min": [
+            -0.3412,
+            0.6116,
+            -0.1974
+          ],
+          "max": [
+            0.3428,
+            1.5602,
+            0.2103
+          ]
+        },
+        "bbox_after": {
+          "min": [
+            -0.3412,
+            0.6116,
+            -0.1974
+          ],
+          "max": [
+            0.3428,
+            1.47,
+            0.2103
+          ]
+        },
+        "mean_disp_mm": 8.711,
+        "p95_disp_mm": 73.354,
+        "max_disp_mm": 90.17
+      }
+    }
+  ],
+  "design_confirmation_items": [
+    {
+      "file": "bottom-001.glb",
+      "hem_y_m": 0.0683,
+      "person_floor_y_m": 0.0001,
+      "gap_above_floor_cm": 6.82,
+      "note": "距地面约 6.8 cm，与九分/露踝工装裤版型一致，暂不盲目拉长，待 A 岗与产品确认是否为设计选择。"
+    },
+    {
+      "file": "bottom-002.glb",
+      "hem_y_m": 0.0707,
+      "person_floor_y_m": 0.0001,
+      "gap_above_floor_cm": 7.06,
+      "note": "距地面约 7.1 cm，与九分/露踝牛仔裤版型一致，暂不盲目拉长，待 A 岗与产品确认是否为设计选择。"
+    },
+    {
+      "file": "bottom-003.glb",
+      "hem_y_m": -0.0068,
+      "person_floor_y_m": 0.0001,
+      "gap_above_floor_cm": -0.69,
+      "note": "对照：全长西裤裤脚接近地面（-0.7 cm），非露踝版型。"
+    }
+  ]
+}

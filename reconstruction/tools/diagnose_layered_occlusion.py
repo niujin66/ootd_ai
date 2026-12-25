@@ -255,6 +255,11 @@ def _select_cases(spec: str) -> list[dict[str, str]]:
         return build_288_cases()
     wanted = {x.strip() for x in spec.split(",") if x.strip()}
     chosen = [c for c in CASES_12 if c["id"] in wanted]
+    seen = {c["id"] for c in chosen}
+    for c in build_288_cases():
+        if c["id"] in wanted and c["id"] not in seen:
+            chosen.append(c)
+            seen.add(c["id"])
     if not chosen:
         raise ValueError(f"无法解析 --cases={spec}")
     return chosen
