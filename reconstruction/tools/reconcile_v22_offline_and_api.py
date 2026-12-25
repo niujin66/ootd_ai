@@ -237,7 +237,11 @@ def _adapt_case_pair(
 
 
 def _extract_response_fields(resp: dict[str, Any] | None) -> dict[str, Any]:
-    """Normalize a B/C HTTP response dict; mark missing V2.2 fields strictly as UNVERIFIED_LABEL."""
+    """Normalize a B/C HTTP response dict; mark missing V2.2 fields strictly as UNVERIFIED_LABEL.
+
+    Preserves server-declared ``glb_sha256`` separately from any freshly downloaded
+    ``downloaded_glb_sha256`` so callers never mask a mismatch by overwriting the declared hash.
+    """
     if not isinstance(resp, dict):
         return {
             "present": False,
@@ -246,7 +250,8 @@ def _extract_response_fields(resp: dict[str, Any] | None) -> dict[str, Any]:
             "layer_conflict_level": UNVERIFIED_LABEL,
             "recommended_client_action": UNVERIFIED_LABEL,
             "layer_conflict_reasons": [],
-            "outer_glb_sha256": None,
+            "declared_glb_sha256": None,
+            "downloaded_glb_sha256": None,
             "cache_hit": None,
             "cache_key": None,
             "missing_v22_fields": ["report"],
@@ -261,6 +266,10 @@ def _extract_response_fields(resp: dict[str, Any] | None) -> dict[str, Any]:
     if not action:
         action = UNVERIFIED_LABEL
         missing.append("report.recommended_client_action")
+    # Support server canonical `cached` field (preferred) and legacy `cache_hit`
+    cache_flag = resp.get("cached") if "cached" in resp else resp.get("cache_hit")
+    declared_sha = (resp.get("declared_glb_sha256") or resp.get("glb_sha256") or resp.get("outer_glb_sha256") or "").strip().lower() or None
+    downloaded_sha = (resp.get("downloaded_glb_sha256") or "").strip().lower() or None
     return {
         "present": True,
         "algo_version": rep.get("algo_version"),
@@ -268,8 +277,9 @@ def _extract_response_fields(resp: dict[str, Any] | None) -> dict[str, Any]:
         "layer_conflict_level": str(lvl),
         "recommended_client_action": str(action),
         "layer_conflict_reasons": list(rep.get("layer_conflict_reasons") or []),
-        "outer_glb_sha256": (resp.get("glb_sha256") or resp.get("outer_glb_sha256") or "").strip().lower() or None,
-        "cache_hit": resp.get("cache_hit"),
+        "declared_glb_sha256": declared_sha,
+        "downloaded_glb_sha256": downloaded_sha,
+        "cache_hit": cache_flag,
         "cache_key": resp.get("cache_key"),
         "missing_v22_fields": missing,
     }
@@ -278,22 +288,29 @@ def _extract_response_fields(resp: dict[str, Any] | None) -> dict[str, Any]:
 def compare_external_responses(
     offline_rows: list[dict[str, Any]],
     responses_payload: Any,
+    *,
+    require_cold_warm_flags: bool = False,
 ) -> list[dict[str, Any]]:
     """Compare B/C-delivered or live HTTP responses against offline canonical baseline rows."""
     by_case: dict[str, dict[str, Any]] = {}
+    duplicate_ids: set[str] = set()
+    raw_list: list[Any] | None = None
     if isinstance(responses_payload, list):
-        for item in responses_payload:
+        raw_list = responses_payload
+    elif isinstance(responses_payload, dict) and isinstance(responses_payload.get("cases"), list):
+        raw_list = responses_payload["cases"]
+    if raw_list is not None:
+        for item in raw_list:
             if isinstance(item, dict) and item.get("case_id"):
-                by_case[str(item["case_id"])] = item
+                k = str(item["case_id"])
+                if k in by_case:
+                    duplicate_ids.add(k)
+                else:
+                    by_case[k] = item
     elif isinstance(responses_payload, dict):
-        if "cases" in responses_payload and isinstance(responses_payload["cases"], list):
-            for item in responses_payload["cases"]:
-                if isinstance(item, dict) and item.get("case_id"):
-                    by_case[str(item["case_id"])] = item
-        else:
-            for k, v in responses_payload.items():
-                if isinstance(v, dict):
-                    by_case[str(k)] = v
+        for k, v in responses_payload.items():
+            if isinstance(v, dict):
+                by_case[str(k)] = v
 
     compared: list[dict[str, Any]] = []
     for base in offline_rows:
@@ -311,18 +328,22 @@ def compare_external_responses(
                 "offline_sha256": off["outer_glb_sha256"][:16],
                 "api_level": "NOT_PROVIDED",
                 "api_action": "NOT_PROVIDED",
+                "api_declared_sha256": "",
+                "api_downloaded_sha256": "",
                 "api_sha256": "",
                 "api_algo_version": "",
+                "api_cold_cached": None,
+                "api_warm_cached": None,
                 "api_cache_hit": None,
                 "warm_cache_consistent": None,
-                "status": "PENDING",
+                "status": "MISSING",
                 "diff_reasons": ["未在外部响应文件中提供该用例"],
             })
             continue
 
         # Support either {cold: {...}, warm: {...}} or flat response dict
-        if "cold" in ext and isinstance(ext["cold"], dict):
-            cold_f = _extract_response_fields(ext["cold"])
+        if "cold" in ext:
+            cold_f = _extract_response_fields(ext.get("cold"))
             warm_f = _extract_response_fields(ext.get("warm")) if isinstance(ext.get("warm"), dict) else None
         else:
             resp_obj = ext.get("response") if isinstance(ext.get("response"), dict) else ext
@@ -331,7 +352,14 @@ def compare_external_responses(
 
         diffs: list[str] = []
         status = "MATCH"
-        if cold_f["missing_v22_fields"]:
+        if cid in duplicate_ids:
+            status = "MISMATCH"
+            diffs.append(f"响应中存在重复 case_id: {cid}")
+
+        if not cold_f["present"]:
+            status = "MISMATCH"
+            diffs.append("HTTP/外部响应为空或请求失败")
+        elif cold_f["missing_v22_fields"]:
             status = "UNVERIFIED_LEGACY"
             diffs.append(f"缺少字段 -> 按「{UNVERIFIED_LABEL}」处理: {', '.join(cold_f['missing_v22_fields'])}")
         else:
@@ -348,28 +376,57 @@ def compare_external_responses(
             if cold_f["algo_version"] and cold_f["algo_version"] != off["algo_version"]:
                 status = "MISMATCH"
                 diffs.append(f"algo_version 不一致: offline={off['algo_version']} vs api={cold_f['algo_version']}")
-            if cold_f["outer_glb_sha256"] and cold_f["outer_glb_sha256"] != off["outer_glb_sha256"]:
+
+            # Verify declared vs downloaded SHA-256 FIRST, then compare against offline SHA-256
+            dec_sha = cold_f["declared_glb_sha256"]
+            dl_sha = cold_f["downloaded_glb_sha256"]
+            if dec_sha and dl_sha and dec_sha != dl_sha:
                 status = "MISMATCH"
                 diffs.append(
-                    f"outer_glb_sha256 不一致: offline={off['outer_glb_sha256'][:16]} vs api={cold_f['outer_glb_sha256'][:16]}"
+                    f"服务端声明 glb_sha256 与实际下载不一致: declared={dec_sha[:16]} vs downloaded={dl_sha[:16]}"
                 )
+            effective_sha = dl_sha or dec_sha
+            if effective_sha and effective_sha != off["outer_glb_sha256"]:
+                status = "MISMATCH"
+                diffs.append(
+                    f"outer_glb_sha256 不一致: offline={off['outer_glb_sha256'][:16]} vs api={effective_sha[:16]}"
+                )
+
+        if require_cold_warm_flags and cold_f["present"]:
+            if cold_f["cache_hit"] is not False:
+                status = "MISMATCH"
+                diffs.append(f"首次冷请求预期 cached=false，实测 {cold_f['cache_hit']!r}")
+            if warm_f is None or not warm_f["present"]:
+                status = "MISMATCH"
+                diffs.append("缺少热缓存重复请求结果")
+            elif warm_f["cache_hit"] is not True:
+                status = "MISMATCH"
+                diffs.append(f"重复热请求预期 cached=true，实测 {warm_f['cache_hit']!r}")
 
         warm_ok: bool | None = None
         if warm_f is not None:
+            w_dec = warm_f["declared_glb_sha256"]
+            w_dl = warm_f["downloaded_glb_sha256"]
+            w_sha_ok = (not w_dec or not w_dl or w_dec == w_dl)
+            if not w_sha_ok:
+                status = "MISMATCH"
+                diffs.append(
+                    f"热请求声明与下载摘要不一致: declared={str(w_dec)[:16]} vs downloaded={str(w_dl)[:16]}"
+                )
+            c_eff = cold_f["downloaded_glb_sha256"] or cold_f["declared_glb_sha256"]
+            w_eff = w_dl or w_dec
             warm_ok = (
-                cold_f["layer_conflict_level"] == warm_f["layer_conflict_level"]
+                w_sha_ok
+                and cold_f["layer_conflict_level"] == warm_f["layer_conflict_level"]
                 and cold_f["recommended_client_action"] == warm_f["recommended_client_action"]
                 and cold_f["layer_conflict_reasons"] == warm_f["layer_conflict_reasons"]
-                and (
-                    not cold_f["outer_glb_sha256"]
-                    or not warm_f["outer_glb_sha256"]
-                    or cold_f["outer_glb_sha256"] == warm_f["outer_glb_sha256"]
-                )
+                and (not c_eff or not w_eff or c_eff == w_eff)
             )
             if not warm_ok:
                 status = "MISMATCH"
                 diffs.append("冷热缓存返回的分级/动作/原因/摘要不一致")
 
+        eff_display = (cold_f["downloaded_glb_sha256"] or cold_f["declared_glb_sha256"] or "")[:16]
         compared.append({
             "case_id": cid,
             "preset": base["preset"],
@@ -380,8 +437,12 @@ def compare_external_responses(
             "offline_sha256": off["outer_glb_sha256"][:16],
             "api_level": cold_f["layer_conflict_level"],
             "api_action": cold_f["recommended_client_action"],
-            "api_sha256": (cold_f["outer_glb_sha256"] or "")[:16],
+            "api_declared_sha256": (cold_f["declared_glb_sha256"] or "")[:16],
+            "api_downloaded_sha256": (cold_f["downloaded_glb_sha256"] or "")[:16],
+            "api_sha256": eff_display,
             "api_algo_version": cold_f["algo_version"] or "",
+            "api_cold_cached": cold_f["cache_hit"],
+            "api_warm_cached": warm_f["cache_hit"] if warm_f else None,
             "api_cache_hit": cold_f["cache_hit"],
             "warm_cache_consistent": warm_ok,
             "status": status,
@@ -490,8 +551,10 @@ def _write_compare_outputs(out_dir: Path, compared: list[dict[str, Any]], title:
     fields = [
         "case_id", "preset", "inner", "outer",
         "offline_level", "offline_action", "offline_sha256",
-        "api_level", "api_action", "api_sha256", "api_algo_version",
-        "api_cache_hit", "warm_cache_consistent", "status", "diff_reasons",
+        "api_level", "api_action", "api_declared_sha256", "api_downloaded_sha256",
+        "api_sha256", "api_algo_version",
+        "api_cold_cached", "api_warm_cached", "api_cache_hit",
+        "warm_cache_consistent", "status", "diff_reasons",
     ]
     with (out_dir / "reconcile_compare.csv").open("w", newline="", encoding="utf-8") as cf:
         w = csv.DictWriter(cf, fieldnames=fields)
@@ -528,6 +591,7 @@ def main() -> int:
     parser.add_argument("--server-url", default="", help="http 模式显式指定的隔离测试服务地址")
     parser.add_argument("--token", default="", help="http 模式 Bearer Token（仅隔离测试环境）")
     parser.add_argument("--check-warm-cache", action="store_true", help="http 模式连调两次验证冷热缓存一致性")
+    parser.add_argument("--strict", action="store_true", help="严格验收模式：缺样本、HTTP 失败、未验证、缓存标志错误、声明/下载/离线摘要不一致均返回非零")
     parser.add_argument("--results-288", default=str(REPO_DIR / "outputs" / "v22-288cases" / "results.jsonl"))
     parser.add_argument("--sample-size", type=int, default=12, help="normal-audit 分层抽样数量")
     parser.add_argument("--width", type=int, default=240)
@@ -760,11 +824,18 @@ def main() -> int:
         if not rp.is_file():
             raise SystemExit(f"找不到响应文件：{rp}")
         payload = json.loads(rp.read_text(encoding="utf-8"))
-        compared = compare_external_responses(offline_rows, payload)
+        compared = compare_external_responses(offline_rows, payload, require_cold_warm_flags=args.strict and args.check_warm_cache)
         _write_compare_outputs(out_dir, compared, "V2.2 离线基线 vs B/C 交付响应对照")
+        bad = [r for r in compared if r["status"] != "MATCH"]
         mismatch = sum(1 for r in compared if r["status"] == "MISMATCH")
         unv = sum(1 for r in compared if r["status"] == "UNVERIFIED_LEGACY")
-        print(f"DONE compare-files total={len(compared)} mismatch={mismatch} unverified_legacy={unv} out={out_dir}")
+        missing = sum(1 for r in compared if r["status"] == "MISSING")
+        print(
+            f"DONE compare-files total={len(compared)} match={len(compared)-len(bad)} "
+            f"mismatch={mismatch} unverified_legacy={unv} missing={missing} out={out_dir}"
+        )
+        if args.strict:
+            return 1 if bad else 0
         return 1 if mismatch > 0 else 0
 
     # http mode — strictly requires explicit isolated server URL
@@ -772,6 +843,7 @@ def main() -> int:
         raise SystemExit("http 模式必须显式指定已授权的隔离测试服务 --server-url")
     base_url = args.server_url.rstrip("/")
     live_cases: list[dict[str, Any]] = []
+    http_errors: list[dict[str, str]] = []
     for r in offline_rows:
         try:
             in_resp = _http_json(
@@ -794,24 +866,43 @@ def main() -> int:
                 "expected_inner_size": r["inner_size"],
             }
             cold_resp = _http_json("POST", f"{base_url}/v1/garments/adapt", token=args.token, payload=out_payload)
+            cold_declared = (cold_resp.get("glb_sha256") or "").strip().lower() or None
             cold_glb = _http_bytes(f"{base_url}/v1/garments/adapted/{cold_resp['cache_key']}", token=args.token)
-            cold_resp["glb_sha256"] = _sha256(cold_glb)
+            cold_resp["declared_glb_sha256"] = cold_declared
+            cold_resp["downloaded_glb_sha256"] = _sha256(cold_glb)
 
             warm_resp = None
             if args.check_warm_cache:
                 warm_resp = _http_json("POST", f"{base_url}/v1/garments/adapt", token=args.token, payload=out_payload)
+                warm_declared = (warm_resp.get("glb_sha256") or "").strip().lower() or None
                 warm_glb = _http_bytes(f"{base_url}/v1/garments/adapted/{warm_resp['cache_key']}", token=args.token)
-                warm_resp["glb_sha256"] = _sha256(warm_glb)
+                warm_resp["declared_glb_sha256"] = warm_declared
+                warm_resp["downloaded_glb_sha256"] = _sha256(warm_glb)
 
             live_cases.append({"case_id": r["case_id"], "cold": cold_resp, "warm": warm_resp})
-        except (urllib.error.URLError, KeyError, ValueError) as exc:
+        except (urllib.error.URLError, KeyError, ValueError, OSError) as exc:
             print(f"[HTTP-FAIL] case={r['case_id']}: {exc}", flush=True)
+            http_errors.append({"case_id": r["case_id"], "error": str(exc)})
             live_cases.append({"case_id": r["case_id"], "cold": None, "warm": None})
 
-    compared = compare_external_responses(offline_rows, {"cases": live_cases})
+    (out_dir / "raw_http_responses.json").write_text(
+        json.dumps({"server_url": base_url, "errors": http_errors, "cases": live_cases}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    compared = compare_external_responses(
+        offline_rows,
+        {"cases": live_cases},
+        require_cold_warm_flags=args.strict and args.check_warm_cache,
+    )
     _write_compare_outputs(out_dir, compared, f"V2.2 离线基线 vs 隔离测试服务 ({base_url}) 对照")
+    bad = [x for x in compared if x["status"] != "MATCH"]
     mismatch = sum(1 for x in compared if x["status"] == "MISMATCH")
-    print(f"DONE http total={len(compared)} mismatch={mismatch} out={out_dir}")
+    print(
+        f"DONE http total={len(compared)} match={len(compared)-len(bad)} "
+        f"mismatch={mismatch} errors={len(http_errors)} out={out_dir}"
+    )
+    if args.strict:
+        return 1 if (bad or http_errors) else 0
     return 1 if mismatch > 0 else 0
 
 

@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from dataclasses import dataclass
 from fit_evaluator import evaluate_fit
 from garment_fit_service import (
+    _normalize_numeric_dict,
     adapt_and_cache,
     check_cache_entry_access,
     resolve_cached_adapted_glb,
@@ -1576,9 +1577,15 @@ def create_app(
 
             inner_bytes: bytes | None = None
             inner_key_used: str | None = None
+            inner_size_row: dict[str, Any] | None = None
+            inner_pid_verified: str | None = None
+            inner_ver_verified: str | None = None
+            inner_size_verified: str | None = None
+            inner_chart_verified = False
+
             if body.inner_adaptation_key:
                 try:
-                    inner_bytes, _ = resolve_cached_adapted_glb(
+                    inner_bytes, inner_meta = resolve_cached_adapted_glb(
                         cache_dir=cache_dir,
                         cache_key=body.inner_adaptation_key,
                         expected_body_digest=body_digest,
@@ -1592,6 +1599,35 @@ def create_app(
                     raise HTTPException(403, str(exc))
                 except ValueError as exc:
                     raise HTTPException(422, str(exc))
+
+                # T03: Re-verify trusted inner product, version, size & chart snapshot from SQLite
+                inner_pid = str(inner_meta.get("product_id") or "").strip()
+                inner_ver = str(inner_meta.get("asset_version") or "").strip()
+                inner_sz = str(inner_meta.get("target_size") or "").strip().upper()
+                if not inner_pid or not inner_sz:
+                    raise HTTPException(422, "内层适配缓存缺少商品或尺码元数据，请先重适配内层衣物")
+                inner_prod = db.get_merchant_product(conn, inner_pid)
+                if inner_prod is None:
+                    raise HTTPException(422, f"引用的内搭商品已不存在：{inner_pid}")
+                if str(inner_prod.get("catalog_version") or "").strip() != inner_ver:
+                    raise HTTPException(422, "内搭商品目录版本已变更，请先重适配内层衣物")
+                if inner_prod.get("listing_status") == "offline":
+                    raise HTTPException(422, f"引用的内搭商品已下架：{inner_pid}")
+                inner_chart_map = {
+                    str(k).strip().upper(): v
+                    for k, v in (inner_prod.get("size_chart") or {}).items()
+                }
+                if inner_sz not in inner_chart_map:
+                    raise HTTPException(422, f"内搭商品 {inner_pid} 已删除尺码 {inner_sz}，请重新选择")
+                auth_row = _normalize_numeric_dict(inner_chart_map[inner_sz])
+                cached_row = inner_meta.get("size_row_snapshot")
+                if isinstance(cached_row, dict) and cached_row and _normalize_numeric_dict(cached_row) != auth_row:
+                    raise HTTPException(422, "内搭商品尺码表已修改，请先重适配内层衣物")
+                inner_size_row = auth_row
+                inner_pid_verified = inner_pid
+                inner_ver_verified = inner_ver
+                inner_size_verified = inner_sz
+                inner_chart_verified = bool(auth_row)
             elif body.inner_asset_id:
                 inner_id = _check_safe_id(body.inner_asset_id, "inner_asset_id")
                 iv = db.get_current_version(conn, product["person_id"])
@@ -1600,6 +1636,8 @@ def create_app(
                     ip = (Path(iv["storage_dir"]).resolve() / ia["relative_file"]).resolve()
                     if ip.is_file():
                         inner_bytes = ip.read_bytes()
+                        # Legacy client raw inner_asset_id has no trusted size selection -> keep unverified
+                        inner_chart_verified = False
 
             res = adapt_and_cache(
                 cache_dir=cache_dir,
@@ -1611,6 +1649,11 @@ def create_app(
                 target_size=body.size,
                 size_chart=product.get("size_chart") or {},
                 inner_garment_glb_bytes=inner_bytes,
+                inner_size_chart=inner_size_row,
+                inner_product_id=inner_pid_verified,
+                inner_asset_version=inner_ver_verified,
+                inner_size=inner_size_verified,
+                inner_chart_verified=inner_chart_verified,
                 asset_version=product["catalog_version"],
                 reference_size=body.reference_size or "M",
                 adaptation_config=body.adaptation_config,
@@ -1622,6 +1665,10 @@ def create_app(
                 **res,
                 "confidence_level": rep["confidence_level"],
                 "fit_warnings": rep["fit_warnings"],
+                "layer_conflict_level": rep.get("layer_conflict_level"),
+                "recommended_client_action": rep.get("recommended_client_action"),
+                "layer_conflict_reasons": rep.get("layer_conflict_reasons", []),
+                "layer_validation_status": rep.get("layer_validation_status", "not_applicable"),
                 "disclaimer": rep["disclaimer"],
             }
         except ValueError as exc:

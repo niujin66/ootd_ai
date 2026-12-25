@@ -24,9 +24,10 @@ if str(REPO_DIR) not in sys.path:
 from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION, adapt_garment_glb
 from reconstruction.garment_adaptation.pipeline import METRIC_VERSION
 
-CACHE_SCHEMA_VERSION = "cache-v2.1"
+CACHE_SCHEMA_VERSION = "cache-v2.2"
 _CACHE_KEY_RE = re.compile(r"^[0-9a-f]{24,64}$")
 _GLB_MAGIC = b"glTF"
+UNVERIFIED_LAYER_REASON = "叠穿尚未校验：缺少服务端可信内搭尺码表"
 
 _LOCK_GUARD = threading.Lock()
 _KEY_LOCKS: dict[str, threading.Lock] = {}
@@ -69,6 +70,12 @@ def build_cache_key(
     product_id: str,
     target_size: str,
     inner_digest: str = "",
+    inner_product_id: str = "",
+    inner_asset_version: str = "",
+    inner_size: str = "",
+    inner_size_row: dict[str, Any] | None = None,
+    inner_chart_verified: bool = False,
+    owner_scope: str = "public",
     slot: str = "inner_top",
     asset_version: str = "",
     reference_size: str = "M",
@@ -84,6 +91,7 @@ def build_cache_key(
         "schema_version": schema_version,
         "algorithm_version": algo_version,
         "metric_version": metric_version,
+        "owner_scope": (owner_scope or "public").strip(),
         "body_geometry_digest": body_digest.strip().lower(),
         "garment_geometry_digest": garment_digest.strip().lower(),
         "product_id": product_id.strip(),
@@ -94,6 +102,11 @@ def build_cache_key(
         "size_chart": _normalize_size_chart(size_chart),
         "body_measurements": _normalize_numeric_dict(body_measurements),
         "inner_geometry_digest": inner_digest.strip().lower(),
+        "inner_product_id": str(inner_product_id or "").strip(),
+        "inner_asset_version": str(inner_asset_version or "").strip(),
+        "inner_size": str(inner_size or "").strip().upper(),
+        "inner_size_row": _normalize_numeric_dict(inner_size_row),
+        "inner_chart_verified": bool(inner_chart_verified),
         "adaptation_config": adaptation_config or {},
     }
     encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -167,7 +180,9 @@ def resolve_cached_adapted_glb(
         raise ValueError(f"引用的内层适配缓存不存在或已损坏失效：{key}")
     glb_bytes, meta = entry
 
-    owner_scope = str(meta.get("owner_scope") or "public").strip()
+    owner_scope = str(meta.get("owner_scope") or "").strip()
+    if not owner_scope:
+        raise PermissionError("适配缓存缺少归属元数据，已拒绝访问")
     if owner_scope != "public" and expected_owner_scope != owner_scope:
         raise PermissionError("无权引用其他用户的私有适配缓存")
 
@@ -188,7 +203,10 @@ def resolve_cached_adapted_glb(
 
 
 def check_cache_entry_access(cache_dir: Path, cache_key: str, caller_scope: str) -> Path:
-    """Validate existence and caller access scope before serving `/v1/garments/adapted/{key}`."""
+    """Validate existence and caller access scope before serving `/v1/garments/adapted/{key}`.
+
+    Fail-closed: missing or corrupted metadata MUST NOT default to ``public``.
+    """
     key = (cache_key or "").strip().lower()
     if not is_valid_cache_key(key):
         raise ValueError("无效的适配缓存键")
@@ -197,16 +215,21 @@ def check_cache_entry_access(cache_dir: Path, cache_key: str, caller_scope: str)
     meta_path = (resolved_dir / f"{key}.json").resolve()
     if not glb_path.is_relative_to(resolved_dir) or not glb_path.is_file():
         raise FileNotFoundError(f"适配模型缓存不存在：{key}")
-    if meta_path.is_file():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            owner_scope = str(meta.get("owner_scope") or "public").strip()
-            if owner_scope != "public" and caller_scope not in (owner_scope, "admin"):
-                raise PermissionError("无权访问该私有适配缓存")
-        except PermissionError:
-            raise
-        except Exception:
-            pass
+    if not meta_path.is_file():
+        raise PermissionError("适配缓存元数据缺失，已拒绝访问")
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict):
+            raise ValueError("invalid metadata")
+        owner_scope = str(meta.get("owner_scope") or "").strip()
+        if not owner_scope:
+            raise PermissionError("适配缓存缺少归属元数据，已拒绝访问")
+        if owner_scope != "public" and caller_scope not in (owner_scope, "admin"):
+            raise PermissionError("无权访问该私有适配缓存")
+    except PermissionError:
+        raise
+    except Exception:
+        raise PermissionError("适配缓存元数据损坏，已拒绝访问")
     return glb_path
 
 
@@ -221,6 +244,11 @@ def adapt_and_cache(
     target_size: str,
     size_chart: dict[str, dict[str, float]],
     inner_garment_glb_bytes: bytes | None = None,
+    inner_size_chart: dict[str, Any] | None = None,
+    inner_product_id: str | None = None,
+    inner_asset_version: str | None = None,
+    inner_size: str | None = None,
+    inner_chart_verified: bool | None = None,
     asset_version: str = "",
     reference_size: str = "M",
     adaptation_config: dict[str, Any] | None = None,
@@ -233,9 +261,18 @@ def adapt_and_cache(
     if norm_size not in chart_upper:
         raise ValueError(f"商品 {product_id} 尺码表中不包含尺码 {target_size}")
 
+    norm_slot = (slot or "inner_top").strip().lower()
+    norm_scope = (owner_scope or "public").strip()
+    norm_inner_row = _normalize_numeric_dict(inner_size_chart) if inner_size_chart else {}
+    has_inner = inner_garment_glb_bytes is not None and len(inner_garment_glb_bytes) > 0
+    if inner_chart_verified is None:
+        resolved_inner_verified = bool(has_inner and norm_inner_row)
+    else:
+        resolved_inner_verified = bool(inner_chart_verified and norm_inner_row)
+
     body_digest = hashlib.sha256(body_glb_bytes).hexdigest()
     garment_digest = hashlib.sha256(garment_glb_bytes).hexdigest()
-    inner_digest = hashlib.sha256(inner_garment_glb_bytes).hexdigest() if inner_garment_glb_bytes else ""
+    inner_digest = hashlib.sha256(inner_garment_glb_bytes).hexdigest() if has_inner else ""
     ref_key = (reference_size or "M").strip().upper()
     ref_dims = chart_upper.get(ref_key) or chart_upper.get("M") or next(iter(chart_upper.values()), None)
     resolved_ref_key = ref_key if ref_key in chart_upper else ("M" if "M" in chart_upper else next(iter(chart_upper.keys()), "M"))
@@ -246,7 +283,13 @@ def adapt_and_cache(
         product_id=product_id,
         target_size=norm_size,
         inner_digest=inner_digest,
-        slot=slot,
+        inner_product_id=inner_product_id or "",
+        inner_asset_version=inner_asset_version or "",
+        inner_size=inner_size or "",
+        inner_size_row=norm_inner_row,
+        inner_chart_verified=resolved_inner_verified,
+        owner_scope=norm_scope,
+        slot=norm_slot,
         asset_version=asset_version,
         reference_size=resolved_ref_key,
         size_chart=chart_upper,
@@ -281,13 +324,14 @@ def adapt_and_cache(
         adapted_bytes, report_obj = adapt_garment_glb(
             garment_glb_bytes,
             body_glb_bytes,
-            slot=slot,
+            slot=norm_slot,
             body_measurements=body_measurements,
             target_size=norm_size,
             target_size_chart=target_dims,
             reference_size_chart=ref_dims,
             size_chart_all=chart_upper,
             inner_garment_glb_bytes=inner_garment_glb_bytes,
+            inner_size_chart=(norm_inner_row if (norm_slot == "outerwear" and norm_inner_row) else None),
             clearance_m=float(cfg.get("clearance_m", 0.0045)),
             ablation_mode=str(cfg.get("ablation_mode", "E")),
             reparse_final=True,
@@ -297,18 +341,42 @@ def adapt_and_cache(
 
         glb_sha = hashlib.sha256(adapted_bytes).hexdigest()
         report_dict = report_obj.to_dict()
+        # Honest validation status for outerwear layering: never claim verified without trusted inner size row
+        if norm_slot == "outerwear" and has_inner:
+            if resolved_inner_verified:
+                report_dict["layer_validation_status"] = "verified"
+            else:
+                report_dict["layer_validation_status"] = "unverified"
+                reasons = list(report_dict.get("layer_conflict_reasons") or [])
+                if UNVERIFIED_LAYER_REASON not in reasons:
+                    reasons.insert(0, UNVERIFIED_LAYER_REASON)
+                report_dict["layer_conflict_reasons"] = reasons
+                if report_dict.get("layer_conflict_level") == "none":
+                    report_dict["layer_conflict_level"] = "unverified"
+                    report_dict["recommended_client_action"] = "render_with_warning"
+                    if report_dict.get("confidence_level") == "high":
+                        report_dict["confidence_level"] = "medium"
+        else:
+            report_dict["layer_validation_status"] = "not_applicable"
+
         meta_envelope = {
             "schema_version": CACHE_SCHEMA_VERSION,
             "product_id": product_id.strip(),
             "asset_version": str(asset_version or "").strip(),
-            "slot": (slot or "inner_top").strip().lower(),
+            "slot": norm_slot,
             "target_size": norm_size,
             "reference_size": resolved_ref_key,
+            "size_row_snapshot": _normalize_numeric_dict(target_dims),
             "body_digest": body_digest,
             "garment_digest": garment_digest,
             "inner_digest": inner_digest,
+            "inner_product_id": (inner_product_id or "").strip() or None,
+            "inner_asset_version": (inner_asset_version or "").strip() or None,
+            "inner_size": (inner_size or "").strip().upper() or None,
+            "inner_size_row": norm_inner_row or None,
+            "inner_chart_verified": resolved_inner_verified,
             "inner_adaptation_key_used": inner_adaptation_key_used,
-            "owner_scope": owner_scope or "public",
+            "owner_scope": norm_scope,
             "glb_sha256": glb_sha,
             "size_bytes": len(adapted_bytes),
             "report": report_dict,

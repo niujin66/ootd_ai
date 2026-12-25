@@ -206,6 +206,85 @@ class TestV22Reconciliation(unittest.TestCase):
 
         self.assertEqual(res["06"]["status"], "MISMATCH")
 
+    def test_compare_external_responses_strict_negative_cases(self):
+        base = [
+            {
+                "case_id": "01",
+                "preset": "preset-m",
+                "inner": "top-002",
+                "inner_size": "M",
+                "outer": "outer-001",
+                "outer_size": "M",
+                "offline_full": {
+                    "algo_version": "garment-adapt-v2.2",
+                    "layer_conflict_level": "none",
+                    "recommended_client_action": "render",
+                    "outer_glb_sha256": "a" * 64,
+                },
+            },
+            {
+                "case_id": "02",
+                "preset": "preset-m",
+                "inner": "top-002",
+                "inner_size": "XL",
+                "outer": "outer-001",
+                "outer_size": "M",
+                "offline_full": {
+                    "algo_version": "garment-adapt-v2.2",
+                    "layer_conflict_level": "incompatible",
+                    "recommended_client_action": "keep_previous_and_prompt",
+                    "outer_glb_sha256": "b" * 64,
+                },
+            },
+        ]
+        # 1) Server uses `cached` field (not `cache_hit`), declared != downloaded SHA -> MISMATCH
+        # 2) Missing case 02 -> MISSING
+        # 3) Cold request cached=True violates require_cold_warm_flags
+        payload = {
+            "cases": [
+                {
+                    "case_id": "01",
+                    "cold": {
+                        "cached": True,
+                        "declared_glb_sha256": "a" * 64,
+                        "downloaded_glb_sha256": "e" * 64,
+                        "report": {
+                            "algo_version": "garment-adapt-v2.2",
+                            "layer_conflict_level": "none",
+                            "recommended_client_action": "render",
+                            "layer_conflict_reasons": [],
+                        },
+                    },
+                    "warm": {
+                        "cached": False,
+                        "declared_glb_sha256": "a" * 64,
+                        "downloaded_glb_sha256": "a" * 64,
+                        "report": {
+                            "algo_version": "garment-adapt-v2.2",
+                            "layer_conflict_level": "none",
+                            "recommended_client_action": "render",
+                            "layer_conflict_reasons": [],
+                        },
+                    },
+                },
+                # Duplicate case_id 01
+                {
+                    "case_id": "01",
+                    "cold": None,
+                    "warm": None,
+                },
+            ]
+        }
+        res = {r["case_id"]: r for r in compare_external_responses(base, payload, require_cold_warm_flags=True)}
+        self.assertEqual(res["01"]["status"], "MISMATCH")
+        self.assertEqual(res["01"]["api_cold_cached"], True)
+        self.assertEqual(res["01"]["api_warm_cached"], False)
+        joined = " | ".join(res["01"]["diff_reasons"])
+        self.assertIn("重复 case_id", joined)
+        self.assertIn("cached=false", joined)
+        self.assertIn("cached=true", joined)
+        self.assertEqual(res["02"]["status"], "MISSING")
+
     def test_normal_audit_sampler_covers_strata_and_forced_ids(self):
         rpath = REPO_DIR / "outputs" / "v22-288cases" / "results.jsonl"
         if not rpath.is_file():
