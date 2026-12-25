@@ -78,6 +78,9 @@ FORBIDDEN_GLTF_EXTENSIONS = frozenset(
 CLIPPING_DEPTH_TOL_M = 0.002       # 深入体表超过 2 mm 视为穿模顶点
 CLIPPING_WARN_RATIO = 0.10         # 超过 10% 发出警告
 CLIPPING_STRICT_FAIL_RATIO = 0.35  # strict 模式下超过 35% 阻断
+SURFACE_DISTANCE_METHOD = "exact_triangle_surface_v1"
+SURFACE_FILTER_MIN_RATIO = 0.50    # 至少一半样本同向朝外才启用外表面筛选，避免异常绕序令门禁失效
+SURFACE_FILTER_Y_PAD_M = 0.03
 
 _UNSAFE_PART = re.compile(r"[^0-9A-Za-z._\-]+")
 
@@ -579,7 +582,7 @@ def _inspect_glb_container(
 
 
 def _compute_vertex_normals_numpy(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """Compute smooth vertex normals purely in NumPy (no scipy sparse dependency)."""
+    """Compute area-weighted smooth vertex normals using only NumPy."""
     if len(verts) == 0 or len(faces) == 0:
         return np.zeros_like(verts, dtype=np.float64)
     p0 = verts[faces[:, 0]]
@@ -590,7 +593,141 @@ def _compute_vertex_normals_numpy(verts: np.ndarray, faces: np.ndarray) -> np.nd
     for k in range(3):
         np.add.at(vn, faces[:, k], fn)
     norms = np.linalg.norm(vn, axis=1, keepdims=True)
-    return np.where(norms > 1e-12, vn / np.maximum(norms, 1e-12), np.array([0.0, 1.0, 0.0]))
+    fallback = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+    return np.where(norms > 1e-12, vn / np.maximum(norms, 1e-12), fallback)
+
+
+def _ensure_outward_body_faces(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Flip closed inverted bodies using signed volume; preserve authored open-surface winding."""
+    if len(verts) == 0 or len(faces) == 0:
+        return faces
+    edges = np.sort(
+        np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]),
+        axis=1,
+    )
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    if len(counts) == 0 or not bool((counts == 2).all()):
+        return faces  # Open person scans retain their exported winding.
+    tri = verts[faces]
+    signed_volume = float(
+        np.sum(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2]))) / 6.0
+    )
+    if signed_volume < 0.0:
+        return faces[:, [0, 2, 1]]
+    return faces
+
+
+def _closest_body_surface_distance(
+    points: np.ndarray,
+    body_verts: np.ndarray,
+    body_faces: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Exact point-to-triangle distance, with Euclidean magnitude and outward-body sign.
+
+    The signed value is negative inside the body and positive outside.  Distance is
+    measured to the nearest triangle surface (not to a decimated vertex sample), so
+    the result is independent of body vertex density.  Candidate triangles are
+    selected via exact AABB lower bounds; the closest triangle is never dropped.
+    """
+    pts = np.asarray(points, dtype=np.float64)
+    if len(pts) == 0:
+        return np.zeros(0, dtype=np.float64), np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.float64)
+    if len(body_verts) == 0 or len(body_faces) == 0:
+        raise ValueError("人体网格为空，无法测量穿模")
+
+    faces = _ensure_outward_body_faces(body_verts, body_faces)
+    triangles = body_verts[faces]
+    area2 = np.linalg.norm(np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]), axis=1)
+    valid = area2 > 1e-14
+    if not valid.any():
+        raise ValueError("人体网格没有有效三角面，无法测量穿模")
+    triangle_ids = np.nonzero(valid)[0].astype(np.int64)
+    triangles = triangles[valid]
+
+    # Ignore body triangles entirely outside the garment's Y band (+3 cm).  A triangle
+    # is retained when its Y AABB overlaps the band (not only when its centroid does).
+    y_min = float(pts[:, 1].min()) - SURFACE_FILTER_Y_PAD_M
+    y_max = float(pts[:, 1].max()) + SURFACE_FILTER_Y_PAD_M
+    tri_y_min = triangles[:, :, 1].min(axis=1)
+    tri_y_max = triangles[:, :, 1].max(axis=1)
+    in_band = (tri_y_max >= y_min) & (tri_y_min <= y_max)
+    if in_band.any():
+        triangles = triangles[in_band]
+        triangle_ids = triangle_ids[in_band]
+
+    face_normals = np.cross(body_verts[faces[:, 1]] - body_verts[faces[:, 0]],
+                            body_verts[faces[:, 2]] - body_verts[faces[:, 0]])
+    face_norms_len = np.linalg.norm(face_normals, axis=1, keepdims=True)
+    face_normals = face_normals / np.maximum(face_norms_len, 1e-12)
+    vertex_normals = _compute_vertex_normals_numpy(body_verts, faces)
+
+    tri_min = triangles.min(axis=1)
+    tri_max = triangles.max(axis=1)
+    tri_count = len(triangles)
+    initial_candidates = min(32, tri_count)
+    closest = np.zeros((len(pts), 3), dtype=np.float64)
+    outward_normals = np.zeros((len(pts), 3), dtype=np.float64)
+    unsigned = np.zeros(len(pts), dtype=np.float64)
+
+    for i, point in enumerate(pts):
+        # Lower bound from point to every triangle AABB: d(point, tri) >= d(point, AABB).
+        lower_vec = np.maximum(np.maximum(tri_min - point, point - tri_max), 0.0)
+        lower_sq = np.einsum("ij,ij->i", lower_vec, lower_vec)
+        candidate_count = initial_candidates
+        while True:
+            if candidate_count >= tri_count:
+                candidate_ids = np.arange(tri_count, dtype=np.int64)
+                next_lower_sq = None
+            else:
+                order = np.argpartition(lower_sq, candidate_count)
+                candidate_ids = order[:candidate_count]
+                next_lower_sq = float(lower_sq[order[candidate_count]])
+
+            candidates = triangles[candidate_ids]
+            points_in = np.repeat(point[None, :], len(candidates), axis=0)
+            cp = trimesh.triangles.closest_point(candidates, points_in)
+            d2 = np.einsum("ij,ij->i", points_in - cp, points_in - cp)
+            local_best = int(np.argmin(d2))
+            best_d2 = float(d2[local_best])
+            if next_lower_sq is None or best_d2 <= next_lower_sq + 1e-15:
+                best_tri = int(triangle_ids[candidate_ids[local_best]])
+                closest[i] = cp[local_best]
+                tri_vertex_ids = faces[best_tri]
+                normal = vertex_normals[tri_vertex_ids].mean(axis=0)
+                nlen = float(np.linalg.norm(normal))
+                if nlen < 1e-8:
+                    normal = face_normals[best_tri]
+                    nlen = float(np.linalg.norm(normal))
+                outward_normals[i] = normal / max(nlen, 1e-12)
+                unsigned[i] = float(np.sqrt(best_d2))
+                break
+            candidate_count = min(tri_count, candidate_count * 2)
+
+    delta = pts - closest
+    outside = np.einsum("ij,ij->i", delta, outward_normals) >= 0.0
+    signed = np.where(outside, unsigned, -unsigned)
+    return signed, closest, outward_normals
+
+
+def _empty_clearance(error: str | None = None) -> dict:
+    record = {
+        "available": error is None,
+        "distance_method": SURFACE_DISTANCE_METHOD,
+        "sampled_vertices": 0,
+        "evaluated_vertices": 0,
+        "outward_surface_ratio": 0.0,
+        "outward_excluded_vertices": 0,
+        "outward_filter_applied": False,
+        "raw_clipping_ratio": 0.0,
+        "clipping_ratio": 0.0,
+        "min_signed_clearance_mm": 0.0,
+        "p05_signed_clearance_mm": 0.0,
+        "median_signed_clearance_mm": 0.0,
+        "raw_min_signed_clearance_mm": 0.0,
+    }
+    if error is not None:
+        record["distance_error"] = error
+    return record
 
 
 def _check_garment_body_clearance(
@@ -599,79 +736,74 @@ def _check_garment_body_clearance(
     max_samples: int = 3000,
     min_facing_dot: float = 0.20,
 ) -> dict:
-    """Signed tangent-plane clearance with Y-band crop & same-facing normal filtering (pure NumPy)."""
+    """Measure Euclidean signed clearance to the nearest body triangle surface.
+
+    A double-walled garment has an inner lining whose normals face the body.  Only
+    outward-facing garment vertices (``dot(garment_normal, body_outward_normal) >=
+    min_facing_dot``) are used for the gate ratio, preventing the lining from being
+    reported as clipping.  Screening is enabled only when at least half the samples
+    satisfy that condition, so a flipped garment cannot silently produce an empty
+    mask.  The unfiltered ratio is still reported for transparency.
+    """
     gv = np.asarray(garment_mesh.vertices, dtype=np.float64)
     gf = np.asarray(getattr(garment_mesh, "faces", []), dtype=np.int64)
     bv = np.asarray(body_mesh.vertices, dtype=np.float64)
     bf = np.asarray(getattr(body_mesh, "faces", []), dtype=np.int64)
     if len(gv) == 0 or len(bv) == 0 or len(bf) == 0:
-        return {
-            "sampled_vertices": 0,
-            "clipping_ratio": 0.0,
-            "min_signed_clearance_mm": 0.0,
-            "p05_signed_clearance_mm": 0.0,
-            "median_signed_clearance_mm": 0.0,
-        }
+        return _empty_clearance("网格为空，无法计算穿模")
+    if not (np.isfinite(gv).all() and np.isfinite(bv).all()):
+        return _empty_clearance("网格包含非有限坐标（NaN/Inf），无法计算穿模")
 
-    bn_all = _compute_vertex_normals_numpy(bv, bf)
-    gn_all = _compute_vertex_normals_numpy(gv, gf) if len(gf) else None
-
-    # Crop body to garment Y band (+/- 3 cm) so high-density head/shoe vertices don't dilute sampling
-    g_ymin = float(gv[:, 1].min()) - 0.03
-    g_ymax = float(gv[:, 1].max()) + 0.03
-    y_mask = (bv[:, 1] >= g_ymin) & (bv[:, 1] <= g_ymax)
-    if int(y_mask.sum()) >= 50:
-        bv_crop = bv[y_mask]
-        bn_crop = bn_all[y_mask]
-    else:
-        bv_crop = bv
-        bn_crop = bn_all
-
-    if len(bv_crop) > 12000:
-        bstep = max(1, len(bv_crop) // 12000)
-        bv_crop = bv_crop[::bstep][:12000]
-        bn_crop = bn_crop[::bstep][:12000]
-
+    if max_samples < 1:
+        raise ValueError("max_samples 必须为正整数")
     if len(gv) > max_samples:
-        step = max(1, len(gv) // max_samples)
-        gv_s = gv[::step][:max_samples]
-        gn_s = gn_all[::step][:max_samples] if gn_all is not None else None
+        # Evenly spaced indices cover the whole garment (unlike a stride that may cut off the tail).
+        sample_pos = np.linspace(0.0, len(gv) - 1, num=max_samples)
+        sample_ids = np.rint(sample_pos).astype(np.int64)
     else:
-        gv_s = gv
-        gn_s = gn_all
+        sample_ids = np.arange(len(gv), dtype=np.int64)
+    sample_points = gv[sample_ids]
 
-    bv_sq = np.sum(bv_crop * bv_crop, axis=1)
-    signed_list = []
-    batch = 350
-    for start in range(0, len(gv_s), batch):
-        chunk = gv_s[start : start + batch]
-        c_sq = np.sum(chunk * chunk, axis=1, keepdims=True)
-        d2 = np.maximum(c_sq + bv_sq[None, :] - 2.0 * (chunk @ bv_crop.T), 0.0)
+    gn_all = _compute_vertex_normals_numpy(gv, gf) if len(gf) else None
+    try:
+        signed, _, body_outward = _closest_body_surface_distance(sample_points, bv, bf)
+    except ValueError as exc:
+        return _empty_clearance(str(exc))
 
-        if gn_s is not None:
-            chunk_n = gn_s[start : start + batch]
-            ndot = np.abs(chunk_n @ bn_crop.T)
-            has_same = (ndot >= min_facing_dot).any(axis=1)
-            d2_filtered = np.where(ndot >= min_facing_dot, d2, d2 + 1e9)
-            nn_same = np.argmin(d2_filtered, axis=1)
-            nn_raw = np.argmin(d2, axis=1)
-            nn_idx = np.where(has_same, nn_same, nn_raw)
-        else:
-            nn_idx = np.argmin(d2, axis=1)
+    if gn_all is not None:
+        gn = gn_all[sample_ids]
+        gn_len = np.linalg.norm(gn, axis=1, keepdims=True)
+        gn = gn / np.maximum(gn_len, 1e-12)
+        facing_dot = np.einsum("ij,ij->i", gn, body_outward)
+        outward_mask = np.isfinite(facing_dot) & (facing_dot >= float(min_facing_dot))
+        outward_ratio = float(outward_mask.mean())
+    else:
+        outward_mask = np.zeros(len(sample_points), dtype=bool)
+        outward_ratio = 0.0
 
-        diff = chunk - bv_crop[nn_idx]
-        # True local tangent-plane signed projection (avoids chord-length inflation on curved torso/legs)
-        signed_chunk = np.sum(diff * bn_crop[nn_idx], axis=1)
-        signed_list.append(signed_chunk)
+    filter_applied = bool(outward_ratio >= SURFACE_FILTER_MIN_RATIO)
+    evaluated = signed[outward_mask] if filter_applied else signed
+    if len(evaluated) == 0:
+        # Defensive: should be unreachable because filter_applied implies >=50%.
+        filter_applied = False
+        evaluated = signed
 
-    signed = np.concatenate(signed_list, axis=0)
-    clipping_ratio = float((signed < -CLIPPING_DEPTH_TOL_M).mean())
+    clipping_ratio = float((evaluated < -CLIPPING_DEPTH_TOL_M).mean())
+    raw_clipping_ratio = float((signed < -CLIPPING_DEPTH_TOL_M).mean())
     return {
+        "available": True,
+        "distance_method": SURFACE_DISTANCE_METHOD,
         "sampled_vertices": int(len(signed)),
+        "evaluated_vertices": int(len(evaluated)),
+        "outward_surface_ratio": round(outward_ratio, 4),
+        "outward_excluded_vertices": int(len(signed) - len(evaluated)),
+        "outward_filter_applied": filter_applied,
+        "raw_clipping_ratio": round(raw_clipping_ratio, 4),
         "clipping_ratio": round(clipping_ratio, 4),
-        "min_signed_clearance_mm": round(float(signed.min()) * 1000.0, 2),
-        "p05_signed_clearance_mm": round(float(np.percentile(signed, 5)) * 1000.0, 2),
-        "median_signed_clearance_mm": round(float(np.median(signed)) * 1000.0, 2),
+        "min_signed_clearance_mm": round(float(evaluated.min()) * 1000.0, 2),
+        "p05_signed_clearance_mm": round(float(np.percentile(evaluated, 5)) * 1000.0, 2),
+        "median_signed_clearance_mm": round(float(np.median(evaluated)) * 1000.0, 2),
+        "raw_min_signed_clearance_mm": round(float(signed.min()) * 1000.0, 2),
     }
 
 
@@ -1032,6 +1164,13 @@ def validate_package(
         for grecord, gmesh in garment_mesh_items:
             clearance = _check_garment_body_clearance(person_mesh_obj, gmesh)
             grecord["fit_clearance"] = clearance
+            if not clearance.get("available", False):
+                msg = (
+                    f"衣物 {grecord.get('asset_id') or '?'} 穿模测量失败："
+                    f"{clearance.get('distance_error') or '未知原因'}"
+                )
+                report.fail(msg)
+                grecord["errors"].append(msg)
             if seam_strict:
                 clip_r = clearance["clipping_ratio"]
                 gid = grecord.get("asset_id") or "?"
