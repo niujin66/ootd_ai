@@ -78,7 +78,8 @@ jobs:
             reconstruction/tests/test_layered_outfit_math.py \
             reconstruction/tests/test_garment_adaptation.py \
             reconstruction/tests/test_v22_layered_occlusion.py \
-            reconstruction/tests/test_v22_reconciliation.py -v
+            reconstruction/tests/test_v22_reconciliation.py \
+            reconstruction/tests/test_v23_face_occlusion.py -v
 
   web-build:
     name: Web TypeScript Check & Vite Build
