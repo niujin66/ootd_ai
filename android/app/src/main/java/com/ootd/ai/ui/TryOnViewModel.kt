@@ -51,7 +51,8 @@ data class CommittedTryOnSnapshot(
     val selectedSizeBySlot: Map<String, String>,
     val storeGarmentRefBySlot: Map<String, StoreGarmentRef>,
     val slotPathOverrides: Map<String, String>,
-    val slotAdaptationState: Map<String, SlotAdaptationState>
+    val slotAdaptationState: Map<String, SlotAdaptationState>,
+    val fitEvaluationSummary: String? = null
 )
 
 data class LayeredConflictPromptState(
@@ -528,9 +529,20 @@ class TryOnViewModel : ViewModel() {
         stagedRefs: Map<String, StoreGarmentRef>,
         stagedPaths: Map<String, String>,
         stagedStates: Map<String, SlotAdaptationState>,
-        promptAfterCommit: LayeredConflictPromptState? = null
+        promptAfterCommit: LayeredConflictPromptState? = null,
+        focusSlot: String? = null
     ): Boolean {
         if (expectedGen != adaptationGeneration) return false
+        val prevBodyId = lastCommittedSnapshot?.presetId ?: selectedPresetId
+        val bodyChanged = !prevBodyId.equals(bodyId, ignoreCase = true) || bodyLocalPath != activeBodyLocalPathOverride
+        val hadInFlightSummary = fitEvaluationSummary?.contains("正在") == true
+        val nextSummary = buildCommittedFitSummary(
+            bodyId = bodyId,
+            focusSlot = focusSlot,
+            stagedStates = stagedStates,
+            bodyChanged = bodyChanged,
+            hadInFlightSummary = hadInFlightSummary
+        )
         selectedPresetId = bodyId
         activeBodyLocalPathOverride = bodyLocalPath
         activeBodyDigest = bodyDigest
@@ -539,6 +551,7 @@ class TryOnViewModel : ViewModel() {
         storeGarmentRefBySlot = stagedRefs.toMap()
         slotPathOverrides = stagedPaths.toMap()
         slotAdaptationState = stagedStates.toMap()
+        fitEvaluationSummary = nextSummary
         lastCommittedSnapshot = CommittedTryOnSnapshot(
             presetId = bodyId,
             bodyLocalPathOverride = bodyLocalPath,
@@ -547,7 +560,8 @@ class TryOnViewModel : ViewModel() {
             selectedSizeBySlot = stagedSizes.toMap(),
             storeGarmentRefBySlot = stagedRefs.toMap(),
             slotPathOverrides = stagedPaths.toMap(),
-            slotAdaptationState = stagedStates.toMap()
+            slotAdaptationState = stagedStates.toMap(),
+            fitEvaluationSummary = nextSummary
         )
         conflictPrompt = promptAfterCommit
         return true
@@ -580,6 +594,7 @@ class TryOnViewModel : ViewModel() {
         for ((k, v) in updates) {
             tryOnEventLedger[k] = v.copy(state = eventStatus)
         }
+        fitEvaluationSummary = snap?.fitEvaluationSummary
         conflictPrompt = prompt
         if (errorToast != null) garmentError = errorToast
         return true
@@ -651,6 +666,7 @@ class TryOnViewModel : ViewModel() {
         selection = LayeredOutfitSelection()
         slotPathOverrides = emptyMap()
         slotAdaptationState = emptyMap()
+        fitEvaluationSummary = null
         operationSeq++
         adaptationGeneration++
         garmentError = null
@@ -722,5 +738,40 @@ class TryOnViewModel : ViewModel() {
             return
         }
         recommendationError = message
+    }
+
+    companion object {
+        fun bodyDisplayLabel(bodyId: String): String = when (bodyId.lowercase()) {
+            "preset-s" -> "偏瘦 S"
+            "preset-m" -> "标准 M"
+            "preset-l" -> "微胖 L"
+            "person-001" -> "我的形象"
+            else -> bodyId
+        }
+
+        fun buildCommittedFitSummary(
+            bodyId: String,
+            focusSlot: String?,
+            stagedStates: Map<String, SlotAdaptationState>,
+            bodyChanged: Boolean = false,
+            hadInFlightSummary: Boolean = false
+        ): String? {
+            val focusState = focusSlot?.let { stagedStates[it] }
+            if (focusSlot != null && focusState?.status == SlotAdaptStatus.READY) {
+                val cacheTag = focusState.cacheKey
+                    ?.take(8)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "（$it）" }
+                    .orEmpty()
+                return "已更新${LayeredOutfitState.slotDisplayTitle(focusSlot)} ${focusState.size} 码$cacheTag"
+            }
+            val readyCount = stagedStates.values.count { it.status == SlotAdaptStatus.READY }
+            val bodyLabel = bodyDisplayLabel(bodyId)
+            return when {
+                readyCount > 0 -> "$bodyLabel · 已完成 $readyCount 件衣物适配"
+                bodyChanged || hadInFlightSummary -> "已切换至$bodyLabel"
+                else -> null
+            }
+        }
     }
 }
