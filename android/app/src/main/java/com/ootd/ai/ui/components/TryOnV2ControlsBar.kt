@@ -39,6 +39,8 @@ import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdSpacing
 
 /**
  * 试衣间 2.1 真实自适应控制条：
@@ -287,30 +289,26 @@ private fun CapsuleChip(
     accent: Boolean = false,
     onClick: () -> Unit
 ) {
-    val bg = when {
-        active -> OotdNavy
-        accent -> Color(0xFFEAF0F6)
-        else -> Color.White
+    val tone = when {
+        active -> LiquidGlassTone.OBSIDIAN_CTA
+        accent -> LiquidGlassTone.SKY_TINT
+        else -> LiquidGlassTone.FROSTED
     }
-    val border = when {
-        active -> OotdNavy
-        accent -> OotdAccentIndigo
-        else -> OotdHairline
-    }
-    val fg = when {
-        active -> Color.White
-        accent -> OotdAccentIndigo
-        else -> OotdNavy
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(14.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+    LiquidGlassPillButton(
+        onClick = onClick,
+        tone = tone,
+        minHeight = 32.dp,
+        elevation = if (active) 6.dp else 3.dp,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = OotdSpacing.Space150,
+            vertical = OotdSpacing.Space050
+        )
     ) {
-        Text(text = label, fontSize = 11.sp, color = fg, fontWeight = if (active || accent) FontWeight.SemiBold else FontWeight.Normal)
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (active || accent) FontWeight.SemiBold else FontWeight.Medium
+        )
     }
 }
 

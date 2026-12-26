@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -95,6 +96,10 @@ import kotlinx.coroutines.async
 import java.io.File
 import com.ootd.ai.ui.components.FilamentTryOnStage
 import com.ootd.ai.ui.components.GarmentThumbnailWell
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.components.LiquidGlassPillButton
+import com.ootd.ai.ui.components.LiquidGlassSurface
+import com.ootd.ai.ui.components.LiquidGlassTone
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.OotdChevronIcon
 import com.ootd.ai.ui.components.OotdShuffleIcon
@@ -103,6 +108,7 @@ import com.ootd.ai.ui.components.OotdSunIcon
 import com.ootd.ai.ui.components.TryOnV2ControlsBar
 import com.ootd.ai.ui.components.TryOnStageSnapshot
 import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdHairline
@@ -112,8 +118,11 @@ import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdInkSubtle
 import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdSpacing
 import com.ootd.ai.ui.theme.OotdStudioColors
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -896,282 +905,384 @@ private fun TryOnContent(
         toastMessage = "已收藏「$outfitTitle」"
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // 1. 单行顶栏
-        TryOnTopBar(
-            chromeInk = chromeInk,
-            isDarkStage = isDarkStage,
-            lightPreset = lightPreset,
-            justBookmarked = justBookmarked,
-            canBookmark = isOutfitSynced,
-            autoRotateEnabled = autoRotateEnabled,
+    val layoutMetrics = LocalOotdLayoutMetrics.current
+
+    @Composable
+    fun TryOnDrawerPanelBody(allowCollapse: Boolean) {
+        if (allowCollapse && panelCollapsed) {
+            TryOnCollapsedBar(
+                summaryText = toastMessage ?: lookSummaryText,
+                chromeInk = chromeInk,
+                chromeMuted = chromeMuted,
+                accentColor = accentColor,
+                onExpand = { viewModel.updatePanelCollapsed(false) }
+            )
+            return
+        }
+        TryOnStatusInlineBanner(
+            syncError = syncError,
+            garmentError = garmentError,
             syncing = syncing,
-            personDisplayName = assets.personDisplayName,
-            onBack = onBack,
-            onCycleLightPreset = onCycleLightPreset,
-            onBookmark = { saveCurrentLookToLookbook() },
-            onResetView = {
-                resetViewAction()
-                toastMessage = "已回正视角"
-            },
-            onToggleAutoRotate = {
-                val enabled = viewModel.toggleAutoRotate()
-                toastMessage = if (enabled) "已开启缓慢旋转" else "已暂停自动旋转"
-            },
-            onOpenPersonPicker = onOpenPersonPicker,
-            onSyncRemote = onSyncRemote,
-            onOpenServerSettings = onOpenServerSettings,
-            onResetOutfit = { viewModel.resetOutfit(garments) }
+            syncStatus = syncStatus,
+            offlineNotice = offlineNotice,
+            chromeMuted = chromeMuted,
+            onRetrySync = onSyncRemote
         )
 
-        // 2. 独立 3D 展示台（已抽离至 FilamentTryOnStage.kt，V2.1 无闪烁单层 GLB 替换）
-        FilamentTryOnStage(
-            assets = assets,
-            selection = selection,
-            sceneRetry = sceneRetry,
-            autoRotateEnabled = autoRotateEnabled,
-            isDarkStage = isDarkStage,
-            modifier = Modifier.weight(1f),
-            personPathOverride = viewModel.activeBodyLocalPathOverride,
-            slotPathOverrides = viewModel.slotPathOverrides,
-            extraGarmentOptions = extraGarmentOptions,
-            adaptationGeneration = viewModel.adaptationGeneration,
-            onLayerRenderConfirmed = { slotKey, path, gen ->
-                val confirmedEvent = viewModel.confirmTryOnEventRendered(slotKey, path, gen)
-                if (confirmedEvent != null) {
+        val activeSlotSizes = resolveRefForSlot(activeSlot)?.availableSizes()
+            ?: listOf("S", "M", "L", "XL")
+        val activeSlotShort = when (activeSlot) {
+            LayeredOutfitState.SLOT_BOTTOM -> "下装"
+            LayeredOutfitState.SLOT_OUTERWEAR -> "外套"
+            else -> "上衣"
+        }
+        TryOnV2ControlsBar(
+            selectedPresetId = viewModel.selectedPresetId,
+            selectedSize = viewModel.sizeForSlot(activeSlot),
+            canUndo = viewModel.canUndo,
+            fitSummary = viewModel.fitEvaluationSummary,
+            activeSlotLabel = activeSlotShort,
+            availableSizes = activeSlotSizes,
+            slotAdaptState = viewModel.slotAdaptationState[activeSlot],
+            conflictPrompt = viewModel.conflictPrompt,
+            onConflictUpsizeOuter = { newSize ->
+                val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
+                val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot).toMutableMap()
+                nextSizes[LayeredOutfitState.SLOT_OUTERWEAR] = newSize
+                viewModel.dismissConflictPrompt()
+                scheduleAdaptivePipeline(
+                    targetBodyId = viewModel.selectedPresetId,
+                    focusSlot = LayeredOutfitState.SLOT_OUTERWEAR,
+                    overrideSelection = cp.attemptedSelection ?: viewModel.selection,
+                    overrideSizes = nextSizes
+                )
+            },
+            onConflictRemoveOuter = {
+                val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
+                val baseSel = cp.attemptedSelection ?: viewModel.selection
+                val nextSel = LayeredOutfitState.clearSlot(baseSel, LayeredOutfitState.SLOT_OUTERWEAR)
+                val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot)
+                viewModel.dismissConflictPrompt()
+                scheduleAdaptivePipeline(
+                    targetBodyId = viewModel.selectedPresetId,
+                    focusSlot = LayeredOutfitState.SLOT_INNER_TOP,
+                    overrideSelection = nextSel,
+                    overrideSizes = nextSizes
+                )
+            },
+            onConflictCancel = {
+                viewModel.dismissConflictPrompt()
+                toastMessage = "已取消本次修改，保留上一套搭配"
+            },
+            onRetryAdapt = {
+                scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
+            },
+            onSelectPreset = { pid ->
+                viewModel.selectBodyPreset(pid)
+                viewModel.updateFitEvaluationSummary("正在切换人台 $pid 并重适配当前衣物…")
+                scheduleAdaptivePipeline(targetBodyId = pid)
+            },
+            onSelectSize = { sz ->
+                viewModel.selectSize(sz, activeSlot)
+                viewModel.updateFitEvaluationSummary("正在适配 $activeSlotShort $sz 码（体型 ${viewModel.selectedPresetId}）…")
+                scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
+            },
+            onUndo = {
+                if (viewModel.undoLastSelection()) {
+                    toastMessage = "已撤销上一步换衣"
+                    scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId)
+                }
+            },
+            onClearAll = {
+                viewModel.clearAllGarments()
+                toastMessage = "已清空当前搭配，可点击撤销恢复"
+            },
+            onShare = {
+                val ids = selection.slotAssignments.values.distinct()
+                if (ids.isEmpty()) {
+                    toastMessage = "请先选择至少一件成衣后再分享"
+                } else {
                     barScope.launch {
-                        val ok = withContext(Dispatchers.IO) {
+                        val res = withContext(Dispatchers.IO) {
                             runCatching {
-                                buildApi().recordProductTryOn(confirmedEvent.productId, confirmedEvent.eventId)
-                                true
-                            }.getOrDefault(false)
+                                buildApi().createOutfitShare(
+                                    personId = assets.personId,
+                                    catalogVersion = assets.catalogVersion,
+                                    garmentIds = ids,
+                                    title = "衣序搭配（${ids.size} 件）"
+                                )
+                            }
                         }
-                        viewModel.markTryOnEventResult(confirmedEvent, ok)
+                        toastMessage = res.fold(
+                            onSuccess = { "已创建公开分享码：${it.shareId}（默认不公开私有人体）" },
+                            onFailure = { "分享失败：${it.message ?: "请检查后端连接"}" }
+                        )
                     }
                 }
             },
-            onRetry = { sceneRetry++ },
-            onBack = onBack,
-            onSceneReady = onSceneReady,
-            onSceneBroken = onSceneBroken,
-            onSnapshotChanged = { stageSnapshot = it },
-            onRollbackSlot = { slotKey, _, prevGarment, msg ->
-                viewModel.rollbackSlotSelection(prevGarment, slotKey, msg)
-            },
-            onBindResetView = { resetViewAction = it }
-        )
-
-        // 3. 底部可折叠抽屉
-        Surface(
-            color = drawerBg,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-            border = BorderStroke(1.dp, chromeBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                if (panelCollapsed) {
-                    TryOnCollapsedBar(
-                        summaryText = toastMessage ?: lookSummaryText,
-                        chromeInk = chromeInk,
-                        chromeMuted = chromeMuted,
-                        accentColor = accentColor,
-                        onExpand = { viewModel.updatePanelCollapsed(false) }
-                    )
-                } else {
-                    TryOnStatusInlineBanner(
-                        syncError = syncError,
-                        garmentError = garmentError,
-                        syncing = syncing,
-                        syncStatus = syncStatus,
-                        offlineNotice = offlineNotice,
-                        chromeMuted = chromeMuted,
-                        onRetrySync = onSyncRemote
-                    )
-
-                    val activeSlotSizes = resolveRefForSlot(activeSlot)?.availableSizes()
-                        ?: listOf("S", "M", "L", "XL")
-                    val activeSlotShort = when (activeSlot) {
-                        LayeredOutfitState.SLOT_BOTTOM -> "下装"
-                        LayeredOutfitState.SLOT_OUTERWEAR -> "外套"
-                        else -> "上衣"
+            onGenerateCustomBody = { req ->
+                barScope.launch {
+                    toastMessage = "正在按五围生成专属全身人台…"
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            buildApi().generateCustomBody(req)
+                        }
                     }
-                    TryOnV2ControlsBar(
-                        selectedPresetId = viewModel.selectedPresetId,
-                        selectedSize = viewModel.sizeForSlot(activeSlot),
-                        canUndo = viewModel.canUndo,
-                        fitSummary = viewModel.fitEvaluationSummary,
-                        activeSlotLabel = activeSlotShort,
-                        availableSizes = activeSlotSizes,
-                        slotAdaptState = viewModel.slotAdaptationState[activeSlot],
-                        conflictPrompt = viewModel.conflictPrompt,
-                        onConflictUpsizeOuter = { newSize ->
-                            val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
-                            val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot).toMutableMap()
-                            nextSizes[LayeredOutfitState.SLOT_OUTERWEAR] = newSize
-                            viewModel.dismissConflictPrompt()
-                            scheduleAdaptivePipeline(
-                                targetBodyId = viewModel.selectedPresetId,
-                                focusSlot = LayeredOutfitState.SLOT_OUTERWEAR,
-                                overrideSelection = cp.attemptedSelection ?: viewModel.selection,
-                                overrideSizes = nextSizes
-                            )
-                        },
-                        onConflictRemoveOuter = {
-                            val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
-                            val baseSel = cp.attemptedSelection ?: viewModel.selection
-                            val nextSel = LayeredOutfitState.clearSlot(baseSel, LayeredOutfitState.SLOT_OUTERWEAR)
-                            val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot)
-                            viewModel.dismissConflictPrompt()
-                            scheduleAdaptivePipeline(
-                                targetBodyId = viewModel.selectedPresetId,
-                                focusSlot = LayeredOutfitState.SLOT_INNER_TOP,
-                                overrideSelection = nextSel,
-                                overrideSizes = nextSizes
-                            )
-                        },
-                        onConflictCancel = {
-                            viewModel.dismissConflictPrompt()
-                            toastMessage = "已取消本次修改，保留上一套搭配"
-                        },
-                        onRetryAdapt = {
-                            scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
-                        },
-                        onSelectPreset = { pid ->
-                            viewModel.selectBodyPreset(pid)
-                            viewModel.updateFitEvaluationSummary("正在切换人台 $pid 并重适配当前衣物…")
-                            scheduleAdaptivePipeline(targetBodyId = pid)
-                        },
-                        onSelectSize = { sz ->
-                            viewModel.selectSize(sz, activeSlot)
-                            viewModel.updateFitEvaluationSummary("正在适配 $activeSlotShort $sz 码（体型 ${viewModel.selectedPresetId}）…")
-                            scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
-                        },
-                        onUndo = {
-                            if (viewModel.undoLastSelection()) {
-                                toastMessage = "已撤销上一步换衣"
-                                scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId)
-                            }
-                        },
-                        onClearAll = {
-                            viewModel.clearAllGarments()
-                            toastMessage = "已清空当前搭配，可点击撤销恢复"
-                        },
-                        onShare = {
-                            val ids = selection.slotAssignments.values.distinct()
-                            if (ids.isEmpty()) {
-                                toastMessage = "请先选择至少一件成衣后再分享"
-                            } else {
-                                barScope.launch {
-                                    val res = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            buildApi().createOutfitShare(
-                                                personId = assets.personId,
-                                                catalogVersion = assets.catalogVersion,
-                                                garmentIds = ids,
-                                                title = "衣序搭配（${ids.size} 件）"
-                                            )
-                                        }
-                                    }
-                                    toastMessage = res.fold(
-                                        onSuccess = { "已创建公开分享码：${it.shareId}（默认不公开私有人体）" },
-                                        onFailure = { "分享失败：${it.message ?: "请检查后端连接"}" }
-                                    )
-                                }
-                            }
-                        },
-                        onGenerateCustomBody = { req ->
-                            barScope.launch {
-                                toastMessage = "正在按五围生成专属全身人台…"
-                                val res = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        buildApi().generateCustomBody(req)
-                                    }
-                                }
-                                res.onSuccess { gen ->
-                                    viewModel.updateFitEvaluationSummary("已生成人台 ${gen.personId}，正在载入并重适配…")
-                                    toastMessage = "专属人台生成成功：${gen.personId}"
-                                    // V2.1：自动下载 gen.assetUrl 并切换 Filament 人台，随后重适配已有衣物
-                                    scheduleAdaptivePipeline(
-                                        targetBodyId = gen.personId,
-                                        explicitBodyUrl = gen.assetUrl
-                                    )
-                                }.onFailure { err ->
-                                    toastMessage = "生成失败：${err.message ?: "请检查服务端状态"}"
-                                }
-                            }
-                        }
-                    )
-
-                    when (panelMode) {
-                        StudioPanelMode.LAYERS -> {
-                            TryOnLayersDrawer(
-                                assets = assets,
-                                multiSlot = multiSlot,
-                                availableSlots = availableSlots,
-                                activeSlot = activeSlot,
-                                selection = selection,
-                                customThumbMap = customThumbMap,
-                                customMetaMap = customMetaMap,
-                                loadingAssetId = stageSnapshot.loadingAssetIdBySlot[activeSlot],
-                                isDarkStage = isDarkStage,
-                                chromeInk = chromeInk,
-                                chromeMuted = chromeMuted,
-                                chromeBorder = chromeBorder,
-                                accentColor = accentColor,
-                                accentSoftBg = accentSoftBg,
-                                summaryText = toastMessage ?: if (isOuterCoveringInner) {
-                                    "$lookSummaryText · 外套遮住部分内搭"
-                                } else {
-                                    lookSummaryText
-                                },
-                                onSelectSlot = { viewModel.selectActiveSlot(it) },
-                                onOpenAiMode = { viewModel.updatePanelMode(StudioPanelMode.AI_STYLIST) },
-                                onCollapse = { viewModel.updatePanelCollapsed(true) },
-                                onClearOuterwear = {
-                                    if (selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) != null) {
-                                        viewModel.clearSlot(LayeredOutfitState.SLOT_OUTERWEAR)
-                                        toastMessage = "已脱掉外套"
-                                    }
-                                },
-                                onSelectGarment = { g ->
-                                    val wearing = viewModel.selectGarment(g)
-                                    if (!wearing) toastMessage = "已脱掉外套"
-                                    scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = g.slot)
-                                },
-                                onClickSummary = { showWornDetailsDialog = true },
-                                onPickRandomLook = { pickRandomLook() }
-                            )
-                        }
-
-                        StudioPanelMode.AI_STYLIST -> {
-                            TryOnAiStylistDrawer(
-                                sceneText = sceneText,
-                                preferenceText = preferenceText,
-                                recommending = recommending,
-                                recommendation = recommendation,
-                                recommendationError = recommendationError,
-                                isDarkStage = isDarkStage,
-                                chromeInk = chromeInk,
-                                chromeMuted = chromeMuted,
-                                chromeBorder = chromeBorder,
-                                accentColor = accentColor,
-                                canBookmark = isOutfitSynced,
-                                onSceneChange = { viewModel.updateSceneText(it) },
-                                onPreferenceChange = { viewModel.updatePreferenceText(it) },
-                                onBackToLayers = { viewModel.updatePanelMode(StudioPanelMode.LAYERS) },
-                                onCollapse = { viewModel.updatePanelCollapsed(true) },
-                                onTriggerRecommend = { triggerAiRecommend() },
-                                onSaveLook = { saveCurrentLookToLookbook() }
-                            )
-                        }
+                    res.onSuccess { gen ->
+                        viewModel.updateFitEvaluationSummary("已生成人台 ${gen.personId}，正在载入并重适配…")
+                        toastMessage = "专属人台生成成功：${gen.personId}"
+                        // V2.1：自动下载 gen.assetUrl 并切换 Filament 人台，随后重适配已有衣物
+                        scheduleAdaptivePipeline(
+                            targetBodyId = gen.personId,
+                            explicitBodyUrl = gen.assetUrl
+                        )
+                    }.onFailure { err ->
+                        toastMessage = "生成失败：${err.message ?: "请检查服务端状态"}"
                     }
                 }
             }
+        )
+
+        when (panelMode) {
+            StudioPanelMode.LAYERS -> {
+                TryOnLayersDrawer(
+                    assets = assets,
+                    multiSlot = multiSlot,
+                    availableSlots = availableSlots,
+                    activeSlot = activeSlot,
+                    selection = selection,
+                    customThumbMap = customThumbMap,
+                    customMetaMap = customMetaMap,
+                    loadingAssetId = stageSnapshot.loadingAssetIdBySlot[activeSlot],
+                    isDarkStage = isDarkStage,
+                    chromeInk = chromeInk,
+                    chromeMuted = chromeMuted,
+                    chromeBorder = chromeBorder,
+                    accentColor = accentColor,
+                    accentSoftBg = accentSoftBg,
+                    summaryText = toastMessage ?: if (isOuterCoveringInner) {
+                        "$lookSummaryText · 外套遮住部分内搭"
+                    } else {
+                        lookSummaryText
+                    },
+                    onSelectSlot = { viewModel.selectActiveSlot(it) },
+                    onOpenAiMode = { viewModel.updatePanelMode(StudioPanelMode.AI_STYLIST) },
+                    onCollapse = { if (allowCollapse) viewModel.updatePanelCollapsed(true) },
+                    onClearOuterwear = {
+                        if (selection.idFor(LayeredOutfitState.SLOT_OUTERWEAR) != null) {
+                            viewModel.clearSlot(LayeredOutfitState.SLOT_OUTERWEAR)
+                            toastMessage = "已脱掉外套"
+                        }
+                    },
+                    onSelectGarment = { g ->
+                        val wearing = viewModel.selectGarment(g)
+                        if (!wearing) toastMessage = "已脱掉外套"
+                        scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = g.slot)
+                    },
+                    onClickSummary = { showWornDetailsDialog = true },
+                    onPickRandomLook = { pickRandomLook() }
+                )
+            }
+
+            StudioPanelMode.AI_STYLIST -> {
+                TryOnAiStylistDrawer(
+                    sceneText = sceneText,
+                    preferenceText = preferenceText,
+                    recommending = recommending,
+                    recommendation = recommendation,
+                    recommendationError = recommendationError,
+                    isDarkStage = isDarkStage,
+                    chromeInk = chromeInk,
+                    chromeMuted = chromeMuted,
+                    chromeBorder = chromeBorder,
+                    accentColor = accentColor,
+                    canBookmark = isOutfitSynced,
+                    onSceneChange = { viewModel.updateSceneText(it) },
+                    onPreferenceChange = { viewModel.updatePreferenceText(it) },
+                    onBackToLayers = { viewModel.updatePanelMode(StudioPanelMode.LAYERS) },
+                    onCollapse = { if (allowCollapse) viewModel.updatePanelCollapsed(true) },
+                    onTriggerRecommend = { triggerAiRecommend() },
+                    onSaveLook = { saveCurrentLookToLookbook() }
+                )
+            }
+        }
+    }
+
+    if (layoutMetrics.useDualPane) {
+        // M3 Adaptive 宽屏（平板/折叠屏/横屏演示）：左 3D 试衣舞台 + 右 70% 液态玻璃常驻搭配工作面板
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(0.58f)
+                    .fillMaxHeight()
+            ) {
+                FilamentTryOnStage(
+                    assets = assets,
+                    selection = selection,
+                    sceneRetry = sceneRetry,
+                    autoRotateEnabled = autoRotateEnabled,
+                    isDarkStage = isDarkStage,
+                    modifier = Modifier.fillMaxSize(),
+                    personPathOverride = viewModel.activeBodyLocalPathOverride,
+                    slotPathOverrides = viewModel.slotPathOverrides,
+                    extraGarmentOptions = extraGarmentOptions,
+                    adaptationGeneration = viewModel.adaptationGeneration,
+                    onLayerRenderConfirmed = { slotKey, path, gen ->
+                        val confirmedEvent = viewModel.confirmTryOnEventRendered(slotKey, path, gen)
+                        if (confirmedEvent != null) {
+                            barScope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        buildApi().recordProductTryOn(confirmedEvent.productId, confirmedEvent.eventId)
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                viewModel.markTryOnEventResult(confirmedEvent, ok)
+                            }
+                        }
+                    },
+                    onRetry = { sceneRetry++ },
+                    onBack = onBack,
+                    onSceneReady = onSceneReady,
+                    onSceneBroken = onSceneBroken,
+                    onSnapshotChanged = { stageSnapshot = it },
+                    onRollbackSlot = { slotKey, _, prevGarment, msg ->
+                        viewModel.rollbackSlotSelection(prevGarment, slotKey, msg)
+                    },
+                    onBindResetView = { resetViewAction = it }
+                )
+
+                TryOnTopBar(
+                    chromeInk = chromeInk,
+                    isDarkStage = isDarkStage,
+                    lightPreset = lightPreset,
+                    justBookmarked = justBookmarked,
+                    canBookmark = isOutfitSynced,
+                    autoRotateEnabled = autoRotateEnabled,
+                    syncing = syncing,
+                    personDisplayName = assets.personDisplayName,
+                    onBack = onBack,
+                    onCycleLightPreset = onCycleLightPreset,
+                    onBookmark = { saveCurrentLookToLookbook() },
+                    onResetView = {
+                        resetViewAction()
+                        toastMessage = "已回正视角"
+                    },
+                    onToggleAutoRotate = {
+                        val enabled = viewModel.toggleAutoRotate()
+                        toastMessage = if (enabled) "已开启缓慢旋转" else "已暂停自动旋转"
+                    },
+                    onOpenPersonPicker = onOpenPersonPicker,
+                    onSyncRemote = onSyncRemote,
+                    onOpenServerSettings = onOpenServerSettings,
+                    onResetOutfit = { viewModel.resetOutfit(garments) }
+                )
+            }
+
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(OotdRadius.Large),
+                darkSurface = isDarkStage,
+                elevation = 14.dp,
+                modifier = Modifier
+                    .weight(0.42f)
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(OotdSpacing.Space150)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(OotdSpacing.Space200)
+                ) {
+                    TryOnDrawerPanelBody(allowCollapse = false)
+                }
+            }
+        }
+    } else {
+        // 手机竖屏：3D 试衣主舞台 + 顶栏 70% 液态玻璃浮钮 + 底部 70% 液态玻璃可折叠控制坞
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                FilamentTryOnStage(
+                    assets = assets,
+                    selection = selection,
+                    sceneRetry = sceneRetry,
+                    autoRotateEnabled = autoRotateEnabled,
+                    isDarkStage = isDarkStage,
+                    modifier = Modifier.weight(1f),
+                    personPathOverride = viewModel.activeBodyLocalPathOverride,
+                    slotPathOverrides = viewModel.slotPathOverrides,
+                    extraGarmentOptions = extraGarmentOptions,
+                    adaptationGeneration = viewModel.adaptationGeneration,
+                    onLayerRenderConfirmed = { slotKey, path, gen ->
+                        val confirmedEvent = viewModel.confirmTryOnEventRendered(slotKey, path, gen)
+                        if (confirmedEvent != null) {
+                            barScope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        buildApi().recordProductTryOn(confirmedEvent.productId, confirmedEvent.eventId)
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                viewModel.markTryOnEventResult(confirmedEvent, ok)
+                            }
+                        }
+                    },
+                    onRetry = { sceneRetry++ },
+                    onBack = onBack,
+                    onSceneReady = onSceneReady,
+                    onSceneBroken = onSceneBroken,
+                    onSnapshotChanged = { stageSnapshot = it },
+                    onRollbackSlot = { slotKey, _, prevGarment, msg ->
+                        viewModel.rollbackSlotSelection(prevGarment, slotKey, msg)
+                    },
+                    onBindResetView = { resetViewAction = it }
+                )
+
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(topStart = OotdRadius.Large, topEnd = OotdRadius.Large),
+                    darkSurface = isDarkStage,
+                    elevation = 16.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150)
+                    ) {
+                        TryOnDrawerPanelBody(allowCollapse = true)
+                    }
+                }
+            }
+
+            // 顶栏浮于 3D 舞台之上，让 70% 液态玻璃展现真实通透层次
+            TryOnTopBar(
+                chromeInk = chromeInk,
+                isDarkStage = isDarkStage,
+                lightPreset = lightPreset,
+                justBookmarked = justBookmarked,
+                canBookmark = isOutfitSynced,
+                autoRotateEnabled = autoRotateEnabled,
+                syncing = syncing,
+                personDisplayName = assets.personDisplayName,
+                onBack = onBack,
+                onCycleLightPreset = onCycleLightPreset,
+                onBookmark = { saveCurrentLookToLookbook() },
+                onResetView = {
+                    resetViewAction()
+                    toastMessage = "已回正视角"
+                },
+                onToggleAutoRotate = {
+                    val enabled = viewModel.toggleAutoRotate()
+                    toastMessage = if (enabled) "已开启缓慢旋转" else "已暂停自动旋转"
+                },
+                onOpenPersonPicker = onOpenPersonPicker,
+                onSyncRemote = onSyncRemote,
+                onOpenServerSettings = onOpenServerSettings,
+                onResetOutfit = { viewModel.resetOutfit(garments) }
+            )
         }
     }
 
@@ -1250,49 +1361,47 @@ private fun TryOnTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .height(50.dp),
+            .padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onBack)
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LiquidGlassPillButton(
+            onClick = onBack,
+            darkSurface = isDarkStage,
+            minHeight = OotdTouchTarget.CompactButton,
+            elevation = 8.dp,
+            contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+            accessibilityLabel = "返回上一页"
         ) {
             Text(
                 text = "‹",
                 color = chromeInk,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Normal
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium
             )
-            Spacer(Modifier.width(4.dp))
             Text(
                 text = "试衣间",
                 color = chromeInk,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space100)
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onCycleLightPreset)
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            LiquidGlassPillButton(
+                onClick = onCycleLightPreset,
+                darkSurface = isDarkStage,
+                minHeight = OotdTouchTarget.CompactButton,
+                elevation = 8.dp,
+                contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                accessibilityLabel = "切换影棚光影：${lightPreset.shortLabel}"
             ) {
                 OotdSunIcon(tint = chromeInk, modifier = Modifier.size(18.dp))
                 if (!compactTopLabels) {
-                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = lightPreset.shortLabel,
                         color = chromeInk,
@@ -1302,14 +1411,13 @@ private fun TryOnTopBar(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .alpha(if (canBookmark) 1f else 0.45f)
-                    .clickable(enabled = canBookmark, onClick = onBookmark)
-                    .semantics { contentDescription = if (canBookmark) "收藏当前造型" else "造型加载中" },
-                contentAlignment = Alignment.Center
+            LiquidGlassCircleButton(
+                onClick = onBookmark,
+                enabled = canBookmark,
+                darkSurface = isDarkStage,
+                size = OotdTouchTarget.CompactButton,
+                elevation = 8.dp,
+                accessibilityLabel = if (canBookmark) "收藏当前造型" else "造型加载中"
             ) {
                 OotdBookmarkIcon(
                     tint = chromeInk,
@@ -1319,13 +1427,12 @@ private fun TryOnTopBar(
             }
 
             Box {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable { menuExpanded = true }
-                        .semantics { contentDescription = "更多试衣间操作" },
-                    contentAlignment = Alignment.Center
+                LiquidGlassCircleButton(
+                    onClick = { menuExpanded = true },
+                    darkSurface = isDarkStage,
+                    size = OotdTouchTarget.CompactButton,
+                    elevation = 8.dp,
+                    accessibilityLabel = "更多试衣间操作"
                 ) {
                     Text("⋯", color = chromeInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }

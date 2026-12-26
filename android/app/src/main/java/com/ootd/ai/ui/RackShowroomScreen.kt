@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -98,6 +99,14 @@ import com.ootd.ai.data.RackBitmapLoader
 import com.ootd.ai.data.RackColorwaySpec
 import com.ootd.ai.data.RackGarmentSpec
 import com.ootd.ai.data.RackShowroomCatalog
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.components.LiquidGlassPillButton
+import com.ootd.ai.ui.components.LiquidGlassSurface
+import com.ootd.ai.ui.components.LiquidGlassTone
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -292,19 +301,24 @@ fun RackShowroomScreen(
                 .padding(bottom = 28.dp)
                 .navigationBarsPadding()
         ) {
-            // 1. 顶部画廊栏（Overview 可见，Focus 自动淡出）
+            // 1. 顶部画廊栏（Overview 可见，Focus 自动淡出；操作按钮采用 70% 液态玻璃）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150)
                     .alpha(headerAlpha),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(
+                LiquidGlassPillButton(
+                    onClick = onBack,
                     enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                    onClick = onBack
+                    darkSurface = false,
+                    minHeight = OotdTouchTarget.CompactButton,
+                    elevation = 6.dp,
+                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                    accessibilityLabel = "返回上一页"
                 ) {
                     Text(
                         text = "← 返回",
@@ -352,9 +366,15 @@ fun RackShowroomScreen(
                     )
                 }
 
-                TextButton(
+                LiquidGlassPillButton(
+                    onClick = { showUpload2dDialog = true },
                     enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                    onClick = { showUpload2dDialog = true }
+                    tone = LiquidGlassTone.SKY_TINT,
+                    darkSurface = false,
+                    minHeight = OotdTouchTarget.CompactButton,
+                    elevation = 6.dp,
+                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                    accessibilityLabel = "上传 2D 衣物图挂上衣架"
                 ) {
                     Text(
                         text = "+ 2D 挂衣",
@@ -366,14 +386,19 @@ fun RackShowroomScreen(
                 }
             }
 
-            // 2. Focus 模式右上角极简「关闭 ×」按钮
+            // 2. Focus 模式右上角极简 70% 液态玻璃「关闭 ×」按钮
             if (closeAlpha > 0.01f) {
-                TextButton(
+                LiquidGlassPillButton(
                     onClick = { mode = NativeRackMode.RACK_OVERVIEW },
+                    darkSurface = false,
+                    minHeight = OotdTouchTarget.CompactButton,
+                    elevation = 8.dp,
+                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100),
+                    accessibilityLabel = "退出单品聚焦模式",
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(top = 10.dp, end = 12.dp)
+                        .padding(top = OotdSpacing.Space150, end = OotdSpacing.Space200)
                         .alpha(closeAlpha)
                 ) {
                     Text(
@@ -496,57 +521,56 @@ fun RackShowroomScreen(
                     }
                 }
 
-                // Overview 底部操作按钮与引导提示
+                // Overview 底部 70% 液态玻璃操作按钮与引导提示
                 if (mode == NativeRackMode.RACK_OVERVIEW) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 18.dp, start = 20.dp, end = 20.dp),
+                            .padding(bottom = OotdSpacing.Space250, start = OotdSpacing.Space250, end = OotdSpacing.Space250),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xCCF4F3EF),
-                                border = BorderStroke(1.dp, RackInk.copy(alpha = 0.30f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        val idx = expandedIndex ?: focusedIndex
-                                        focusedIndex = idx
-                                        val cwIdx = currentColorIndex(items[idx])
-                                        wipeBaseColorIdx = cwIdx
-                                        wipeIncomingColorIdx = null
-                                        mode = NativeRackMode.PDP_VIEW
-                                    }
+                        Row(horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)) {
+                            LiquidGlassPillButton(
+                                onClick = {
+                                    val idx = expandedIndex ?: focusedIndex
+                                    focusedIndex = idx
+                                    val cwIdx = currentColorIndex(items[idx])
+                                    wipeBaseColorIdx = cwIdx
+                                    wipeIncomingColorIdx = null
+                                    mode = NativeRackMode.PDP_VIEW
+                                },
+                                tone = LiquidGlassTone.FROSTED,
+                                darkSurface = false,
+                                minHeight = OotdTouchTarget.Min,
+                                elevation = 8.dp,
+                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
                             ) {
                                 Text(
                                     text = "查看详情与尺码",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 1.sp,
-                                    color = RackInk,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                    color = RackInk
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = RackInk,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        val idx = expandedIndex ?: focusedIndex
-                                        onTryOnGarment(items[idx].linkedAssetId)
-                                    }
+                            LiquidGlassPillButton(
+                                onClick = {
+                                    val idx = expandedIndex ?: focusedIndex
+                                    onTryOnGarment(items[idx].linkedAssetId)
+                                },
+                                tone = LiquidGlassTone.OBSIDIAN_CTA,
+                                darkSurface = false,
+                                minHeight = OotdTouchTarget.Min,
+                                elevation = 10.dp,
+                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
                             ) {
                                 Text(
                                     text = "3D 上身试穿 ↗",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 1.sp,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                    color = Color.White
                                 )
                             }
                         }
@@ -606,37 +630,31 @@ fun RackShowroomScreen(
                         }
                     }
 
-                    // 左右极简圆形轮播箭头按钮
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xCCF4F3EF),
-                        border = BorderStroke(1.dp, RackInk.copy(alpha = 0.25f)),
+                    // 左右极简 70% 液态玻璃圆形轮播箭头按钮（48dp 标准无障碍热区）
+                    LiquidGlassCircleButton(
+                        onClick = { stepCarousel(-1) },
+                        accessibilityLabel = "切换上一件成衣",
+                        darkSurface = false,
+                        size = OotdTouchTarget.Min,
+                        elevation = 8.dp,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 12.dp)
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .clickable { stepCarousel(-1) }
+                            .padding(start = OotdSpacing.Space150)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("←", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = RackInk)
-                        }
+                        Text("←", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = RackInk)
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xCCF4F3EF),
-                        border = BorderStroke(1.dp, RackInk.copy(alpha = 0.25f)),
+                    LiquidGlassCircleButton(
+                        onClick = { stepCarousel(1) },
+                        accessibilityLabel = "切换下一件成衣",
+                        darkSurface = false,
+                        size = OotdTouchTarget.Min,
+                        elevation = 8.dp,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 12.dp)
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .clickable { stepCarousel(1) }
+                            .padding(end = OotdSpacing.Space150)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("→", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = RackInk)
-                        }
+                        Text("→", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = RackInk)
                     }
 
                     // 中央 3D 翻面单品展示 + 底部错峰控件
@@ -704,96 +722,63 @@ fun RackShowroomScreen(
                             onSelectBack = { isBackFace = it }
                         )
 
-                        // SEE AVAILABILITY & 3D TRY-ON 操作链接
+                        // SEE AVAILABILITY & 3D TRY-ON 70% 液态玻璃操作胶囊
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "查看详情 ↗",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                color = RackInk,
-                                modifier = Modifier
-                                    .clickable { mode = NativeRackMode.PDP_VIEW }
-                                    .padding(vertical = 4.dp)
-                            )
-                            Text(
-                                text = "3D 上身试穿 ↗",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                color = RackIndigoInk,
-                                modifier = Modifier
-                                    .clickable { onTryOnGarment(item.linkedAssetId) }
-                                    .padding(vertical = 4.dp)
-                            )
+                            LiquidGlassPillButton(
+                                onClick = { mode = NativeRackMode.PDP_VIEW },
+                                tone = LiquidGlassTone.FROSTED,
+                                darkSurface = false,
+                                minHeight = OotdTouchTarget.CompactButton,
+                                elevation = 6.dp,
+                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
+                            ) {
+                                Text(
+                                    text = "查看详情 ↗",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    color = RackInk
+                                )
+                            }
+                            LiquidGlassPillButton(
+                                onClick = { onTryOnGarment(item.linkedAssetId) },
+                                tone = LiquidGlassTone.OBSIDIAN_CTA,
+                                darkSurface = false,
+                                minHeight = OotdTouchTarget.CompactButton,
+                                elevation = 8.dp,
+                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
+                            ) {
+                                Text(
+                                    text = "3D 上身试穿 ↗",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
             }
 
             // ================================================================
-            // 5. PDP_VIEW 50/50 高对比分屏单品详情页（纯黑 #0A0A0A + 暖白 #F4F4F2）
+            // 5. PDP_VIEW 50/50 高对比分屏单品详情页（M3 自适应：宽屏左右 55/45 分屏，手机上下分屏）
             // ================================================================
             if (isPdp) {
+                val layoutMetrics = LocalOotdLayoutMetrics.current
                 val item = currentItem()
                 val activeCwIdx = currentColorIndex(item)
                 val activeCw = item.colorways[activeCwIdx]
                 val baseCw = item.colorways[wipeBaseColorIdx.coerceIn(0, item.colorways.lastIndex)]
                 val incomingCw = wipeIncomingColorIdx?.let { item.colorways.getOrNull(it) }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF0A0A0A))
-                ) {
-                    // 极简哑黑顶栏
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(onClick = { mode = NativeRackMode.ITEM_FOCUS }) {
-                            Text("← 返回衣架", color = Color(0xFFF4F4F2), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Image(
-                                painter = painterResource(id = R.drawable.mascot_bunny),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp).clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                            Surface(color = RackSkyAccent, shape = RoundedCornerShape(3.dp)) {
-                                Text(
-                                    text = "OOTD",
-                                    color = RackIndigoInk,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 1.6.sp,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "清单 ($bagCount)",
-                            color = Color(0xFFF4F4F2),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
-                    }
-
-                    // 上半部分（深黑 #0A0A0A 戏剧化单品大图 + 正反面切换）
+                @Composable
+                fun PdpHeroPane(paneModifier: Modifier) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.47f)
-                            .background(Color(0xFF0A0A0A)),
+                        modifier = paneModifier.background(Color(0xFF0A0A0A)),
                         contentAlignment = Alignment.Center
                     ) {
                         FeatheredColorWipeGarment(
@@ -803,43 +788,47 @@ fun RackShowroomScreen(
                             showBack = isBackFace,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 28.dp, vertical = 12.dp)
+                                .padding(horizontal = OotdSpacing.Space300, vertical = OotdSpacing.Space150)
                         )
-                        Row(
+                        LiquidGlassSurface(
+                            shape = RoundedCornerShape(OotdRadius.Pill),
+                            darkSurface = true,
+                            elevation = 8.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
+                                .padding(bottom = OotdSpacing.Space150)
                         ) {
-                            listOf("正面" to false, "背面" to true).forEach { (lbl, backFlag) ->
-                                val active = isBackFace == backFlag
-                                Box(
-                                    modifier = Modifier
-                                        .background(if (active) Color(0xFFF4F4F2) else Color.Transparent)
-                                        .clickable { isBackFace = backFlag }
-                                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = lbl,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) Color(0xFF0A0A0A) else Color.White.copy(alpha = 0.7f)
-                                    )
+                            Row {
+                                listOf("正面" to false, "背面" to true).forEach { (lbl, backFlag) ->
+                                    val active = isBackFace == backFlag
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(OotdRadius.Pill))
+                                            .background(if (active) Color(0xFFF4F4F2) else Color.Transparent)
+                                            .clickable { isBackFace = backFlag }
+                                            .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space075)
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) Color(0xFF0A0A0A) else Color.White.copy(alpha = 0.8f)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    // 下半部分（干净暖白 #F4F4F2 规格、配色、尺码、加购与 3D 试穿）
+                @Composable
+                fun PdpSpecPane(paneModifier: Modifier) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.53f)
+                        modifier = paneModifier
                             .background(Color(0xFFF4F4F2))
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                            .padding(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space250),
+                        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -858,11 +847,11 @@ fun RackShowroomScreen(
                         HorizontalDivider(color = RackInk.copy(alpha = 0.12f))
 
                         // COLOUR 矩形按钮组
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space100)) {
                             Text("COLOUR — ${activeCw.name}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = RackInkMuted)
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space100)
                             ) {
                                 item.colorways.forEachIndexed { idx, cw ->
                                     val sel = idx == activeCwIdx
@@ -898,18 +887,18 @@ fun RackShowroomScreen(
                         // SIZE 网格 + 数量步进器
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150),
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space100)) {
                                 Text("SIZE", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = RackInkMuted)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space075)) {
                                     item.sizes.forEach { sz ->
                                         val sel = sz == selectedSize
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(36.dp)
+                                                .height(40.dp)
                                                 .background(if (sel) Color(0xFF0A0A0A) else Color.Transparent)
                                                 .border(1.dp, if (sel) Color(0xFF0A0A0A) else RackInk.copy(alpha = 0.28f))
                                                 .clickable { selectedSize = sz },
@@ -922,15 +911,15 @@ fun RackShowroomScreen(
                             }
                             Row(
                                 modifier = Modifier
-                                    .height(36.dp)
+                                    .height(40.dp)
                                     .border(1.dp, RackInk.copy(alpha = 0.28f)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(Modifier.size(32.dp).clickable { quantity = (quantity - 1).coerceAtLeast(1) }, contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(36.dp).clickable { quantity = (quantity - 1).coerceAtLeast(1) }, contentAlignment = Alignment.Center) {
                                     Text("−", fontWeight = FontWeight.Bold, color = RackInk)
                                 }
                                 Text("$quantity", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = RackInk, modifier = Modifier.padding(horizontal = 8.dp))
-                                Box(Modifier.size(32.dp).clickable { quantity = (quantity + 1).coerceAtMost(9) }, contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(36.dp).clickable { quantity = (quantity + 1).coerceAtMost(9) }, contentAlignment = Alignment.Center) {
                                     Text("+", fontWeight = FontWeight.Bold, color = RackInk)
                                 }
                             }
@@ -952,7 +941,7 @@ fun RackShowroomScreen(
                                 containerColor = if (addedFeedback) RackSkyAccent else Color(0xFF0A0A0A),
                                 contentColor = if (addedFeedback) RackIndigoInk else Color.White
                             ),
-                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
                             Text(
                                 text = if (addedFeedback) "已加入心愿清单 ($quantity) ✓" else "加入穿搭清单 · ADD TO BAG",
@@ -966,7 +955,7 @@ fun RackShowroomScreen(
                             onClick = { onTryOnGarment(item.linkedAssetId) },
                             shape = RoundedCornerShape(2.dp),
                             border = BorderStroke(1.dp, RackInk.copy(alpha = 0.36f)),
-                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
                             Text(
                                 text = "进入 3D 试衣间上身试穿 ↗",
@@ -983,6 +972,67 @@ fun RackShowroomScreen(
                                 Text("•  $d", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF343840))
                             }
                         }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0A0A0A))
+                ) {
+                    // 极简哑黑顶栏（返回按钮采用暗色 70% 液态玻璃）
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        LiquidGlassPillButton(
+                            onClick = { mode = NativeRackMode.ITEM_FOCUS },
+                            darkSurface = true,
+                            minHeight = OotdTouchTarget.CompactButton,
+                            elevation = 6.dp,
+                            contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space075)
+                        ) {
+                            Text("← 返回衣架", color = Color(0xFFF4F4F2), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.mascot_bunny),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp).clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                            Surface(color = RackSkyAccent, shape = RoundedCornerShape(3.dp)) {
+                                Text(
+                                    text = "OOTD",
+                                    color = RackIndigoInk,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.6.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "清单 ($bagCount)",
+                            color = Color(0xFFF4F4F2),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+
+                    if (layoutMetrics.useDualPane) {
+                        Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            PdpHeroPane(Modifier.weight(0.55f).fillMaxHeight())
+                            PdpSpecPane(Modifier.weight(0.45f).fillMaxHeight())
+                        }
+                    } else {
+                        PdpHeroPane(Modifier.fillMaxWidth().weight(0.47f))
+                        PdpSpecPane(Modifier.fillMaxWidth().weight(0.53f))
                     }
                 }
             }
@@ -1368,63 +1418,68 @@ private fun FrontBackSegmentedPill(
     onSelectBack: (Boolean) -> Unit
 ) {
     val thumbOffset by animateDpAsState(
-        targetValue = if (isBack) 80.dp else 0.dp,
+        targetValue = if (isBack) 86.dp else 0.dp,
         animationSpec = tween(320, easing = RackEditorialEase),
         label = "fbThumb"
     )
-    Box(
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(OotdRadius.Pill),
+        darkSurface = false,
+        elevation = 8.dp,
         modifier = Modifier
-            .width(166.dp)
-            .height(34.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.55f))
-            .border(1.dp, RackInk.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
-            .padding(3.dp)
+            .width(178.dp)
+            .height(40.dp)
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
-                .width(80.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(999.dp))
-                .background(RackInk)
-        )
-        Row(modifier = Modifier.fillMaxSize()) {
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .offset { IntOffset(thumbOffset.roundToPx(), 0) }
+                    .width(86.dp)
                     .fillMaxHeight()
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) { onSelectBack(false) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "FRONT",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    color = if (!isBack) Color.White else RackInk
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) { onSelectBack(true) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "BACK",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    color = if (isBack) Color.White else RackInk
-                )
+                    .clip(RoundedCornerShape(OotdRadius.Pill))
+                    .background(RackInk)
+            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        ) { onSelectBack(false) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "FRONT",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp,
+                        color = if (!isBack) Color.White else RackInk
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        ) { onSelectBack(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "BACK",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp,
+                        color = if (isBack) Color.White else RackInk
+                    )
+                }
             }
         }
     }

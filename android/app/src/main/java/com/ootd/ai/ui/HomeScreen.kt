@@ -60,12 +60,17 @@ import androidx.compose.ui.unit.sp
 import com.ootd.ai.R
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.GarmentOption
+import androidx.compose.foundation.layout.PaddingValues
 import com.ootd.ai.ui.components.GarmentThumbnailWell
+import com.ootd.ai.ui.components.LiquidGlassPillButton
+import com.ootd.ai.ui.components.LiquidGlassSurface
+import com.ootd.ai.ui.components.LiquidGlassTone
 import com.ootd.ai.ui.components.OotdChevronIcon
 import com.ootd.ai.ui.components.OotdGuideBookIcon
 import com.ootd.ai.ui.components.OotdScanIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
 import com.ootd.ai.ui.theme.AndroidTheme
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAlabaster
 import com.ootd.ai.ui.theme.OotdHairline
@@ -74,7 +79,10 @@ import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdSpacing
 import com.ootd.ai.ui.theme.OotdStudioColors
+import com.ootd.ai.ui.theme.OotdTouchTarget
 
 /**
  * 「衣序」灵感首页：
@@ -124,24 +132,25 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        val layoutMetrics = LocalOotdLayoutMetrics.current
         val fontScale = LocalDensity.current.fontScale
         val isCompactWidth = maxWidth < 340.dp
         val isLargeFont = fontScale >= 1.45f
         val stackedLayout = isCompactWidth || isLargeFont
-        val horizontalPad = if (isCompactWidth) 16.dp else 20.dp
+        val horizontalPad = layoutMetrics.screenMargin
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(bottom = 24.dp)
+                .padding(bottom = OotdSpacing.Space300)
         ) {
             // 1. 画廊页头（56–60 dp）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 58.dp)
-                    .padding(horizontal = horizontalPad, vertical = 6.dp),
+                    .padding(horizontal = horizontalPad, vertical = OotdSpacing.Space075),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -158,7 +167,7 @@ fun HomeScreen(
                             .border(0.8.dp, OotdHairlineStrong, CircleShape),
                         contentScale = ContentScale.Crop
                     )
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(OotdSpacing.Space100))
                     Text(
                         text = "衣序",
                         style = MaterialTheme.typography.headlineLarge,
@@ -166,7 +175,7 @@ fun HomeScreen(
                         maxLines = 1
                     )
                     if (!isCompactWidth && fontScale < 1.35f) {
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(OotdSpacing.Space150))
                         Text(
                             text = "OOTD ATELIER",
                             style = MaterialTheme.typography.labelMedium,
@@ -178,16 +187,15 @@ fun HomeScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onEnterCaptureGuide)
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                LiquidGlassPillButton(
+                    onClick = onEnterCaptureGuide,
+                    tone = LiquidGlassTone.FROSTED,
+                    minHeight = OotdTouchTarget.Min,
+                    elevation = 6.dp,
+                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                    accessibilityLabel = "打开 3D 采集引导"
                 ) {
                     OotdScanIcon(tint = OotdInk, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "3D 采集",
                         style = MaterialTheme.typography.labelLarge,
@@ -284,33 +292,33 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(OotdSpacing.Space200))
 
-            // 2.5 On-the-Rack 数字衣架展厅入口卡（实拍挂衣 · 手势拨开 · 3D 翻面 · 羽化换色）
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = OotdPaper,
-                border = BorderStroke(1.dp, OotdHairlineStrong),
+            // 2.5 On-the-Rack 数字衣架展厅入口卡（70% 晴川蓝液态玻璃特色卡）
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(OotdRadius.Medium),
+                tone = LiquidGlassTone.SKY_TINT,
+                elevation = 8.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(OotdRadius.Medium))
                     .clickable(onClick = onOpenRackShowroom)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150),
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(OotdRadius.Small),
                             color = Color(0xFFEAF5FD),
                             border = BorderStroke(1.dp, Color(0xFF8CCCF4).copy(alpha = 0.7f)),
                             modifier = Modifier.size(42.dp)
@@ -324,10 +332,10 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space025)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space075)
                             ) {
                                 Text(
                                     text = "数字衣架展厅",
@@ -358,12 +366,19 @@ fun HomeScreen(
                             )
                         }
                     }
-                    Text(
-                        text = "进入 ›",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OotdAccentIndigo
-                    )
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(OotdRadius.Pill),
+                        tone = LiquidGlassTone.FROSTED,
+                        elevation = 3.dp
+                    ) {
+                        Text(
+                            text = "进入 ›",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OotdAccentIndigo,
+                            modifier = Modifier.padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space075)
+                        )
+                    }
                 }
             }
 
@@ -430,11 +445,12 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    val rows = occasions.chunked(2)
+                    val cols = if (layoutMetrics.wardrobeColumns >= 4) 4 else 2
+                    val rows = occasions.chunked(cols)
                     rows.forEachIndexed { rowIdx, pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
                         ) {
                             pair.forEach { occ ->
                                 OccasionMinimalRow(
@@ -454,7 +470,7 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            if (pair.size == 1) {
+                            repeat(cols - pair.size) {
                                 Spacer(Modifier.weight(1f))
                             }
                         }
@@ -687,16 +703,18 @@ private fun HeroTextAndAction(
 
         Spacer(Modifier.height(4.dp))
 
-        // 主按钮外观（语义与整块封面合并，防止 TalkBack 重复朗读）
-        Surface(
-            color = OotdInk,
-            shape = RoundedCornerShape(11.dp),
+        // 主按钮外观（70% 深曜石液态玻璃胶囊；语义与整块封面合并，防止 TalkBack 重复朗读）
+        LiquidGlassSurface(
+            tone = LiquidGlassTone.OBSIDIAN_CTA,
+            shape = RoundedCornerShape(OotdRadius.Pill),
+            elevation = 10.dp,
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = OotdTouchTarget.Min)
                 .clearAndSetSemantics { }
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
+                modifier = Modifier.padding(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -706,7 +724,7 @@ private fun HeroTextAndAction(
                     color = Color.White,
                     maxLines = 1
                 )
-                Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(OotdSpacing.Space100))
                 Text(
                     text = "→",
                     color = Color.White,

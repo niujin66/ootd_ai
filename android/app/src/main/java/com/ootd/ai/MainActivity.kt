@@ -22,21 +22,30 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,17 +96,23 @@ import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
 import com.ootd.ai.ui.WardrobeScreen
+import com.ootd.ai.ui.components.LiquidGlassSurface
+import com.ootd.ai.ui.components.LiquidGlassTone
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.OotdCompassIcon
 import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.components.OotdPersonIcon
 import com.ootd.ai.ui.components.OotdShopBagIcon
 import com.ootd.ai.ui.theme.AndroidTheme
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdChampagneSoft
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -567,329 +582,417 @@ private fun OotdAppContent(
         )
 
         is AppRoute.MainShell -> {
-            val navCs = androidx.compose.material3.MaterialTheme.colorScheme
-            Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            bottomBar = {
-                Column {
-                    HorizontalDivider(
-                        thickness = if (appSettings.effectiveHighContrast) 2.dp else 1.dp,
-                        color = navCs.outline
-                    )
-                    NavigationBar(
-                        containerColor = navCs.surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = tab == currentTab
-                            val activeColor = if (appSettings.effectiveHighContrast || appSettings.effectiveDarkTheme) navCs.primary else OotdAccentIndigo
-                            val idleColor = navCs.onSurfaceVariant
-                            val iconColor by animateColorAsState(
-                                targetValue = if (selected) activeColor else idleColor,
-                                animationSpec = tween(220, easing = OotdSilkyEasing),
-                                label = "navIconColor"
-                            )
-                            val indicatorWidth by animateDpAsState(
-                                targetValue = if (selected) 24.dp else 0.dp,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-                                label = "navIndicatorWidth"
-                            )
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (selected) 1.08f else 1.0f,
-                                animationSpec = spring(dampingRatio = 0.58f, stiffness = 580f),
-                                label = "navIconScale"
-                            )
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    currentTab = tab
-                                    if (appSettings.blindModeEnabled) {
-                                        blindController.vibrate(HapticCue.SWITCH, appSettings.blindHapticLevel)
-                                        if (appSettings.blindAutoAnnounce) {
-                                            blindController.speak("已切换到${tab.title}页面", flush = true)
-                                        }
-                                    } else if (appSettings.hapticFeedbackEnabled) {
-                                        blindController.vibrate(HapticCue.TAP, "light")
-                                    }
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = activeColor,
-                                    selectedTextColor = activeColor,
-                                    indicatorColor = Color.Transparent,
-                                    unselectedIconColor = idleColor,
-                                    unselectedTextColor = idleColor
-                                ),
-                                icon = {
-                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(indicatorWidth)
-                                                .height(2.5.dp)
-                                                .clip(RoundedCornerShape(99.dp))
-                                                .background(if (selected) activeColor else Color.Transparent)
-                                        )
-                                        Spacer(Modifier.height(5.dp))
-                                        Box(
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                            }
-                                        ) {
-                                            when (tab) {
-                                                MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
-                                                MainTab.STORE -> OotdShopBagIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                                MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
-                                                MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                                MainTab.MINE -> OotdPersonIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                            }
-                                        }
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.title,
-                                        color = iconColor,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                }
-                            )
-                        }
+            val navCs = MaterialTheme.colorScheme
+            val layoutMetrics = LocalOotdLayoutMetrics.current
+            val selectTab: (MainTab) -> Unit = { tab ->
+                currentTab = tab
+                if (appSettings.blindModeEnabled) {
+                    blindController.vibrate(HapticCue.SWITCH, appSettings.blindHapticLevel)
+                    if (appSettings.blindAutoAnnounce) {
+                        blindController.speak("已切换到${tab.title}页面", flush = true)
                     }
+                } else if (appSettings.hapticFeedbackEnabled) {
+                    blindController.vibrate(HapticCue.TAP, "light")
                 }
             }
-        ) { innerPadding ->
+
             fun launchTryOnSafely(config: TryOnLaunchConfig) {
                 if (route is AppRoute.MainShell) {
                     route = AppRoute.TryOn(config)
                 }
             }
 
-            AnimatedContent(
-                targetState = currentTab,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                transitionSpec = {
-                    val forward = targetState.ordinal >= initialState.ordinal
-                    val enterOffset: (Int) -> Int = { if (forward) (it * 0.16f).toInt() else -(it * 0.16f).toInt() }
-                    val exitOffset: (Int) -> Int = { if (forward) -(it * 0.12f).toInt() else (it * 0.12f).toInt() }
-                    ContentTransform(
-                        targetContentEnter = slideInHorizontally(
-                            animationSpec = tween(280, easing = OotdSilkyEasing),
-                            initialOffsetX = enterOffset
-                        ) + fadeIn(tween(230, easing = OotdSilkyEasing)),
-                        initialContentExit = slideOutHorizontally(
-                            animationSpec = tween(220, easing = OotdSilkyEasing),
-                            targetOffsetX = exitOffset
-                        ) + fadeOut(tween(160)),
-                        sizeTransform = null
+            @Composable
+            fun MainTabContent(contentModifier: Modifier) {
+                AnimatedContent(
+                    targetState = currentTab,
+                    modifier = contentModifier,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enterOffset: (Int) -> Int = { if (forward) (it * 0.16f).toInt() else -(it * 0.16f).toInt() }
+                        val exitOffset: (Int) -> Int = { if (forward) -(it * 0.12f).toInt() else (it * 0.12f).toInt() }
+                        ContentTransform(
+                            targetContentEnter = slideInHorizontally(
+                                animationSpec = tween(280, easing = OotdSilkyEasing),
+                                initialOffsetX = enterOffset
+                            ) + fadeIn(tween(230, easing = OotdSilkyEasing)),
+                            initialContentExit = slideOutHorizontally(
+                                animationSpec = tween(220, easing = OotdSilkyEasing),
+                                targetOffsetX = exitOffset
+                            ) + fadeOut(tween(160)),
+                            sizeTransform = null
+                        )
+                    },
+                    label = "MainTabSilkyTransition"
+                ) { tab ->
+                    when (tab) {
+                        MainTab.HOME -> HomeScreen(
+                            onEnterTryOn = { launchTryOnSafely(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
+                            onEnterCaptureGuide = {
+                                if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
+                            },
+                            onOpenRackShowroom = {
+                                if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
+                            },
+                            onOpenBlindAssistant = {
+                                if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
+                            },
+                            blindModeEnabled = appSettings.blindModeEnabled,
+                            onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
+                            onOpenWardrobe = { currentTab = MainTab.WARDROBE },
+                            onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
+                            onRetryLoad = { refreshShellSnapshot(selectedPersonId) },
+                            activeAssets = activeAssets,
+                            customThumbMap = customThumbMap,
+                            customMetaMap = customMetaMap,
+                            assetsLoading = activeAssets == null && syncErr == null,
+                            syncError = syncErr,
+                            savedLookCount = lookbookOutfits.size,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        MainTab.STORE -> StoreScreen(
+                            currentPresetId = selectedPersonId,
+                            onTryOnProduct = { prod ->
+                                // V2.1 P0-09/P0-10：传递完整 StoreGarmentRef（保留商家/来源/尺码表），
+                                // 禁止点击瞬间提前上报试穿事件，统一交由 TryOnScreen 在 Filament 首帧确认后以稳定 event_id 幂等上报。
+                                val ref = com.ootd.ai.data.StoreGarmentRef.fromStoreProduct(prod)
+                                launchTryOnSafely(
+                                    TryOnLaunchConfig(
+                                        initialPersonId = selectedPersonId,
+                                        initialGarmentIds = listOf(prod.assetId),
+                                        openAiTab = false,
+                                        initialStoreGarments = listOf(ref)
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        MainTab.WARDROBE -> WardrobeScreen(
+                            assets = activeAssets,
+                            customThumbMap = customThumbMap,
+                            customMetaMap = customMetaMap,
+                            customPersons = customPersons,
+                            syncing = syncing,
+                            syncMessage = syncMsg,
+                            syncError = syncErr,
+                            onSyncRemote = { syncRemoteFromShell(selectedPersonId) },
+                            onOpenRackShowroom = {
+                                if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
+                            },
+                            selectedPersonId = selectedPersonId,
+                            availablePersons = availablePersons,
+                            onSelectPerson = { selectPerson(it) },
+                            onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) },
+                            onTryGarment = { g ->
+                                route = AppRoute.TryOn(
+                                    TryOnLaunchConfig(
+                                        initialGarmentIds = listOf(g.assetId),
+                                        openAiTab = false,
+                                        initialPersonId = selectedPersonId
+                                    )
+                                )
+                            },
+                            onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
+                            onCreateFromPhoto = { templateId, slot, displayName, chestOnly, photoUri, syncToServer ->
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val base = activeAssets
+                                            ?: throw IllegalStateException("请先等待衣橱基础资产加载完成")
+                                        val matchedTemplate = base.garments.firstOrNull {
+                                            it.assetId == templateId && it.slot == slot
+                                        } ?: base.garments.firstOrNull { it.assetId == templateId }
+                                            ?: throw IllegalStateException("当前衣橱缺少对应 3D 版型模板（$templateId），请切换模板或先同步目录")
+                                        val templatePath = matchedTemplate.path
+                                        val bmp = context.contentResolver.openInputStream(photoUri)?.use {
+                                            BitmapFactory.decodeStream(it)
+                                        } ?: throw IllegalStateException("无法解码选择的衣服照片")
+
+                                        val created = customStore.createGarmentFromPhoto(
+                                            templatePath = templatePath,
+                                            photoBitmap = bmp,
+                                            displayName = displayName,
+                                            slot = slot,
+                                            chestPrintOnly = chestOnly
+                                        )
+                                        bmp.recycle()
+                                        if (syncToServer) {
+                                            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+                                            api.uploadAsset(
+                                                personId = base.personId,
+                                                assetType = "garment",
+                                                displayName = displayName,
+                                                slot = slot,
+                                                tags = listOf("custom"),
+                                                glbBytes = File(created.glbPath).readBytes()
+                                            )
+                                        }
+                                        refreshShellSnapshot()
+                                        GarmentOption(
+                                            assetId = created.assetId,
+                                            label = created.displayName,
+                                            path = created.glbPath,
+                                            slot = created.slot,
+                                            layer = if (created.slot == LayeredOutfitState.SLOT_OUTERWEAR) 2 else 1
+                                        )
+                                    }
+                                }
+                            },
+                            onImportCustomGlb = { assetType, slot, displayName, glbUri, syncToServer ->
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val raw = context.contentResolver.openInputStream(glbUri)?.use { it.readBytes() }
+                                            ?: throw IllegalStateException("无法读取所选 .glb 文件")
+                                        val item = customStore.importCustomGlb(
+                                            rawBytes = raw,
+                                            assetType = assetType,
+                                            displayName = displayName,
+                                            slot = slot
+                                        )
+                                        if (syncToServer) {
+                                            val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+                                            val api = CatalogApi(endpoint.baseUrl, endpoint.token)
+                                            val pid = activeAssets?.personId ?: selectedPersonId
+                                            api.uploadAsset(
+                                                personId = pid,
+                                                assetType = assetType,
+                                                displayName = displayName,
+                                                slot = slot,
+                                                tags = listOf("custom"),
+                                                glbBytes = File(item.glbPath).readBytes()
+                                            )
+                                        }
+                                        refreshShellSnapshot()
+                                        item.assetId
+                                    }
+                                }
+                            },
+                            onActivateCustomPerson = { pid ->
+                                customStore.setActivePerson(pid)
+                                refreshShellSnapshot()
+                            },
+                            onDeleteCustomAsset = { aid ->
+                                customStore.deleteItem(aid)
+                                refreshShellSnapshot()
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        MainTab.LOOKBOOK -> LookbookScreen(
+                            outfits = lookbookOutfits,
+                            assets = activeAssets,
+                            customThumbMap = customThumbMap,
+                            customMetaMap = customMetaMap,
+                            onApplyOutfit = { outfit ->
+                                launchTryOnSafely(
+                                    TryOnLaunchConfig(
+                                        initialPersonId = selectedPersonId,
+                                        initialScene = outfit.scene.ifBlank { "上班" },
+                                        initialPreference = outfit.preference.ifBlank { "优先浅色" },
+                                        initialGarmentIds = outfit.garmentIds,
+                                        openAiTab = false
+                                    )
+                                )
+                            },
+                            onDeleteOutfit = { id ->
+                                lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
+                            },
+                            onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        MainTab.MINE -> ProfileScreen(
+                            authSession = authSession,
+                            settings = appSettings,
+                            garmentCount = activeAssets?.garments?.size ?: 0,
+                            savedLookCount = lookbookOutfits.size,
+                            onOpenLoginOrAccount = { tab ->
+                                if (route is AppRoute.MainShell) route = AppRoute.AccountAuth(tab)
+                            },
+                            onOpenSettings = {
+                                if (route is AppRoute.MainShell) route = AppRoute.Settings
+                            },
+                            onOpenBlindAssistant = {
+                                if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
+                            },
+                            onToggleBlindMode = { enabled ->
+                                onUpdateSettings(appSettings.copy(blindModeEnabled = enabled))
+                            },
+                            onOpenWardrobe = { currentTab = MainTab.WARDROBE },
+                            onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+
+            if (layoutMetrics.useNavigationRail) {
+                // M3 Adaptive 宽屏（平板/折叠屏/横屏演示）：左侧 70% 液态玻璃悬浮导航轨 + 主内容区
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(navCs.background)
+                ) {
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(OotdRadius.Dock),
+                        elevation = 12.dp,
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(start = OotdSpacing.Space150, top = OotdSpacing.Space150, bottom = OotdSpacing.Space150)
+                            .width(82.dp)
+                            .fillMaxHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(vertical = OotdSpacing.Space200, horizontal = OotdSpacing.Space075),
+                            verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space100, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            MainTab.entries.forEach { tab ->
+                                LiquidGlassNavItem(
+                                    tab = tab,
+                                    selected = tab == currentTab,
+                                    highContrast = appSettings.effectiveHighContrast,
+                                    darkTheme = appSettings.effectiveDarkTheme,
+                                    onClick = { selectTab(tab) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    MainTabContent(
+                        contentModifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
                     )
-                },
-                label = "MainTabSilkyTransition"
-            ) { tab ->
-            when (tab) {
-                MainTab.HOME -> HomeScreen(
-                    onEnterTryOn = { launchTryOnSafely(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    onEnterCaptureGuide = {
-                        if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
-                    },
-                    onOpenRackShowroom = {
-                        if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
-                    },
-                    onOpenBlindAssistant = {
-                        if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
-                    },
-                    blindModeEnabled = appSettings.blindModeEnabled,
-                    onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
-                    onOpenWardrobe = { currentTab = MainTab.WARDROBE },
-                    onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
-                    onRetryLoad = { refreshShellSnapshot(selectedPersonId) },
-                    activeAssets = activeAssets,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    assetsLoading = activeAssets == null && syncErr == null,
-                    syncError = syncErr,
-                    savedLookCount = lookbookOutfits.size,
-                    modifier = Modifier.fillMaxSize()
-                )
+                }
+            } else {
+                // 手机竖屏：底部悬浮 70% 液态玻璃胶囊导航坞（内容可于玻璃底轻透滑动，且预留安全底边距）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(navCs.background)
+                ) {
+                    MainTabContent(
+                        contentModifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(bottom = 80.dp)
+                    )
 
-                MainTab.STORE -> StoreScreen(
-                    currentPresetId = selectedPersonId,
-                    onTryOnProduct = { prod ->
-                        // V2.1 P0-09/P0-10：传递完整 StoreGarmentRef（保留商家/来源/尺码表），
-                        // 禁止点击瞬间提前上报试穿事件，统一交由 TryOnScreen 在 Filament 首帧确认后以稳定 event_id 幂等上报。
-                        val ref = com.ootd.ai.data.StoreGarmentRef.fromStoreProduct(prod)
-                        launchTryOnSafely(
-                            TryOnLaunchConfig(
-                                initialPersonId = selectedPersonId,
-                                initialGarmentIds = listOf(prod.assetId),
-                                openAiTab = false,
-                                initialStoreGarments = listOf(ref)
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                MainTab.WARDROBE -> WardrobeScreen(
-                    assets = activeAssets,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    customPersons = customPersons,
-                    syncing = syncing,
-                    syncMessage = syncMsg,
-                    syncError = syncErr,
-                    onSyncRemote = { syncRemoteFromShell(selectedPersonId) },
-                    onOpenRackShowroom = {
-                        if (route is AppRoute.MainShell) route = AppRoute.RackShowroom
-                    },
-                    selectedPersonId = selectedPersonId,
-                    availablePersons = availablePersons,
-                    onSelectPerson = { selectPerson(it) },
-                    onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) },
-                    onTryGarment = { g ->
-                        route = AppRoute.TryOn(
-                            TryOnLaunchConfig(
-                                initialGarmentIds = listOf(g.assetId),
-                                openAiTab = false,
-                                initialPersonId = selectedPersonId
-                            )
-                        )
-                    },
-                    onOpenTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    onCreateFromPhoto = { templateId, slot, displayName, chestOnly, photoUri, syncToServer ->
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val base = activeAssets
-                                    ?: throw IllegalStateException("请先等待衣橱基础资产加载完成")
-                                val matchedTemplate = base.garments.firstOrNull {
-                                    it.assetId == templateId && it.slot == slot
-                                } ?: base.garments.firstOrNull { it.assetId == templateId }
-                                    ?: throw IllegalStateException("当前衣橱缺少对应 3D 版型模板（$templateId），请切换模板或先同步目录")
-                                val templatePath = matchedTemplate.path
-                                val bmp = context.contentResolver.openInputStream(photoUri)?.use {
-                                    BitmapFactory.decodeStream(it)
-                                } ?: throw IllegalStateException("无法解码选择的衣服照片")
-
-                                val created = customStore.createGarmentFromPhoto(
-                                    templatePath = templatePath,
-                                    photoBitmap = bmp,
-                                    displayName = displayName,
-                                    slot = slot,
-                                    chestPrintOnly = chestOnly
-                                )
-                                bmp.recycle()
-                                if (syncToServer) {
-                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-                                    val api = CatalogApi(endpoint.baseUrl, endpoint.token)
-                                    api.uploadAsset(
-                                        personId = base.personId,
-                                        assetType = "garment",
-                                        displayName = displayName,
-                                        slot = slot,
-                                        tags = listOf("custom"),
-                                        glbBytes = File(created.glbPath).readBytes()
-                                    )
-                                }
-                                refreshShellSnapshot()
-                                GarmentOption(
-                                    assetId = created.assetId,
-                                    label = created.displayName,
-                                    path = created.glbPath,
-                                    slot = created.slot,
-                                    layer = if (created.slot == LayeredOutfitState.SLOT_OUTERWEAR) 2 else 1
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(OotdRadius.Dock),
+                        elevation = 16.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OotdSpacing.Space075, vertical = OotdSpacing.Space075),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MainTab.entries.forEach { tab ->
+                                LiquidGlassNavItem(
+                                    tab = tab,
+                                    selected = tab == currentTab,
+                                    highContrast = appSettings.effectiveHighContrast,
+                                    darkTheme = appSettings.effectiveDarkTheme,
+                                    onClick = { selectTab(tab) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
-                    },
-                    onImportCustomGlb = { assetType, slot, displayName, glbUri, syncToServer ->
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val raw = context.contentResolver.openInputStream(glbUri)?.use { it.readBytes() }
-                                    ?: throw IllegalStateException("无法读取所选 .glb 文件")
-                                val item = customStore.importCustomGlb(
-                                    rawBytes = raw,
-                                    assetType = assetType,
-                                    displayName = displayName,
-                                    slot = slot
-                                )
-                                if (syncToServer) {
-                                    val endpoint = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
-                                    val api = CatalogApi(endpoint.baseUrl, endpoint.token)
-                                    val pid = activeAssets?.personId ?: selectedPersonId
-                                    api.uploadAsset(
-                                        personId = pid,
-                                        assetType = assetType,
-                                        displayName = displayName,
-                                        slot = slot,
-                                        tags = listOf("custom"),
-                                        glbBytes = File(item.glbPath).readBytes()
-                                    )
-                                }
-                                refreshShellSnapshot()
-                                item.assetId
-                            }
-                        }
-                    },
-                    onActivateCustomPerson = { pid ->
-                        customStore.setActivePerson(pid)
-                        refreshShellSnapshot()
-                    },
-                    onDeleteCustomAsset = { aid ->
-                        customStore.deleteItem(aid)
-                        refreshShellSnapshot()
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                MainTab.LOOKBOOK -> LookbookScreen(
-                    outfits = lookbookOutfits,
-                    assets = activeAssets,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    onApplyOutfit = { outfit ->
-                        launchTryOnSafely(
-                            TryOnLaunchConfig(
-                                initialPersonId = selectedPersonId,
-                                initialScene = outfit.scene.ifBlank { "上班" },
-                                initialPreference = outfit.preference.ifBlank { "优先浅色" },
-                                initialGarmentIds = outfit.garmentIds,
-                                openAiTab = false
-                            )
-                        )
-                    },
-                    onDeleteOutfit = { id ->
-                        lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
-                    },
-                    onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                MainTab.MINE -> ProfileScreen(
-                    authSession = authSession,
-                    settings = appSettings,
-                    garmentCount = activeAssets?.garments?.size ?: 0,
-                    savedLookCount = lookbookOutfits.size,
-                    onOpenLoginOrAccount = { tab ->
-                        if (route is AppRoute.MainShell) route = AppRoute.AccountAuth(tab)
-                    },
-                    onOpenSettings = {
-                        if (route is AppRoute.MainShell) route = AppRoute.Settings
-                    },
-                    onOpenBlindAssistant = {
-                        if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
-                    },
-                    onToggleBlindMode = { enabled ->
-                        onUpdateSettings(appSettings.copy(blindModeEnabled = enabled))
-                    },
-                    onOpenWardrobe = { currentTab = MainTab.WARDROBE },
-                    onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                }
             }
-            }
-        }
         }
     }
+    }
+}
+
+@Composable
+private fun LiquidGlassNavItem(
+    tab: MainTab,
+    selected: Boolean,
+    highContrast: Boolean,
+    darkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val navCs = MaterialTheme.colorScheme
+    val activeColor = if (highContrast || darkTheme) navCs.primary else OotdAccentIndigo
+    val idleColor = navCs.onSurfaceVariant
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) activeColor else idleColor,
+        animationSpec = tween(220, easing = OotdSilkyEasing),
+        label = "navIconColor"
+    )
+    val pillBg by animateColorAsState(
+        targetValue = when {
+            !selected -> Color.Transparent
+            highContrast -> navCs.primaryContainer
+            darkTheme -> Color(0xFF7CC2EC).copy(alpha = 0.20f)
+            else -> Color(0xFF8CCCF4).copy(alpha = 0.28f)
+        },
+        animationSpec = tween(240, easing = OotdSilkyEasing),
+        label = "navPillBg"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 580f),
+        label = "navIconScale"
+    )
+
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = OotdTouchTarget.Min)
+            .clip(RoundedCornerShape(OotdRadius.Large))
+            .background(pillBg)
+            .clickable(
+                role = Role.Tab,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = OotdSpacing.Space075, horizontal = OotdSpacing.Space050),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            }
+        ) {
+            when (tab) {
+                MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                MainTab.STORE -> OotdShopBagIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
+                MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                MainTab.MINE -> OotdPersonIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = tab.title,
+            color = iconColor,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
     }
 }

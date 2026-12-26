@@ -93,11 +93,12 @@
 
       // 5) Signature Portal Title: scales UP while SIMULTANEOUSLY tightening
       //    letter-spacing and pushing its two spans outward toward opposite edges.
-      const titleScale = lerp(1.0, 1.22, p);
-      const trackingEm = lerp(0.075, -0.025, p);
-      const edgeSpread = vw * 0.085;
-      const leftTravel = -(leftWordBaseWidth * 0.54 + edgeSpread) * p;
-      const rightTravel = (rightWordBaseWidth * 0.54 + edgeSpread) * p;
+      const isNarrow = vw <= 680;
+      const titleScale = lerp(1.0, isNarrow ? 1.14 : 1.22, p);
+      const trackingEm = lerp(isNarrow ? 0.035 : 0.075, -0.025, p);
+      const edgeSpread = vw * (isNarrow ? 0.05 : 0.085);
+      const leftTravel = -(leftWordBaseWidth * 0.52 + edgeSpread) * p;
+      const rightTravel = (rightWordBaseWidth * 0.52 + edgeSpread) * p;
 
       if (portalTitle) {
         portalTitle.style.transform = `scale(${titleScale.toFixed(4)})`;

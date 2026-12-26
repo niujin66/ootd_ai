@@ -67,10 +67,14 @@ import com.ootd.ai.data.CustomStoredItem
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.ui.components.GarmentThumbnailWell
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.components.LiquidGlassPillButton
+import com.ootd.ai.ui.components.LiquidGlassTone
 import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.components.OotdRefreshIcon
 import com.ootd.ai.ui.components.ReconstructUploadCard
 import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdAlabaster
@@ -82,6 +86,8 @@ import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -177,16 +183,18 @@ fun WardrobeScreen(
             .fillMaxSize()
             .background(OotdAlabaster)
     ) {
-        val horizontalPad = if (maxWidth < 340.dp) 16.dp else 20.dp
+        val layoutMetrics = LocalOotdLayoutMetrics.current
+        val horizontalPad = layoutMetrics.screenMargin
+        val gridCols = layoutMetrics.wardrobeColumns
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPad, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = horizontalPad, vertical = OotdSpacing.Space200),
+            verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
         ) {
-            // 1. 页头：我的衣橱 6 件 | 同步图标 | + 上传
+            // 1. 页头：我的衣橱 6 件 | 70% 液态玻璃同步圆钮 + 展厅 + 上传胶囊
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -202,26 +210,25 @@ fun WardrobeScreen(
                         color = OotdInk,
                         maxLines = 1
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(OotdSpacing.Space100))
                     Text(
                         text = if (assets == null) "加载中" else "${allGarments.size} 件",
                         style = MaterialTheme.typography.bodyMedium,
                         color = OotdInkMuted,
-                        modifier = Modifier.padding(bottom = 2.dp)
+                        modifier = Modifier.padding(bottom = OotdSpacing.Space025)
                     )
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space100),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = !syncing, onClick = onSyncRemote)
-                            .semantics { contentDescription = if (syncing) "正在同步衣橱" else "同步衣橱" },
-                        contentAlignment = Alignment.Center
+                    LiquidGlassCircleButton(
+                        onClick = onSyncRemote,
+                        enabled = !syncing,
+                        size = OotdTouchTarget.Min,
+                        elevation = 5.dp,
+                        accessibilityLabel = if (syncing) "正在同步衣橱" else "同步衣橱"
                     ) {
                         if (syncing) {
                             CircularProgressIndicator(
@@ -234,24 +241,24 @@ fun WardrobeScreen(
                         }
                     }
 
-                    OutlinedButton(
+                    LiquidGlassPillButton(
                         onClick = onOpenRackShowroom,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, OotdHairlineStrong),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        tone = LiquidGlassTone.SKY_TINT,
+                        minHeight = OotdTouchTarget.CompactButton,
+                        elevation = 5.dp,
+                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100)
                     ) {
                         Text("衣架展厅", style = MaterialTheme.typography.labelLarge, color = OotdInk)
                     }
 
-                    Button(
+                    LiquidGlassPillButton(
                         onClick = { showUploadDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        tone = LiquidGlassTone.OBSIDIAN_CTA,
+                        minHeight = OotdTouchTarget.CompactButton,
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
                     ) {
-                        Text("+ 上传", style = MaterialTheme.typography.labelLarge)
+                        Text("+ 上传", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     }
                 }
             }
@@ -406,13 +413,14 @@ fun WardrobeScreen(
                     }
                 }
             } else {
-                val rows = filtered.chunked(2)
-                rows.forEach { pair ->
+                // M3 自适应多列网格：手机 2 列 / 折叠屏 3 列 / 平板大屏 4 列
+                val rows = filtered.chunked(gridCols)
+                rows.forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(13.dp)
+                        horizontalArrangement = Arrangement.spacedBy(OotdSpacing.GridGutter)
                     ) {
-                        pair.forEach { garment ->
+                        rowItems.forEach { garment ->
                             GarmentWardrobeTile(
                                 garment = garment,
                                 catalogVersion = catalogVersion,
@@ -423,7 +431,7 @@ fun WardrobeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (pair.size == 1) {
+                        repeat(gridCols - rowItems.size) {
                             Spacer(Modifier.weight(1f))
                         }
                     }
