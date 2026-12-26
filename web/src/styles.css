@@ -1320,12 +1320,9 @@ input:focus-visible {
 }
 
 .share-readonly-banner {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(680px, calc(100% - 32px));
-  z-index: 12;
+  position: static;
+  transform: none;
+  max-width: min(720px, 100%);
   padding: 7px 14px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.94);
@@ -1334,17 +1331,21 @@ input:focus-visible {
   font-size: 12px;
   color: #263649;
   text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+.share-readonly-banner[hidden] {
+  display: none !important;
+}
+.stage-pane[data-stage-theme="dark"] .share-readonly-banner {
+  background: rgba(20, 24, 32, 0.88);
+  border-color: rgba(121, 165, 207, 0.36);
+  color: #eef3f8;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
 }
 .share-decision-banner {
-  position: absolute;
-  top: 56px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(680px, calc(100% - 32px));
-  z-index: 12;
+  position: static;
+  transform: none;
+  max-width: min(720px, 100%);
   padding: 6px 14px;
   border-radius: 10px;
   font-size: 12px;
@@ -1354,9 +1355,10 @@ input:focus-visible {
   border: 1px solid #d5e1ee;
   background: rgba(255, 255, 255, 0.96);
   color: #263649;
+  pointer-events: auto;
 }
 .share-decision-banner[hidden] {
-  display: none;
+  display: none !important;
 }
 .share-decision-banner.is-incompatible {
   border-color: #dc2626;
@@ -1374,11 +1376,30 @@ input:focus-visible {
   background: rgba(248, 250, 252, 0.96);
   color: #334155;
 }
+.stage-pane[data-stage-theme="dark"] .share-decision-banner.is-incompatible {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(69, 10, 10, 0.88);
+  color: #fecaca;
+}
+.stage-pane[data-stage-theme="dark"] .share-decision-banner.is-warning {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(69, 26, 3, 0.88);
+  color: #fde68a;
+}
+.stage-pane[data-stage-theme="dark"] .share-decision-banner.is-unverified {
+  border-color: rgba(148, 163, 184, 0.55);
+  background: rgba(30, 41, 59, 0.88);
+  color: #e2e8f0;
+}
 .is-share-readonly .stage-overlay-top {
-  top: auto !important;
-  bottom: 78px !important;
-  left: 18px !important;
-  max-width: calc(100% - 36px);
+  top: 12px !important;
+  bottom: auto !important;
+  left: 16px !important;
+  right: 16px !important;
+  max-width: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 .is-share-readonly .toast-banner {
   bottom: 126px !important;
@@ -2045,6 +2066,38 @@ dialog::backdrop {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1;
+}
+
+.merchant-shop-select {
+  min-width: 0;
+  max-width: 210px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.merchant-shop-select:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 1px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .merchant-shop-name {

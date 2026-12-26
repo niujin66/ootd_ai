@@ -47,17 +47,15 @@
         >
           <div id="stageMount" class="stage-canvas-wrap"></div>
 
-          <!-- 左上角极轻单行杂志穿搭标题 -->
+          <!-- 左上角浮层：只读分享横幅、冲突决策条与极轻杂志穿搭标题纵向排布，避免窄屏水平重叠 -->
           <div class="stage-overlay-top">
+            <div id="shareReadonlyBanner" class="share-readonly-banner" hidden></div>
+            <div id="shareDecisionBanner" class="share-decision-banner" hidden role="status"></div>
             <div id="wornSummaryBadge" class="look-caption-pill">
               <span class="caption-label">LOOK</span>
               <span id="wornSummaryText">正在准备今日穿搭…</span>
             </div>
           </div>
-
-          <!-- 只读公开分享横幅 -->
-          <div id="shareReadonlyBanner" class="share-readonly-banner" hidden></div>
-          <div id="shareDecisionBanner" class="share-decision-banner" hidden role="status"></div>
 
           <!-- 极轻手势引导（首次拖拽旋转后自动淡出） -->
           <div id="gestureHint" class="gesture-hint">拖拽旋转 · 滚轮缩放</div>
@@ -109,9 +107,9 @@
               <!-- 店铺抬头与轻量数据看板 -->
               <div class="merchant-shop-bar">
                 <div class="merchant-shop-meta">
-                  <strong id="merchantShopNameLabel" class="merchant-shop-name">衣序示范概念店</strong>
+                  <select id="merchantShopSelect" class="merchant-shop-select" aria-label="切换商家店铺" hidden></select>
+                  <strong id="merchantShopNameLabel" class="merchant-shop-name">麓南原创服饰工作室</strong>
                   <span id="merchantModeBadge" class="merchant-mode-badge is-local">本地演示</span>
-                  <select id="merchantShopSelect" class="person-select" aria-label="切换授权店铺" hidden></select>
                 </div>
                 <div class="merchant-shop-actions">
                   <button type="button" id="toggleShopEditBtn" class="text-action">店铺</button>
