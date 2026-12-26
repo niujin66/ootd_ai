@@ -8,7 +8,7 @@
     name="description"
     content="衣序 OOTD ATELIER V2.2 官方下载页：面向消费者与服装商家的 3D 实时试衣、2DGS 三维建衣、分层叠穿校验、盲人语音穿搭与端到端隐私保险箱。"
   />
-  <meta name="theme-color" content="#0A0C0E" />
+  <meta name="theme-color" content="#090C11" />
   <link rel="icon" type="image/png" href="./assets/mascot-bunny.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,13 +16,14 @@
     href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Sora:wght@400;500;600&family=Syne:wght@600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css?v=20261225b" />
+  <link rel="stylesheet" href="./styles.css?v=20261226b" />
 </head>
 <body>
   <!-- Fixed 58px Navigation -->
   <header class="site-nav" aria-label="主导航">
     <a class="nav-brand" href="#portal" aria-label="衣序 OOTD ATELIER 返回顶部">
-      OOTD ATELIER<span class="accent-amber">.</span>
+      <img src="./assets/mascot-bunny.png" alt="" class="nav-mascot" width="24" height="24" />
+      <span>OOTD ATELIER<span class="accent-amber">.</span></span>
     </a>
 
     <nav class="nav-links" aria-label="页面章节">
@@ -67,30 +68,70 @@
         <!-- Layer 3: Radial veil darkening the outer frame -->
         <div class="portal-veil" aria-hidden="true"></div>
 
-        <!-- Layer 4: Two solid architectural wardrobe doors (closed at scroll = 0) -->
+        <!-- Layer 4: Two richly patterned architectural wardrobe doors (closed at scroll = 0) -->
         <div class="wardrobe-doors" aria-hidden="true">
           <div class="wardrobe-door wardrobe-door--left" id="doorLeft">
             <div class="door-recess">
+              <div class="door-lattice"></div>
+              <div class="door-reeding"></div>
+              <div class="door-inner-frame">
+                <svg class="door-filigree door-filigree--tl" viewBox="0 0 44 44" fill="none"><path d="M1 43V9L9 1H43M1 31V13L13 1H31M9 9L16 16" stroke="currentColor" stroke-width="0.9"/><circle cx="17" cy="17" r="1.5" fill="var(--amber)"/></svg>
+                <svg class="door-filigree door-filigree--tr" viewBox="0 0 44 44" fill="none"><path d="M43 43V9L35 1H1M43 31V13L31 1H13M35 9L28 16" stroke="currentColor" stroke-width="0.9"/><circle cx="27" cy="17" r="1.5" fill="var(--teal)"/></svg>
+                <svg class="door-filigree door-filigree--bl" viewBox="0 0 44 44" fill="none"><path d="M1 1V35L9 43H43M1 13V31L13 43H31M9 35L16 28" stroke="currentColor" stroke-width="0.9"/><circle cx="17" cy="27" r="1.5" fill="var(--teal)"/></svg>
+                <svg class="door-filigree door-filigree--br" viewBox="0 0 44 44" fill="none"><path d="M43 1V35L35 43H1M43 13V31L31 43H13M35 35L28 28" stroke="currentColor" stroke-width="0.9"/><circle cx="27" cy="27" r="1.5" fill="var(--amber)"/></svg>
+              </div>
               <div class="door-flutes">
                 <span></span><span></span><span></span>
               </div>
               <div class="door-meta">
                 <span class="door-code">DOOR 01 · L</span>
-                <span class="door-spec">WALNUT SLATE / 08 SKUS</span>
+                <span class="door-spec">PARQUET SLATE / 08 SKUS</span>
               </div>
             </div>
+            <!-- Left half of the split circular atelier medallion straddling center seam -->
+            <svg class="door-crest-half door-crest-half--left" viewBox="0 0 180 360" fill="none">
+              <circle cx="180" cy="180" r="168" stroke="rgba(239,236,230,0.20)" stroke-width="0.95"/>
+              <circle cx="180" cy="180" r="144" stroke="rgba(232,156,70,0.30)" stroke-width="0.8" stroke-dasharray="4 6"/>
+              <circle cx="180" cy="180" r="108" stroke="rgba(239,236,230,0.15)" stroke-width="0.85"/>
+              <path d="M180 12 L140 180 L180 348" stroke="rgba(239,236,230,0.13)" stroke-width="0.8"/>
+              <path d="M180 72 L96 180 L180 288" stroke="rgba(124,194,236,0.24)" stroke-width="0.85"/>
+              <line x1="12" y1="180" x2="34" y2="180" stroke="rgba(232,156,70,0.42)" stroke-width="0.9"/>
+              <circle cx="12" cy="180" r="2.2" fill="rgba(232,156,70,0.68)"/>
+            </svg>
             <div class="door-pull door-pull--left">
+              <span class="door-pull-stud"></span>
               <span class="door-pull-cap door-pull-cap--amber"></span>
               <span class="door-pull-stem"></span>
+              <span class="door-pull-stud"></span>
             </div>
           </div>
 
           <div class="wardrobe-door wardrobe-door--right" id="doorRight">
             <div class="door-pull door-pull--right">
+              <span class="door-pull-stud"></span>
               <span class="door-pull-cap door-pull-cap--teal"></span>
               <span class="door-pull-stem"></span>
+              <span class="door-pull-stud"></span>
             </div>
+            <!-- Right half of the split circular atelier medallion straddling center seam -->
+            <svg class="door-crest-half door-crest-half--right" viewBox="0 0 180 360" fill="none">
+              <circle cx="0" cy="180" r="168" stroke="rgba(239,236,230,0.20)" stroke-width="0.95"/>
+              <circle cx="0" cy="180" r="144" stroke="rgba(124,194,236,0.32)" stroke-width="0.8" stroke-dasharray="4 6"/>
+              <circle cx="0" cy="180" r="108" stroke="rgba(239,236,230,0.15)" stroke-width="0.85"/>
+              <path d="M0 12 L40 180 L0 348" stroke="rgba(239,236,230,0.13)" stroke-width="0.8"/>
+              <path d="M0 72 L84 180 L0 288" stroke="rgba(232,156,70,0.24)" stroke-width="0.85"/>
+              <line x1="146" y1="180" x2="168" y2="180" stroke="rgba(124,194,236,0.45)" stroke-width="0.9"/>
+              <circle cx="168" cy="180" r="2.2" fill="rgba(124,194,236,0.72)"/>
+            </svg>
             <div class="door-recess">
+              <div class="door-lattice"></div>
+              <div class="door-reeding"></div>
+              <div class="door-inner-frame">
+                <svg class="door-filigree door-filigree--tl" viewBox="0 0 44 44" fill="none"><path d="M1 43V9L9 1H43M1 31V13L13 1H31M9 9L16 16" stroke="currentColor" stroke-width="0.9"/><circle cx="17" cy="17" r="1.5" fill="var(--teal)"/></svg>
+                <svg class="door-filigree door-filigree--tr" viewBox="0 0 44 44" fill="none"><path d="M43 43V9L35 1H1M43 31V13L31 1H13M35 9L28 16" stroke="currentColor" stroke-width="0.9"/><circle cx="27" cy="17" r="1.5" fill="var(--amber)"/></svg>
+                <svg class="door-filigree door-filigree--bl" viewBox="0 0 44 44" fill="none"><path d="M1 1V35L9 43H43M1 13V31L13 43H31M9 35L16 28" stroke="currentColor" stroke-width="0.9"/><circle cx="17" cy="27" r="1.5" fill="var(--amber)"/></svg>
+                <svg class="door-filigree door-filigree--br" viewBox="0 0 44 44" fill="none"><path d="M43 1V35L35 43H1M43 13V31L31 43H13M35 35L28 28" stroke="currentColor" stroke-width="0.9"/><circle cx="27" cy="27" r="1.5" fill="var(--teal)"/></svg>
+              </div>
               <div class="door-flutes">
                 <span></span><span></span><span></span>
               </div>
@@ -157,9 +198,12 @@
 
       <div class="container statement-inner">
         <div class="statement-top reveal">
-          <div class="section-label">
-            <span class="dot dot-teal" aria-hidden="true"></span>
-            <span>01 / MANIFESTO · 为什么是衣序</span>
+          <div class="statement-label-group">
+            <img src="./assets/mascot-bunny.png" alt="衣序吉祥物小蓝兔" class="statement-mascot-seal" width="32" height="32" loading="lazy" />
+            <div class="section-label">
+              <span class="dot dot-teal" aria-hidden="true"></span>
+              <span>01 / MANIFESTO · 为什么是衣序</span>
+            </div>
           </div>
           <div class="statement-index" aria-hidden="true">2.2</div>
         </div>
@@ -380,7 +424,7 @@
             <span class="roster-tag accent-amber">ANDROID NATIVE</span>
             <div class="roster-main">
               <span class="roster-name">Jetpack Compose 移动客户端</span>
-              <span class="roster-detail">灵感 · 发现 · 衣橱 · 搭配 · 我的五栏架构，Filament 3D 与 CameraX 实时采集</span>
+              <span class="roster-detail">五栏壳层 + 原生 On-the-Rack 数字衣架展厅（拨开/3D 翻面/羽化试色），Filament 3D 与 CameraX 实时采集</span>
             </div>
             <span class="roster-count">05 TABS · API 24+</span>
           </li>
@@ -679,6 +723,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261225b" defer></script>
+  <script src="./app.js?v=20261226b" defer></script>
 </body>
 </html>

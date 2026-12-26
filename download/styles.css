@@ -11,15 +11,16 @@
    ========================================================================== */
 
 :root {
-  --bg: #0A0C0E;
-  --bg-2: #101317;
-  --ink: #EDE7DC;
-  --ink-2: #9EA5A8;
-  --muted: #6C7378;
-  --amber: #E8913C;
-  --teal: #2E6B72;
-  --hairline: rgba(237, 231, 220, 0.13);
-  --hairline-strong: rgba(237, 231, 220, 0.26);
+  /* 融合衣序软件深靛夜色 + 暖骨白画廊纸色 + 暖香槟琥珀 + 吉祥物晴川蓝体系 */
+  --bg: #090C11;
+  --bg-2: #0F141D;
+  --ink: #EFECE6;
+  --ink-2: #9CA6B4;
+  --muted: #6A7482;
+  --amber: #E89C46;
+  --teal: #7CC2EC;
+  --hairline: rgba(239, 236, 230, 0.13);
+  --hairline-strong: rgba(239, 236, 230, 0.26);
 
   --font-display: 'Syne', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: 'Sora', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -226,12 +227,25 @@ button {
 }
 
 .nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
   white-space: nowrap;
+}
+
+.nav-mascot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--hairline-strong);
+  background-color: var(--bg-2);
+  flex-shrink: 0;
 }
 
 .nav-links {
@@ -333,12 +347,12 @@ html.has-motion .portal-photo-wrap {
   object-position: center 46%;
 }
 
-/* Layer 2: Duotone wash (amber + teal overlay, starts opacity 0) */
+/* Layer 2: Duotone wash (warm amber +衣序 glacier sky overlay, starts opacity 0) */
 .portal-duotone {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: linear-gradient(125deg, rgba(232, 145, 60, 0.85) 0%, rgba(46, 107, 114, 0.85) 100%);
+  background: linear-gradient(125deg, rgba(232, 156, 70, 0.82) 0%, rgba(124, 194, 236, 0.72) 100%);
   mix-blend-mode: overlay;
   opacity: 0.22;
   pointer-events: none;
@@ -379,8 +393,8 @@ html.has-motion .portal-duotone {
   background-color: var(--bg);
   display: flex;
   align-items: stretch;
-  padding-top: calc(var(--nav-h) + 28px);
-  padding-bottom: 58px;
+  padding-top: calc(var(--nav-h) + 66px);
+  padding-bottom: 66px;
   will-change: transform;
 }
 
@@ -407,45 +421,105 @@ html.has-motion .wardrobe-door--right {
   transform: translate3d(0, 0, 0);
 }
 
-/* Architectural wardrobe panel recess & vertical flutes (strictly 1px hairlines) */
+/* Architectural wardrobe panel recess with bespoke chevron cane-weave parquet,
+   fluted wood reeding, 4-corner geometric filigree, and split center atelier seal */
 .door-recess {
   position: relative;
   flex: 1;
-  border: 1px solid var(--hairline);
+  border: 1px solid rgba(239, 236, 230, 0.16);
   background-color: var(--bg-2);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: clamp(16px, 2vw, 28px);
+  padding: clamp(18px, 2.2vw, 30px);
   overflow: hidden;
 }
 
-.door-recess::before {
-  content: "";
+/* Tactile bespoke diamond-chevron / kumiko woven lattice pattern */
+.door-lattice {
   position: absolute;
-  inset: 10px;
-  border: 1px solid rgba(237, 231, 220, 0.06);
+  inset: 14px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke-width='0.8'%3E%3Cpath d='M28 0L56 28L28 56L0 28Z' stroke='rgba(239,236,230,0.098)'/%3E%3Cpath d='M28 10L46 28L28 46L10 28Z' stroke='rgba(124,194,236,0.08)'/%3E%3Cpath d='M0 0L14 14M56 0L42 14M0 56L14 42M56 56L42 42' stroke='rgba(232,156,70,0.092)'/%3E%3Ccircle cx='28' cy='28' r='1.35' fill='rgba(239,236,230,0.13)'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 56px 56px;
   pointer-events: none;
 }
 
-.door-flutes {
+/* Subtle matte fluted charred-wood vertical reeding relief */
+.door-reeding {
   position: absolute;
   inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.018) 0px,
+    rgba(255, 255, 255, 0.018) 1px,
+    transparent 1px,
+    transparent 26px,
+    rgba(0, 0, 0, 0.24) 26px,
+    rgba(0, 0, 0, 0.24) 28px,
+    transparent 28px,
+    transparent 54px
+  );
+  pointer-events: none;
+}
+
+/* Inner mitered molding hairline + 4-corner geometric filigree ornaments */
+.door-inner-frame {
+  position: absolute;
+  inset: 12px;
+  border: 1px solid rgba(239, 236, 230, 0.11);
+  pointer-events: none;
+}
+
+.door-filigree {
+  position: absolute;
+  width: clamp(28px, 3vw, 40px);
+  height: clamp(28px, 3vw, 40px);
+  color: rgba(239, 236, 230, 0.36);
+}
+
+.door-filigree--tl { top: 6px; left: 6px; }
+.door-filigree--tr { top: 6px; right: 6px; }
+.door-filigree--bl { bottom: 6px; left: 6px; }
+.door-filigree--br { bottom: 6px; right: 6px; }
+
+.door-flutes {
+  position: absolute;
+  inset: 12px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   pointer-events: none;
 }
 
 .door-flutes span {
-  border-right: 1px solid rgba(237, 231, 220, 0.055);
+  border-right: 1px solid rgba(239, 236, 230, 0.045);
+}
+
+/* Split circular atelier medallion seal meeting cleanly across center seam */
+.door-crest-half {
+  position: absolute;
+  top: 50%;
+  width: clamp(110px, 13vw, 180px);
+  height: clamp(220px, 26vw, 360px);
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.door-crest-half--left {
+  right: 0;
+}
+
+.door-crest-half--right {
+  left: 0;
 }
 
 .door-meta {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 0 clamp(28px, 3.2vw, 46px) clamp(14px, 1.8vh, 22px);
 }
 
 .door-meta--right {
@@ -466,22 +540,34 @@ html.has-motion .wardrobe-door--right {
   color: var(--muted);
 }
 
-/* Minimalist vertical wardrobe handles beside centre seam */
+/* Architectural escutcheon vertical wardrobe handles beside centre seam */
 .door-pull {
+  position: relative;
+  z-index: 3;
   align-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  padding: 10px 6px;
+  border: 1px solid rgba(239, 236, 230, 0.14);
+  background-color: var(--bg);
   flex-shrink: 0;
 }
 
 .door-pull--left {
-  margin-left: clamp(14px, 2vw, 26px);
+  margin-left: clamp(12px, 1.8vw, 24px);
 }
 
 .door-pull--right {
-  margin-right: clamp(14px, 2vw, 26px);
+  margin-right: clamp(12px, 1.8vw, 24px);
+}
+
+.door-pull-stud {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background-color: rgba(239, 236, 230, 0.42);
 }
 
 .door-pull-cap {
@@ -499,8 +585,8 @@ html.has-motion .wardrobe-door--right {
 
 .door-pull-stem {
   width: 1px;
-  height: clamp(72px, 14vh, 132px);
-  background-color: rgba(237, 231, 220, 0.34);
+  height: clamp(68px, 13vh, 126px);
+  background-color: rgba(239, 236, 230, 0.38);
 }
 
 /* Layer 5: Two small accent dots at exact centre (NO blur glow) */
@@ -690,6 +776,22 @@ html.has-motion .portal-title {
   justify-content: space-between;
   gap: 24px;
   margin-bottom: clamp(28px, 5vh, 52px);
+}
+
+.statement-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.statement-mascot-seal {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--hairline-strong);
+  background-color: var(--bg-2);
+  flex-shrink: 0;
 }
 
 .statement-index {

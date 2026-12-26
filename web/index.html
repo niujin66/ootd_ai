@@ -3,18 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/png" href="/rack-assets/mascot-bunny.png" />
-    <title>衣序 · On-the-Rack 衣架展厅 & 3D 试衣工作室 — OOTD ATELIER</title>
+    <link rel="icon" type="image/png" href="/assets/mascot-bunny.png" />
+    <title>衣序 · 商家 3D 上新工作台 — OOTD ATELIER</title>
   </head>
   <body>
-    <!-- On-the-Rack 数字衣架展厅（首屏默认展示；?share= 只读分享与 ?view=3d 自动跳过直达 3D 影棚） -->
-    <div id="rackShowroomRoot" class="rack-root" aria-label="衣序数字衣架展厅"></div>
-
     <div id="app" class="studio-shell">
       <!-- 极简画廊风单行顶栏 -->
       <header class="top-bar">
         <div class="brand-cluster">
-          <img src="/rack-assets/mascot-bunny.png" alt="衣序吉祥物" class="brand-mascot-icon" width="26" height="26" />
+          <img src="/assets/mascot-bunny.png" alt="衣序吉祥物" class="brand-mascot-icon" width="26" height="26" />
           <strong class="brand-name">衣序</strong>
           <span class="brand-divider" aria-hidden="true"></span>
           <span class="brand-tag">商家 3D 上新工作台</span>
@@ -32,7 +29,6 @@
             <button type="button" class="seg-btn" data-backdrop="obsidian">暗调画廊</button>
           </div>
 
-          <button type="button" id="openRackShowroomBtn" class="btn btn-outline">衣架展厅</button>
           <button type="button" id="openUploadBtn" class="btn btn-outline">+ 上传衣物/模型</button>
           <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成 OOTD 海报</button>
           <button type="button" id="toggleBlindWebBtn" class="btn btn-outline" aria-pressed="false" title="开启或关闭盲人语音与高对比无障碍模式">无障碍语音</button>

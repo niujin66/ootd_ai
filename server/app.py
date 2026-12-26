@@ -2490,18 +2490,39 @@ def create_app(
         return FileResponse(target, media_type=mime, headers=headers)
 
     @app.get("/", include_in_schema=False)
-    def serve_web_index():
-        if not (web_dist_dir / "index.html").is_file():
-            raise HTTPException(404, "Web 前端尚未构建，请先运行 npm run build")
-        return _serve_safe_static(web_dist_dir, "index.html")
+    def serve_root_download_portal(request: Request):
+        # 公开只读 3D 穿搭分享链接（?share=...）仍兼容直达 Web 3D 试衣分享页
+        if "share" in request.query_params and (web_dist_dir / "index.html").is_file():
+            return _serve_safe_static(web_dist_dir, "index.html")
+        return _serve_safe_static(download_site_dir, "index.html")
+
+    @app.get("/styles.css", include_in_schema=False)
+    def serve_download_root_css():
+        return _serve_safe_static(download_site_dir, "styles.css")
+
+    @app.get("/app.js", include_in_schema=False)
+    def serve_download_root_js():
+        return _serve_safe_static(download_site_dir, "app.js")
 
     @app.get("/assets/{file_path:path}", include_in_schema=False)
-    def serve_web_bundle_assets(file_path: str):
-        return _serve_safe_static(web_dist_dir / "assets", file_path)
+    def serve_shared_static_assets(file_path: str):
+        # 优先提供下载官网摄影与吉祥物素材，同时兼容 Web 3D 工作台打包产物（文件名互不冲突）
+        clean = (file_path or "").lstrip("/").replace("\\", "/")
+        dl_candidate = (download_site_dir / "assets" / clean).resolve()
+        try:
+            dl_candidate.relative_to(download_site_dir / "assets")
+            if dl_candidate.is_file():
+                return _serve_safe_static(download_site_dir / "assets", clean)
+        except ValueError:
+            pass
+        return _serve_safe_static(web_dist_dir / "assets", clean)
 
-    @app.get("/rack-assets/{file_path:path}", include_in_schema=False)
-    def serve_rack_photo_assets(file_path: str):
-        return _serve_safe_static(web_dist_dir / "rack-assets", file_path)
+    @app.get("/studio", include_in_schema=False)
+    @app.get("/studio/", include_in_schema=False)
+    def serve_3d_studio_workbench():
+        if not (web_dist_dir / "index.html").is_file():
+            raise HTTPException(404, "Web 3D 工作台尚未构建，请先运行 npm run build")
+        return _serve_safe_static(web_dist_dir, "index.html")
 
     @app.get("/demo-assets/{file_path:path}", include_in_schema=False)
     def serve_demo_glb_assets(file_path: str):
@@ -2509,7 +2530,7 @@ def create_app(
 
     @app.get("/download", include_in_schema=False)
     def redirect_download_index():
-        return RedirectResponse(url="/download/", status_code=307)
+        return RedirectResponse(url="/", status_code=307)
 
     @app.get("/download/", include_in_schema=False)
     def serve_download_index():

@@ -529,7 +529,12 @@
   }
 
   /* ========================================================================
-     5. SILKY WHITE HALO CURSOR TRAIL (光标白色光晕拖尾效果)
+     5. ZERO-FLICKER SILKY WHITE HALO CURSOR TRAIL (根治静止闪烁)
+     Architecture:
+     - Steady live orb at (sx, sy) stays serenely constant when the pointer
+       rests (never expires, never respawns, zero blinking!).
+     - Motion ribbon trail[] ONLY appends points while moving (dist > 1.6px)
+       and decays cleanly via wall-clock dt to zero once stationary.
      ======================================================================== */
   const coarsePointer =
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
@@ -565,13 +570,15 @@
       window.addEventListener('resize', resizeHalo, { passive: true });
 
       const trail = [];
-      const MAX_TRAIL = 24;
-      const MAX_AGE = 26;
+      const MAX_TRAIL = 26;
       let px = -999;
       let py = -999;
       let sx = -999;
       let sy = -999;
-      let hasPointer = false;
+      let pointerInside = false;
+      let orbAlpha = 0;
+      let moveBoost = 0;
+      let lastTs = performance.now();
 
       window.addEventListener(
         'pointermove',
@@ -579,66 +586,97 @@
           if (e.pointerType === 'touch') return;
           px = e.clientX;
           py = e.clientY;
-          if (!hasPointer) {
+          if (!pointerInside) {
             sx = px;
             sy = py;
-            hasPointer = true;
+            pointerInside = true;
           }
         },
         { passive: true }
       );
       window.addEventListener('pointerleave', () => {
-        hasPointer = false;
+        pointerInside = false;
+      });
+      document.addEventListener('mouseleave', () => {
+        pointerInside = false;
+      });
+      window.addEventListener('blur', () => {
+        pointerInside = false;
       });
 
-      const tickHalo = () => {
+      const tickHalo = (now) => {
         window.requestAnimationFrame(tickHalo);
+        const dt = Math.min(Math.max((now - lastTs) / 1000, 0.001), 0.05);
+        lastTs = now;
+
         ctx.clearRect(0, 0, cw, ch);
 
-        if (hasPointer) {
-          sx += (px - sx) * 0.34;
-          sy += (py - sy) * 0.34;
-          const prev = trail[trail.length - 1];
-          const dist = prev ? Math.hypot(sx - prev.x, sy - prev.y) : 99;
-          if (dist > 1.2 || trail.length === 0) {
-            trail.push({ x: sx, y: sy, age: 0 });
+        const followK = 1 - Math.exp(-dt * 22);
+        const prevSx = sx;
+        const prevSy = sy;
+        if (pointerInside) {
+          sx += (px - sx) * followK;
+          sy += (py - sy) * followK;
+          const stepDist = Math.hypot(sx - prevSx, sy - prevSy);
+
+          // ONLY append trail ribbon points when cursor is genuinely moving (NEVER when still!)
+          const lastNode = trail[trail.length - 1];
+          const fromLast = lastNode ? Math.hypot(sx - lastNode.x, sy - lastNode.y) : stepDist;
+          if (stepDist > 1.2 && fromLast > 1.6) {
+            trail.push({ x: sx, y: sy, life: 1.0 });
             if (trail.length > MAX_TRAIL) trail.shift();
+          }
+
+          // Smooth speed boost for gentle bloom while gliding; smoothly settles to 0 when parked
+          const targetBoost = Math.min(1, stepDist / 16);
+          moveBoost += (targetBoost - moveBoost) * (1 - Math.exp(-dt * 10));
+        } else {
+          moveBoost += (0 - moveBoost) * (1 - Math.exp(-dt * 10));
+        }
+
+        // Steady calm orb alpha (0 when outside viewport, steady 0.42 when still, up to 0.78 when gliding)
+        const targetOrbAlpha = pointerInside ? 0.42 + moveBoost * 0.36 : 0;
+        orbAlpha += (targetOrbAlpha - orbAlpha) * (1 - Math.exp(-dt * 10));
+
+        // Decay existing motion trail nodes monotonically to 0 (no respawn!)
+        for (let i = trail.length - 1; i >= 0; i--) {
+          trail[i].life -= dt * 3.1;
+          if (trail[i].life <= 0) trail.splice(i, 1);
+        }
+
+        // 1. Draw tapered luminous white motion tail (only visible during/right after movement)
+        if (trail.length >= 2) {
+          for (let i = 1; i < trail.length; i++) {
+            const a = trail[i - 1];
+            const b = trail[i];
+            const segLife = Math.max(0, b.life) * (i / trail.length);
+            if (segLife <= 0.01) continue;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.lineCap = 'round';
+            // Soft outer halo ribbon
+            ctx.lineWidth = 15 * segLife + 2;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(segLife * 0.14).toFixed(3)})`;
+            ctx.stroke();
+            // Crisp white inner light core
+            ctx.lineWidth = 3.4 * segLife + 0.6;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(segLife * 0.56).toFixed(3)})`;
+            ctx.stroke();
           }
         }
 
-        for (let i = trail.length - 1; i >= 0; i--) {
-          trail[i].age += 1;
-          if (trail[i].age > MAX_AGE) trail.splice(i, 1);
-        }
-        if (trail.length === 0) return;
-
-        for (let i = 1; i < trail.length; i++) {
-          const a = trail[i - 1];
-          const b = trail[i];
-          const life = (1 - b.age / MAX_AGE) * (i / trail.length);
-          if (life <= 0.01) continue;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.lineCap = 'round';
-          ctx.lineWidth = 15 * life + 2;
-          ctx.strokeStyle = `rgba(255, 255, 255, ${(life * 0.16).toFixed(3)})`;
-          ctx.stroke();
-          ctx.lineWidth = 3.8 * life + 0.8;
-          ctx.strokeStyle = `rgba(255, 255, 255, ${(life * 0.65).toFixed(3)})`;
-          ctx.stroke();
-        }
-
-        const head = trail[trail.length - 1];
-        const hl = 1 - head.age / MAX_AGE;
-        if (hl > 0.02) {
-          const grad = ctx.createRadialGradient(head.x, head.y, 0.5, head.x, head.y, 26);
-          grad.addColorStop(0, `rgba(255, 255, 255, ${(0.78 * hl).toFixed(3)})`);
-          grad.addColorStop(0.32, `rgba(255, 255, 255, ${(0.24 * hl).toFixed(3)})`);
+        // 2. Draw serene, 100% flicker-free steady white halo orb at live cursor tip
+        if (orbAlpha > 0.01) {
+          const radius = 20 + moveBoost * 8;
+          const grad = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, radius);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${(orbAlpha * 0.85).toFixed(3)})`);
+          grad.addColorStop(0.32, `rgba(255, 255, 255, ${(orbAlpha * 0.28).toFixed(3)})`);
+          grad.addColorStop(0.68, `rgba(124, 194, 236, ${(orbAlpha * 0.09).toFixed(3)})`);
           grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(head.x, head.y, 26, 0, Math.PI * 2);
+          ctx.arc(sx, sy, radius, 0, Math.PI * 2);
           ctx.fill();
         }
       };
