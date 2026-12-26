@@ -195,7 +195,7 @@ npx vite --host 127.0.0.1 --port 5179 --strictPort
 | 分类 | 状态 | 说明 |
 | --- | --- | --- |
 | **本地本次实测通过** | Server 全量 `214 passed / 1 skipped (symlink) / 0 failed`；Web `tsc --noEmit && vite build`（`0` 错）；Reconstruction CPU `test_mesh_weld.py`（10/10）+ `test_garment_adaptation.py` / `test_v22_layered_occlusion.py` / `test_v22_reconciliation.py` / `test_v23_face_occlusion.py`（19/19）；4 候选分享一致性 & 12 组严格 HTTP 双跑 `exit=0` | 本报告与 `outputs/v232-acceptance/` |
-| **独立干净副本复测** | 见下节回填（`run03-clean-copy`） | 将在提交本报告后从 `HEAD` 检出独立 worktree 执行 |
+| **独立干净副本复测** | **全部通过（基于 `a009ce0` 独立 worktree `C:\ootd_v232_clean_verify`）**：GLB LFS 预检 `checked=19 errors=0`；Server 核心回归 `16/16 OK`（122.8s）；Reconstruction CPU 回归 `29/29 OK`；Web `tsc --noEmit && vite build` 退出码 `0`；演示入口 `start_v232_candidate_demo.py` 同 `--work-dir` 连续 2 次启动冒烟通过（`health=200 v2.3.2-cand(4files)`、`SHARE_01=200`、`SHARE_02` 外套 `409`、`SHARE_08` 外套 `409`、`SHARE_WARN=200 warning`、中文标题零乱码、日志无明文 token） | `outputs/v232-acceptance/run03-clean-copy/`（`clean_copy_verify.log`、`demo_smoke_result.log`、`demo_run1.out.log`） |
 | **环境缺依赖未本地执行** | Reconstruction 含 `open3d`/`PIL` 的 3 个模块（`test_pr66_garment_pipeline.py`、`test_head_body_harmonization.py`、`test_layered_outfit_math.py`） | 本地 venv 未安装 `open3d`/`PIL`，待远端 Linux CI 执行 |
 | **外部条件阻塞（严禁用本地构建替代）** | **远端 GitHub Actions CI**（未推送同名分支）、**Android 真机验证与性能遥测**（未连接真机）、**正式签名 Release APK**（无正式签名 keystore）、**真人上身实穿对照实验** | 各自独立追踪 |
 
@@ -207,7 +207,8 @@ npx vite --host 127.0.0.1 --port 5179 --strictPort
   - `96bb40b` `fix(share): enforce layered conflict decisions, explicit size checks, and on-demand asset resolution`
   - `0a0c6f7` `fix(assets): strip bottom-003 hand artifacts, refine top-003/top-002/outer-002 candidates, align catalog names, and bump v2.3.2`
   - `3fafd24` `feat(web): auto-frame camera across viewports, fix toast overlap, and skip unchanged slot adaptations`
-  - 本收尾提交（含 5 个审查加固文件与本报告）
+  - `a009ce0` `fix(v2.3.2): finalize share readonly banner, demo runner, and V2.3.2 acceptance report`
+  - 本最终文档提交（回填 `a009ce0` 独立干净副本复测结果）
 
 ### 7.3 云端 PR #80 与 PR #82 协同建议（当前均**未合并**）
 
