@@ -7,6 +7,7 @@ UTF-8 Chinese title integrity, privacy isolation, and on-demand per-asset adapt 
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -55,7 +56,11 @@ def _check_privacy(raw_text: str) -> list[str]:
 
 
 def main() -> int:
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description="Verify V2.3.2 public share consistency against try-on room.")
+    parser.add_argument("--output", default=str(OUT_PATH), help="Output JSON path")
+    args = parser.parse_args()
+    out_path = Path(args.output).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_root = Path(tempfile.mkdtemp(prefix="ootd_v232_share_verify_"))
     try:
         db_path = tmp_root / "test.db"
@@ -276,8 +281,8 @@ def main() -> int:
                 "layered_cases": case_reports,
                 "negatives": negatives,
             }
-            OUT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"Wrote {OUT_PATH}")
+            out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"Wrote {out_path}")
             # Assert core invariants
             for row in case_reports:
                 assert row["title_utf8_ok"], f"title encoding broken for {row['case']}"

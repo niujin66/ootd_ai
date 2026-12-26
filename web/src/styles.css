@@ -1338,6 +1338,42 @@ input:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.share-decision-banner {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(680px, calc(100% - 32px));
+  z-index: 12;
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(24, 39, 60, 0.08);
+  border: 1px solid #d5e1ee;
+  background: rgba(255, 255, 255, 0.96);
+  color: #263649;
+}
+.share-decision-banner[hidden] {
+  display: none;
+}
+.share-decision-banner.is-incompatible {
+  border-color: #dc2626;
+  background: rgba(254, 242, 242, 0.96);
+  color: #991b1b;
+  font-weight: 600;
+}
+.share-decision-banner.is-warning {
+  border-color: #d97706;
+  background: rgba(255, 251, 235, 0.96);
+  color: #92400e;
+}
+.share-decision-banner.is-unverified {
+  border-color: #64748b;
+  background: rgba(248, 250, 252, 0.96);
+  color: #334155;
+}
 .is-share-readonly .stage-overlay-top {
   top: auto !important;
   bottom: 78px !important;
@@ -1345,10 +1381,10 @@ input:focus-visible {
   max-width: calc(100% - 36px);
 }
 .is-share-readonly .toast-banner {
-  bottom: auto !important;
-  top: 62px !important;
-  left: 50% !important;
-  transform: translateX(-50%);
+  bottom: 126px !important;
+  top: auto !important;
+  left: 20px !important;
+  transform: none !important;
 }
 .v2-tech-details {
   margin-top: 4px;

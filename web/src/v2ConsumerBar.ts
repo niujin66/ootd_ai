@@ -128,6 +128,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
   const cancelShareBtn = document.getElementById("v2CancelShareBtn") as HTMLButtonElement | null;
   const shareHintEl = document.getElementById("v2ShareHint") as HTMLElement | null;
   const shareBannerEl = document.getElementById("shareReadonlyBanner") as HTMLElement | null;
+  const shareDecisionBannerEl = document.getElementById("shareDecisionBanner") as HTMLElement | null;
 
   const compareBtnA = document.getElementById("v2CompareBtnA") as HTMLButtonElement | null;
   const compareBtnB = document.getElementById("v2CompareBtnB") as HTMLButtonElement | null;
@@ -783,6 +784,10 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         timestamp: Date.now(),
       };
       (window as unknown as { __ootdLastSwitchPerf?: unknown }).__ootdLastSwitchPerf = perfRecord;
+      adaptDetailEl?.setAttribute("data-last-perf", JSON.stringify(perfRecord));
+      if (new URLSearchParams(window.location.search).get("debug_perf") === "1") {
+        console.info("[OOTD_PERF]", JSON.stringify(perfRecord));
+      }
 
       activePresetId = targetPresetId;
       activeBodyUrlOverride = targetBodyOverride;
@@ -954,11 +959,37 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return false;
     }
     document.getElementById("app")?.classList.add("is-share-readonly");
+    // Allow unauthenticated public share links to specify ?api=<url> (same-origin or loopback only, no token ever sent)
+    const rawApiParam = (params.get("api") || "").trim();
+    let safeApiParam = "";
+    if (rawApiParam) {
+      if (rawApiParam.startsWith("/") && !rawApiParam.startsWith("//")) {
+        safeApiParam = rawApiParam;
+      } else {
+        try {
+          const parsed = new URL(rawApiParam);
+          const isSameOrigin = parsed.origin === window.location.origin;
+          const isLoopback =
+            (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+            (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]");
+          if (isSameOrigin || isLoopback) {
+            safeApiParam = parsed.origin + parsed.pathname.replace(/\/+$/, "");
+          }
+        } catch {
+          safeApiParam = "";
+        }
+      }
+    }
     const cat = deps.getCatalog();
-    const baseUrl = cat?.baseUrl || "/api";
+    const baseUrl = safeApiParam || cat?.baseUrl || "/api";
     if (shareBannerEl) {
       shareBannerEl.hidden = false;
       shareBannerEl.textContent = `正在加载公开只读搭配分享（${shareId}）…`;
+    }
+    if (shareDecisionBannerEl) {
+      shareDecisionBannerEl.hidden = true;
+      shareDecisionBannerEl.className = "share-decision-banner";
+      shareDecisionBannerEl.textContent = "";
     }
     try {
       hideConflictBar();
@@ -977,30 +1008,48 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         const detailReasons = conflictItems.flatMap((u) =>
           u.conflict_reasons?.length ? u.conflict_reasons : [u.reason],
         );
+        const reasonsToShow = detailReasons.length
+          ? detailReasons
+          : conflictReasons.length
+            ? conflictReasons
+            : ["已保留其余可展示商品，未加载冲突外套"];
         showConflictBar({
           mode: "incompatible",
           title: "这件外套与内搭尺码冲突，暂未展示",
-          reasons: detailReasons.length
-            ? detailReasons
-            : conflictReasons.length
-              ? conflictReasons
-              : ["已保留其余可展示商品，未加载冲突外套"],
+          reasons: reasonsToShow,
           showActions: false,
         });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-incompatible";
+          shareDecisionBannerEl.textContent = `这件外套与内搭尺码冲突，暂未展示（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
       } else if (hasUnverified) {
+        const reasonsToShow = conflictReasons.length ? conflictReasons : ["当前公开分享未能完成内搭与外套叠穿校验"];
         showConflictBar({
           mode: "unverified",
           title: UNVERIFIED_TEXT,
-          reasons: conflictReasons.length ? conflictReasons : ["当前公开分享未能完成内搭与外套叠穿校验"],
+          reasons: reasonsToShow,
           showActions: false,
         });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-unverified";
+          shareDecisionBannerEl.textContent = `${UNVERIFIED_TEXT}（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
       } else if (hasWarning) {
+        const reasonsToShow = conflictReasons.length ? conflictReasons : ["当前搭配存在局部贴合或尺码提醒，仅供参考"];
         showConflictBar({
           mode: "warning",
           title: "只读分享提醒：存在偏紧或局部贴合风险",
-          reasons: conflictReasons.length ? conflictReasons : ["当前搭配存在局部贴合或尺码提醒，仅供参考"],
+          reasons: reasonsToShow,
           showActions: false,
         });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-warning";
+          shareDecisionBannerEl.textContent = `只读提醒：当前搭配存在偏紧或局部贴合风险（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
       }
       const unavailNote = unavailable.length
         ? ` · 暂未展示 ${unavailable.length} 件（${unavailable.map((u) => `${u.display_name || u.asset_id}：${u.reason}`).join("；")}）`
