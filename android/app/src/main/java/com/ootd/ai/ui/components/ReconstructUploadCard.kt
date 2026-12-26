@@ -53,6 +53,8 @@ import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
 import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRose
 import com.ootd.ai.ui.theme.OotdRoseSoft
@@ -354,13 +356,13 @@ fun ReconstructUploadCard(
                                 }
                             },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (active) OotdInk else OotdLinen,
-                            border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                            color = if (active) OotdNavy else OotdLinen,
+                            border = BorderStroke(1.dp, if (active) OotdNavy else OotdHairline)
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (active) Color.White else OotdInk,
+                                color = if (active) OotdOnInk else OotdInk,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -378,13 +380,13 @@ fun ReconstructUploadCard(
                             Surface(
                                 onClick = { if (!submitting) slot = key },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (active) OotdInk else OotdLinen,
-                                border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                                color = if (active) OotdNavy else OotdLinen,
+                                border = BorderStroke(1.dp, if (active) OotdNavy else OotdHairline)
                             ) {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Color.White else OotdInk,
+                                    color = if (active) OotdOnInk else OotdInk,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -409,13 +411,13 @@ fun ReconstructUploadCard(
                         Surface(
                             onClick = { if (!submitting) personId = p.personId },
                             shape = RoundedCornerShape(50),
-                            color = if (active) OotdInk else OotdLinen,
-                            border = BorderStroke(1.dp, if (active) OotdInk else OotdHairline)
+                            color = if (active) OotdNavy else OotdLinen,
+                            border = BorderStroke(1.dp, if (active) OotdNavy else OotdHairline)
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (active) Color.White else OotdInk,
+                                color = if (active) OotdOnInk else OotdInk,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -439,13 +441,13 @@ fun ReconstructUploadCard(
                     Surface(
                         onClick = { if (!submitting) fastMode = !fastMode },
                         shape = RoundedCornerShape(50),
-                        color = if (fastMode) OotdInk else OotdLinen,
-                        border = BorderStroke(1.dp, if (fastMode) OotdInk else OotdHairline)
+                        color = if (fastMode) OotdNavy else OotdLinen,
+                        border = BorderStroke(1.dp, if (fastMode) OotdNavy else OotdHairline)
                     ) {
                         Text(
                             text = if (fastMode) "快速重建 ✓" else "标准精细重建",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (fastMode) Color.White else OotdInk,
+                            color = if (fastMode) OotdOnInk else OotdInk,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -459,8 +461,8 @@ fun ReconstructUploadCard(
                 Button(
                     enabled = !submitting,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = OotdInk,
-                        contentColor = Color.White
+                        containerColor = OotdNavy,
+                        contentColor = OotdOnInk
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
@@ -526,7 +528,7 @@ fun ReconstructUploadCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White
+                            color = OotdOnInk
                         )
                         Spacer(Modifier.width(8.dp))
                         Text("正在上传环拍视频…")

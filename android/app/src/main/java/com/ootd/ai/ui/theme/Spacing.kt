@@ -93,3 +93,5 @@ fun computeOotdLayoutMetrics(maxWidth: Dp): OotdLayoutMetrics = when {
 val LocalOotdLayoutMetrics = staticCompositionLocalOf { OotdLayoutMetrics() }
 val LocalOotdDarkTheme = staticCompositionLocalOf { false }
 val LocalOotdHighContrast = staticCompositionLocalOf { false }
+/** 底部悬浮液态玻璃导航坞的内边距留白（内容可滚动穿透玻璃下方折射，仅在列表末尾补齐防遮挡）。 */
+val LocalOotdBottomDockInset = staticCompositionLocalOf { 0.dp }

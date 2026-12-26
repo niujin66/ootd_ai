@@ -42,6 +42,7 @@ import com.ootd.ai.data.SavedOutfit
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdAlabaster
@@ -51,6 +52,8 @@ import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdInkSubtle
 import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRose
 
@@ -93,12 +96,14 @@ fun LookbookScreen(
         onApplyOutfit(outfit)
     }
 
+    val bottomDockInset = LocalOotdBottomDockInset.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(OotdAlabaster)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = bottomDockInset + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
@@ -349,8 +354,8 @@ private fun OutfitLookCard(
                     onClick = onApply,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = OotdInk,
-                        contentColor = Color.White
+                        containerColor = OotdNavy,
+                        contentColor = OotdOnInk
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                 ) {

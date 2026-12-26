@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,8 +45,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -96,6 +100,7 @@ import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
 import com.ootd.ai.ui.WardrobeScreen
+import com.ootd.ai.ui.components.LiquidGlassBackdropHost
 import com.ootd.ai.ui.components.LiquidGlassSurface
 import com.ootd.ai.ui.components.LiquidGlassTone
 import com.ootd.ai.ui.components.OotdBookmarkIcon
@@ -104,6 +109,7 @@ import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.components.OotdPersonIcon
 import com.ootd.ai.ui.components.OotdShopBagIcon
 import com.ootd.ai.ui.theme.AndroidTheme
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdChampagneSoft
 import com.ootd.ai.ui.theme.OotdHairline
@@ -829,7 +835,7 @@ private fun OotdAppContent(
             }
 
             if (layoutMetrics.useNavigationRail) {
-                // M3 Adaptive 宽屏（平板/折叠屏/横屏演示）：左侧 70% 液态玻璃悬浮导航轨 + 主内容区
+                // M3 Adaptive 宽屏（平板/折叠屏/横屏演示）：左侧光学液态玻璃悬浮导航轨 + 主内容区
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -837,6 +843,7 @@ private fun OotdAppContent(
                 ) {
                     LiquidGlassSurface(
                         shape = RoundedCornerShape(OotdRadius.Dock),
+                        cornerRadius = OotdRadius.Dock,
                         elevation = 12.dp,
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -859,6 +866,7 @@ private fun OotdAppContent(
                                     selected = tab == currentTab,
                                     highContrast = appSettings.effectiveHighContrast,
                                     darkTheme = appSettings.effectiveDarkTheme,
+                                    showOwnPill = true,
                                     onClick = { selectTab(tab) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -866,56 +874,88 @@ private fun OotdAppContent(
                         }
                     }
 
-                    MainTabContent(
-                        contentModifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                    )
+                    CompositionLocalProvider(LocalOotdBottomDockInset provides 0.dp) {
+                        MainTabContent(
+                            contentModifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        )
+                    }
                 }
             } else {
-                // 手机竖屏：底部悬浮 70% 液态玻璃胶囊导航坞（内容可于玻璃底轻透滑动，且预留安全底边距）
-                Box(
+                // 手机竖屏：真穿透式光学液态玻璃底部悬浮坞（列表内容直接滚动穿过玻璃下方产生边缘透镜折射）
+                LiquidGlassBackdropHost(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(navCs.background)
-                ) {
-                    MainTabContent(
-                        contentModifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(bottom = 80.dp)
-                    )
-
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(OotdRadius.Dock),
-                        elevation = 16.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100)
-                            .fillMaxWidth()
-                    ) {
-                        Row(
+                        .background(navCs.background),
+                    overlay = {
+                        LiquidGlassSurface(
+                            shape = RoundedCornerShape(OotdRadius.Dock),
+                            cornerRadius = OotdRadius.Dock,
+                            elevation = 14.dp,
                             modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100)
                                 .fillMaxWidth()
-                                .padding(horizontal = OotdSpacing.Space075, vertical = OotdSpacing.Space075),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MainTab.entries.forEach { tab ->
-                                LiquidGlassNavItem(
-                                    tab = tab,
-                                    selected = tab == currentTab,
-                                    highContrast = appSettings.effectiveHighContrast,
-                                    darkTheme = appSettings.effectiveDarkTheme,
-                                    onClick = { selectTab(tab) },
-                                    modifier = Modifier.weight(1f)
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = OotdSpacing.Space075, vertical = OotdSpacing.Space075)
+                            ) {
+                                val tabCount = MainTab.entries.size
+                                val slotWidth = maxWidth / tabCount
+                                val indicatorX by animateDpAsState(
+                                    targetValue = slotWidth * currentTab.ordinal,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                                    label = "liquidDockIndicatorX"
                                 )
+                                val morphPillColor = when {
+                                    appSettings.effectiveHighContrast -> navCs.primaryContainer
+                                    appSettings.effectiveDarkTheme -> Color.White.copy(alpha = 0.14f)
+                                    else -> Color(0xFF7CC2EC).copy(alpha = 0.22f)
+                                }
+                                // 弹簧滑移液态选中指示胶囊
+                                Box(
+                                    modifier = Modifier
+                                        .offset { IntOffset(indicatorX.roundToPx(), 0) }
+                                        .width(slotWidth)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(OotdRadius.Large))
+                                        .background(morphPillColor)
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MainTab.entries.forEach { tab ->
+                                        LiquidGlassNavItem(
+                                            tab = tab,
+                                            selected = tab == currentTab,
+                                            highContrast = appSettings.effectiveHighContrast,
+                                            darkTheme = appSettings.effectiveDarkTheme,
+                                            showOwnPill = false,
+                                            onClick = { selectTab(tab) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                ) {
+                    CompositionLocalProvider(LocalOotdBottomDockInset provides 96.dp) {
+                        MainTabContent(
+                            contentModifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        )
                     }
                 }
             }
@@ -930,12 +970,13 @@ private fun LiquidGlassNavItem(
     selected: Boolean,
     highContrast: Boolean,
     darkTheme: Boolean,
+    showOwnPill: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val navCs = MaterialTheme.colorScheme
     val activeColor = if (highContrast || darkTheme) navCs.primary else OotdAccentIndigo
-    val idleColor = navCs.onSurfaceVariant
+    val idleColor = if (highContrast) navCs.onSurface else navCs.onSurfaceVariant
     val iconColor by animateColorAsState(
         targetValue = if (selected) activeColor else idleColor,
         animationSpec = tween(220, easing = OotdSilkyEasing),
@@ -943,10 +984,10 @@ private fun LiquidGlassNavItem(
     )
     val pillBg by animateColorAsState(
         targetValue = when {
-            !selected -> Color.Transparent
+            !showOwnPill || !selected -> Color.Transparent
             highContrast -> navCs.primaryContainer
-            darkTheme -> Color(0xFF7CC2EC).copy(alpha = 0.20f)
-            else -> Color(0xFF8CCCF4).copy(alpha = 0.28f)
+            darkTheme -> Color.White.copy(alpha = 0.14f)
+            else -> Color(0xFF7CC2EC).copy(alpha = 0.24f)
         },
         animationSpec = tween(240, easing = OotdSilkyEasing),
         label = "navPillBg"
@@ -959,7 +1000,7 @@ private fun LiquidGlassNavItem(
 
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = OotdTouchTarget.Min)
+            .defaultMinSize(minHeight = 52.dp)
             .clip(RoundedCornerShape(OotdRadius.Large))
             .background(pillBg)
             .clickable(

@@ -70,14 +70,18 @@ import com.ootd.ai.ui.components.OotdGuideBookIcon
 import com.ootd.ai.ui.components.OotdScanIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
 import com.ootd.ai.ui.theme.AndroidTheme
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdAlabaster
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
 import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdSpacing
@@ -133,6 +137,7 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val layoutMetrics = LocalOotdLayoutMetrics.current
+        val bottomDockInset = LocalOotdBottomDockInset.current
         val fontScale = LocalDensity.current.fontScale
         val isCompactWidth = maxWidth < 340.dp
         val isLargeFont = fontScale >= 1.45f
@@ -143,7 +148,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(bottom = OotdSpacing.Space300)
+                .padding(bottom = bottomDockInset + OotdSpacing.Space300)
         ) {
             // 1. 画廊页头（56–60 dp）
             Row(
@@ -294,11 +299,11 @@ fun HomeScreen(
 
             Spacer(Modifier.height(OotdSpacing.Space200))
 
-            // 2.5 On-the-Rack 数字衣架展厅入口卡（70% 晴川蓝液态玻璃特色卡）
-            LiquidGlassSurface(
+            // 2.5 On-the-Rack 数字衣架展厅入口卡（静态内容卡严格保持不透明锐利，符合分层规范并完整响应盲人高对比）
+            Surface(
                 shape = RoundedCornerShape(OotdRadius.Medium),
-                tone = LiquidGlassTone.SKY_TINT,
-                elevation = 8.dp,
+                color = OotdPaper,
+                border = BorderStroke(1.dp, OotdHairlineStrong),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
@@ -319,8 +324,8 @@ fun HomeScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(OotdRadius.Small),
-                            color = Color(0xFFEAF5FD),
-                            border = BorderStroke(1.dp, Color(0xFF8CCCF4).copy(alpha = 0.7f)),
+                            color = OotdAccentIndigoSoft,
+                            border = BorderStroke(1.dp, OotdHairline),
                             modifier = Modifier.size(42.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -345,14 +350,14 @@ fun HomeScreen(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = Color(0xFF8CCCF4).copy(alpha = 0.28f)
+                                    color = OotdAccentIndigoSoft
                                 ) {
                                     Text(
                                         text = "ON-THE-RACK",
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 1.sp,
-                                        color = Color(0xFF172540),
+                                        color = OotdAccentIndigo,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -366,19 +371,12 @@ fun HomeScreen(
                             )
                         }
                     }
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(OotdRadius.Pill),
-                        tone = LiquidGlassTone.FROSTED,
-                        elevation = 3.dp
-                    ) {
-                        Text(
-                            text = "进入 ›",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = OotdAccentIndigo,
-                            modifier = Modifier.padding(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space075)
-                        )
-                    }
+                    Text(
+                        text = "进入 ›",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OotdAccentIndigo
+                    )
                 }
             }
 
@@ -558,7 +556,7 @@ private fun HeroLookShowcase(
 ) {
     val talkBackDesc = "${featured.title}，${featured.subtitle}，3D 试穿这套"
     val backdropBrush = Brush.verticalGradient(
-        colors = listOf(OotdAlabaster, OotdStudioColors.GalleryBottom.copy(alpha = 0.72f))
+        colors = listOf(OotdAlabaster, OotdLinen)
     )
 
     Box(
@@ -703,12 +701,10 @@ private fun HeroTextAndAction(
 
         Spacer(Modifier.height(4.dp))
 
-        // 主按钮外观（70% 深曜石液态玻璃胶囊；语义与整块封面合并，防止 TalkBack 重复朗读）
-        LiquidGlassSurface(
-            tone = LiquidGlassTone.OBSIDIAN_CTA,
+        // 主按钮外观（实色锐利高对比主 CTA，严格符合分层规范并在盲人模式下自动切为亮黄×黑字）
+        Surface(
+            color = OotdNavy,
             shape = RoundedCornerShape(OotdRadius.Pill),
-            elevation = 10.dp,
-            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .heightIn(min = OotdTouchTarget.Min)
                 .clearAndSetSemantics { }
@@ -721,13 +717,13 @@ private fun HeroTextAndAction(
                     text = "3D 试穿这套",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = OotdOnInk,
                     maxLines = 1
                 )
                 Spacer(Modifier.width(OotdSpacing.Space100))
                 Text(
                     text = "→",
-                    color = Color.White,
+                    color = OotdOnInk,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -847,7 +843,7 @@ private fun HeroLoadFallback(
             Button(
                 onClick = onRetry,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("重新加载") }
             OutlinedButton(
@@ -878,7 +874,7 @@ private fun HeroEmptyWardrobe(
             Button(
                 onClick = onOpenWardrobe,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("去衣橱添加衣物") }
             OutlinedButton(
@@ -958,13 +954,13 @@ private fun GuideStepRow(
             modifier = Modifier
                 .size(20.dp)
                 .clip(CircleShape)
-                .background(OotdInk),
+                .background(OotdNavy),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = index.toString(),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = OotdOnInk,
                 fontSize = 10.5.sp
             )
         }

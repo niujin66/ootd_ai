@@ -74,6 +74,7 @@ import com.ootd.ai.ui.components.OotdHangerIcon
 import com.ootd.ai.ui.components.OotdRefreshIcon
 import com.ootd.ai.ui.components.ReconstructUploadCard
 import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
@@ -84,6 +85,8 @@ import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRose
 import com.ootd.ai.ui.theme.OotdSpacing
@@ -184,6 +187,7 @@ fun WardrobeScreen(
             .background(OotdAlabaster)
     ) {
         val layoutMetrics = LocalOotdLayoutMetrics.current
+        val bottomDockInset = LocalOotdBottomDockInset.current
         val horizontalPad = layoutMetrics.screenMargin
         val gridCols = layoutMetrics.wardrobeColumns
 
@@ -191,7 +195,7 @@ fun WardrobeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPad, vertical = OotdSpacing.Space200),
+                .padding(start = horizontalPad, end = horizontalPad, top = OotdSpacing.Space200, bottom = bottomDockInset + OotdSpacing.Space300),
             verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
         ) {
             // 1. 页头：我的衣橱 6 件 | 70% 液态玻璃同步圆钮 + 展厅 + 上传胶囊
@@ -258,7 +262,7 @@ fun WardrobeScreen(
                         elevation = 6.dp,
                         contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
                     ) {
-                        Text("+ 上传", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        Text("+ 上传", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -405,7 +409,7 @@ fun WardrobeScreen(
                             Button(
                                 onClick = onOpenTryOn,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White)
+                                colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk)
                             ) {
                                 Text("进入 3D 试衣间")
                             }
@@ -510,7 +514,7 @@ private fun GarmentWardrobeTile(
     val meta = remember(garment.assetId, garment.label, garment.slot, customMetaMap, catalogVersion) {
         GarmentUiCatalog.resolveVisualMeta(garment, customMetaMap, catalogVersion)
     }
-    val wellColor = remember(meta.primaryColorArgb) { garmentWellColorFor(meta) }
+    val wellColor = garmentWellColorFor(meta)
 
     Column(modifier = modifier) {
         Box(
@@ -683,7 +687,7 @@ private fun GarmentDetailDialog(
         confirmButton = {
             Button(
                 onClick = onTryOn,
-                colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text("3D 试穿")
@@ -1036,7 +1040,7 @@ private fun UploadCustomAssetDialog(
                 val canSubmitPhoto = mode != UploadModalMode.PHOTO || pickedTemplate != null
                 Button(
                     enabled = !working && canSubmitPhoto,
-                    colors = ButtonDefaults.buttonColors(containerColor = OotdInk, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                     onClick = {
                         errorMsg = null
                         if (mode == UploadModalMode.PHOTO) {
@@ -1095,7 +1099,7 @@ private fun UploadCustomAssetDialog(
                     }
                 ) {
                     if (working) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = OotdOnInk)
                         Spacer(Modifier.width(6.dp))
                         Text("处理中…")
                     } else {

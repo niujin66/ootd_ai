@@ -48,6 +48,7 @@ import com.ootd.ai.data.StoredAuthSession
 import com.ootd.ai.ui.components.OotdSettingsGearIcon
 import com.ootd.ai.ui.components.OotdShieldIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
@@ -94,12 +95,14 @@ fun ProfileScreen(
         else -> "待登录"
     }
 
+    val bottomDockInset = LocalOotdBottomDockInset.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(cs.background)
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 28.dp)
+            .padding(bottom = bottomDockInset + 28.dp)
     ) {
         // 顶部栏：「我的」+ 独立齿轮「设置」入口
         Row(

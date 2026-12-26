@@ -108,6 +108,8 @@ import com.ootd.ai.ui.components.OotdSunIcon
 import com.ootd.ai.ui.components.TryOnV2ControlsBar
 import com.ootd.ai.ui.components.TryOnStageSnapshot
 import com.ootd.ai.ui.components.garmentWellColorFor
+import com.ootd.ai.ui.theme.LocalOotdDarkTheme
+import com.ootd.ai.ui.theme.LocalOotdHighContrast
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
@@ -802,13 +804,39 @@ private fun TryOnContent(
         }
     }
 
-    val isDarkStage = lightPreset.isDark
-    val chromeInk = if (isDarkStage) Color(0xFFF4F2EE) else OotdInk
-    val chromeMuted = if (isDarkStage) Color(0xFFB2AEA6) else OotdInkMuted
-    val chromeBorder = if (isDarkStage) OotdStudioColors.HairlineStrong else OotdHairline
-    val drawerBg = if (isDarkStage) OotdStudioColors.GlassCard.copy(alpha = 0.96f) else OotdPaper
-    val accentColor = if (isDarkStage) OotdStudioColors.Cyan else OotdAccentIndigo
-    val accentSoftBg = if (isDarkStage) OotdStudioColors.GlassSurface else OotdAccentIndigoSoft
+    val highContrast = LocalOotdHighContrast.current
+    val darkTheme = LocalOotdDarkTheme.current
+    val isDarkStage = lightPreset.isDark || highContrast || darkTheme
+    val chromeInk = when {
+        highContrast -> MaterialTheme.colorScheme.onSurface
+        isDarkStage -> Color(0xFFF4F2EE)
+        else -> OotdInk
+    }
+    val chromeMuted = when {
+        highContrast -> MaterialTheme.colorScheme.onSurfaceVariant
+        isDarkStage -> Color(0xFFB2AEA6)
+        else -> OotdInkMuted
+    }
+    val chromeBorder = when {
+        highContrast -> MaterialTheme.colorScheme.outline
+        isDarkStage -> OotdStudioColors.HairlineStrong
+        else -> OotdHairline
+    }
+    val drawerBg = when {
+        highContrast -> MaterialTheme.colorScheme.surface
+        isDarkStage -> OotdStudioColors.GlassCard.copy(alpha = 0.96f)
+        else -> OotdPaper
+    }
+    val accentColor = when {
+        highContrast -> MaterialTheme.colorScheme.primary
+        isDarkStage -> OotdStudioColors.Cyan
+        else -> OotdAccentIndigo
+    }
+    val accentSoftBg = when {
+        highContrast -> MaterialTheme.colorScheme.primaryContainer
+        isDarkStage -> OotdStudioColors.GlassSurface
+        else -> OotdAccentIndigoSoft
+    }
 
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {

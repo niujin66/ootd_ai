@@ -52,11 +52,18 @@ import com.ootd.ai.data.FitEvaluateResponse
 import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.StoreFavoriteStore
 import com.ootd.ai.data.StoreProduct
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
+import com.ootd.ai.ui.theme.OotdAlabaster
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,11 +144,14 @@ fun StoreScreen(
         }
     }
 
+    val layoutMetrics = LocalOotdLayoutMetrics.current
+    val bottomDockInset = LocalOotdBottomDockInset.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F5))
-            .padding(horizontal = 16.dp)
+            .background(OotdAlabaster)
+            .padding(horizontal = layoutMetrics.screenMargin)
     ) {
         Spacer(Modifier.height(14.dp))
         Row(
@@ -174,12 +184,12 @@ fun StoreScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
-                        .background(if (active) OotdNavy else Color.White)
+                        .background(if (active) OotdNavy else OotdPaper)
                         .border(1.dp, if (active) OotdNavy else OotdHairline, RoundedCornerShape(18.dp))
                         .clickable { selectedCategory = key }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
-                    Text(label, fontSize = 12.sp, color = if (active) Color.White else OotdNavy)
+                    Text(label, fontSize = 12.sp, color = if (active) OotdOnInk else OotdNavy)
                 }
             }
         }
@@ -192,7 +202,7 @@ fun StoreScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) Color(0xFFE6EEF6) else Color.White)
+                            .background(if (active) OotdAccentIndigoSoft else OotdPaper)
                             .border(1.dp, if (active) OotdAccentIndigo else OotdHairline, RoundedCornerShape(12.dp))
                             .clickable { selectedShop = id }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -217,7 +227,7 @@ fun StoreScreen(
             errorMsg != null -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(errorMsg ?: "加载失败", color = Color(0xFFB64444), fontSize = 13.sp)
+                        Text(errorMsg ?: "加载失败", color = OotdRose, fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(onClick = { fetchProducts() }) { Text("重新连接") }
                     }
@@ -234,10 +244,10 @@ fun StoreScreen(
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
+                    columns = GridCells.Fixed(layoutMetrics.wardrobeColumns),
+                    verticalArrangement = Arrangement.spacedBy(OotdSpacing.GridGutter),
+                    horizontalArrangement = Arrangement.spacedBy(OotdSpacing.GridGutter),
+                    contentPadding = PaddingValues(bottom = bottomDockInset + OotdSpacing.Space200),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(filtered, key = { it.productId }) { item ->
@@ -309,8 +319,8 @@ fun StoreScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF3F6FA))
-                        .border(1.dp, Color(0xFFDDE6EE), RoundedCornerShape(10.dp))
+                        .background(OotdAccentIndigoSoft)
+                        .border(1.dp, OotdHairline, RoundedCornerShape(10.dp))
                         .padding(12.dp)
                 ) {
                     when {
@@ -351,7 +361,7 @@ fun StoreScreen(
                             detailProduct = null
                             onTryOnProduct(activeDetail)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = OotdNavy),
+                        colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                         modifier = Modifier.weight(1.4f)
                     ) {
                         Text("一键加入试衣间")
@@ -374,7 +384,7 @@ private fun ProductCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White)
+            .background(OotdPaper)
             .border(1.dp, OotdHairline, RoundedCornerShape(14.dp))
             .clickable { onOpenDetail() }
             .padding(12.dp),
@@ -388,7 +398,7 @@ private fun ProductCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFEAF0F6))
+                    .background(OotdAccentIndigoSoft)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text("3D 可试穿", fontSize = 10.sp, color = OotdAccentIndigo, fontWeight = FontWeight.Medium)
@@ -396,7 +406,7 @@ private fun ProductCard(
             Text(
                 text = if (isFav) "★" else "☆",
                 fontSize = 16.sp,
-                color = if (isFav) Color(0xFFAE701C) else OotdInkMuted,
+                color = if (isFav) OotdAccentIndigo else OotdInkMuted,
                 modifier = Modifier.clickable { onToggleFav() }
             )
         }
@@ -420,7 +430,7 @@ private fun ProductCard(
                     .clickable { onTryOn() }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                Text("试穿", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                Text("试穿", fontSize = 11.sp, color = OotdOnInk, fontWeight = FontWeight.Medium)
             }
         }
     }

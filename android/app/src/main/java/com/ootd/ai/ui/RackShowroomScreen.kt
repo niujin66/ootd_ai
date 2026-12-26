@@ -99,10 +99,13 @@ import com.ootd.ai.data.RackBitmapLoader
 import com.ootd.ai.data.RackColorwaySpec
 import com.ootd.ai.data.RackGarmentSpec
 import com.ootd.ai.data.RackShowroomCatalog
+import com.ootd.ai.ui.components.LiquidGlassBackdropHost
 import com.ootd.ai.ui.components.LiquidGlassCircleButton
 import com.ootd.ai.ui.components.LiquidGlassPillButton
 import com.ootd.ai.ui.components.LiquidGlassSurface
 import com.ootd.ai.ui.components.LiquidGlassTone
+import com.ootd.ai.ui.theme.LocalOotdDarkTheme
+import com.ootd.ai.ui.theme.LocalOotdHighContrast
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdSpacing
@@ -117,15 +120,46 @@ private enum class NativeRackMode {
     PDP_VIEW
 }
 
-// 严格复刻参考视频的旗舰阻尼曲线，色调融合衣序暖白影棚与晴川蓝吉祥物品牌体系
+// 严格复刻参考视频的旗舰阻尼曲线，完整响应默认暖白画廊 / 暗夜曜石 / 盲人高对比纯黑×亮黄三态主题
 private val RackEditorialEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val RackWallTop = Color(0xFFF6F5F1)
-private val RackWallMid = Color(0xFFEFEFEC)
-private val RackWallEdge = Color(0xFFE3E1DB)
-private val RackInk = Color(0xFF111317)
-private val RackInkMuted = Color(0xFF6B7078)
-private val RackSkyAccent = Color(0xFF8CCCF4) // 取自衣序小蓝兔卫衣与衣柜门的品牌晴川蓝
-private val RackIndigoInk = Color(0xFF172540)
+private val RackWallTop: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFF000000)
+    LocalOotdDarkTheme.current -> Color(0xFF141922)
+    else -> Color(0xFFF6F5F1)
+}
+private val RackWallMid: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFF000000)
+    LocalOotdDarkTheme.current -> Color(0xFF0F131B)
+    else -> Color(0xFFEFEFEC)
+}
+private val RackWallEdge: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFF0A0A0D)
+    LocalOotdDarkTheme.current -> Color(0xFF0A0D12)
+    else -> Color(0xFFE3E1DB)
+}
+private val RackInk: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFFFFFFFF)
+    LocalOotdDarkTheme.current -> Color(0xFFF3F1EC)
+    else -> Color(0xFF111317)
+}
+private val RackInkMuted: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFFFFEA75)
+    LocalOotdDarkTheme.current -> Color(0xFFA6B0BD)
+    else -> Color(0xFF6B7078)
+}
+private val RackSkyAccent: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFFFFD60A)
+    else -> Color(0xFF8CCCF4)
+}
+private val RackIndigoInk: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFF000000)
+    else -> Color(0xFF172540)
+}
+private val RackActionText: Color @Composable get() = when {
+    LocalOotdHighContrast.current -> Color(0xFFFFD60A)
+    LocalOotdDarkTheme.current -> Color(0xFF7CC2EC)
+    else -> Color(0xFF172540)
+}
 
 /**
  * 衣序「On-the-Rack」原生数字衣架展厅（Jetpack Compose 60/120Hz）：
@@ -281,7 +315,9 @@ fun RackShowroomScreen(
         label = "flip3d"
     )
 
-    // 整个展厅外壳（最底部常驻无限滚动条永不卸载重置！）
+    val rackIsDark = LocalOotdDarkTheme.current || LocalOotdHighContrast.current
+
+    // 整个展厅外壳（最底部常驻无限滚动条永不卸载重置；挂衣区通过 LiquidGlassBackdropHost 为浮钮提供实时边缘折射）
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -295,121 +331,123 @@ fun RackShowroomScreen(
         // ================================================================
         // 主展厅空间画布（底部预留 28.dp 给常驻跑马灯）
         // ================================================================
-        Box(
+        LiquidGlassBackdropHost(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = 28.dp)
-                .navigationBarsPadding()
-        ) {
-            // 1. 顶部画廊栏（Overview 可见，Focus 自动淡出；操作按钮采用 70% 液态玻璃）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150)
-                    .alpha(headerAlpha),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                LiquidGlassPillButton(
-                    onClick = onBack,
-                    enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                    darkSurface = false,
-                    minHeight = OotdTouchTarget.CompactButton,
-                    elevation = 6.dp,
-                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
-                    accessibilityLabel = "返回上一页"
-                ) {
-                    Text(
-                        text = "← 返回",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp,
-                        color = RackInk
-                    )
-                }
-
-                // 中央品牌徽标 + 小巧精致衣序小蓝兔吉祥物印章
+                .navigationBarsPadding(),
+            overlay = {
+                // 1. 顶部画廊悬浮光学液态玻璃栏（Overview 可见，Focus 自动淡出）
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150)
+                        .alpha(headerAlpha),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.mascot_bunny),
-                        contentDescription = "衣序吉祥物",
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, RackInk.copy(alpha = 0.14f), CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                    Surface(
-                        color = RackSkyAccent,
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.2.dp, RackIndigoInk)
+                    LiquidGlassPillButton(
+                        onClick = onBack,
+                        enabled = mode == NativeRackMode.RACK_OVERVIEW,
+                        darkSurface = rackIsDark,
+                        minHeight = OotdTouchTarget.CompactButton,
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                        accessibilityLabel = "返回上一页"
                     ) {
                         Text(
-                            text = "OOTD",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 2.sp,
-                            color = RackIndigoInk,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = "← 返回",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.sp,
+                            color = RackInk
                         )
                     }
-                    Text(
-                        text = "ATELIER",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.2.sp,
-                        color = RackInk
-                    )
+
+                    // 中央品牌徽标 + 小巧精致衣序小蓝兔吉祥物印章
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.mascot_bunny),
+                            contentDescription = "衣序吉祥物",
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, RackInk.copy(alpha = 0.14f), CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                        Surface(
+                            color = RackSkyAccent,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.2.dp, RackIndigoInk)
+                        ) {
+                            Text(
+                                text = "OOTD",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 2.sp,
+                                color = RackIndigoInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = "ATELIER",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.2.sp,
+                            color = RackInk
+                        )
+                    }
+
+                    LiquidGlassPillButton(
+                        onClick = { showUpload2dDialog = true },
+                        enabled = mode == NativeRackMode.RACK_OVERVIEW,
+                        tone = LiquidGlassTone.SKY_TINT,
+                        darkSurface = rackIsDark,
+                        minHeight = OotdTouchTarget.CompactButton,
+                        elevation = 6.dp,
+                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
+                        accessibilityLabel = "上传 2D 衣物图挂上衣架"
+                    ) {
+                        Text(
+                            text = "+ 2D 挂衣",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = RackActionText
+                        )
+                    }
                 }
 
-                LiquidGlassPillButton(
-                    onClick = { showUpload2dDialog = true },
-                    enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                    tone = LiquidGlassTone.SKY_TINT,
-                    darkSurface = false,
-                    minHeight = OotdTouchTarget.CompactButton,
-                    elevation = 6.dp,
-                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
-                    accessibilityLabel = "上传 2D 衣物图挂上衣架"
-                ) {
-                    Text(
-                        text = "+ 2D 挂衣",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = RackIndigoInk
-                    )
+                // 2. Focus 模式右上角极简光学液态玻璃「关闭 ×」浮钮
+                if (closeAlpha > 0.01f) {
+                    LiquidGlassPillButton(
+                        onClick = { mode = NativeRackMode.RACK_OVERVIEW },
+                        darkSurface = rackIsDark,
+                        minHeight = OotdTouchTarget.CompactButton,
+                        elevation = 8.dp,
+                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100),
+                        accessibilityLabel = "退出单品聚焦模式",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = OotdSpacing.Space150, end = OotdSpacing.Space200)
+                            .alpha(closeAlpha)
+                    ) {
+                        Text(
+                            text = "关闭 ×",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                            color = RackInk
+                        )
+                    }
                 }
             }
-
-            // 2. Focus 模式右上角极简 70% 液态玻璃「关闭 ×」按钮
-            if (closeAlpha > 0.01f) {
-                LiquidGlassPillButton(
-                    onClick = { mode = NativeRackMode.RACK_OVERVIEW },
-                    darkSurface = false,
-                    minHeight = OotdTouchTarget.CompactButton,
-                    elevation = 8.dp,
-                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100),
-                    accessibilityLabel = "退出单品聚焦模式",
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = OotdSpacing.Space150, end = OotdSpacing.Space200)
-                        .alpha(closeAlpha)
-                ) {
-                    Text(
-                        text = "关闭 ×",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                        color = RackInk
-                    )
-                }
-            }
+        ) {
 
             // 3. 共享衣架横杆 + 悬挂衣物层（在 Focus 态退至后景做真实浅景深虚化 + 同步平移）
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -540,8 +578,8 @@ fun RackShowroomScreen(
                                     wipeIncomingColorIdx = null
                                     mode = NativeRackMode.PDP_VIEW
                                 },
-                                tone = LiquidGlassTone.FROSTED,
-                                darkSurface = false,
+                                tone = LiquidGlassTone.CLEAR,
+                                darkSurface = rackIsDark,
                                 minHeight = OotdTouchTarget.Min,
                                 elevation = 8.dp,
                                 contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
@@ -550,8 +588,7 @@ fun RackShowroomScreen(
                                     text = "查看详情与尺码",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp,
-                                    color = RackInk
+                                    letterSpacing = 1.sp
                                 )
                             }
                             LiquidGlassPillButton(
@@ -560,7 +597,7 @@ fun RackShowroomScreen(
                                     onTryOnGarment(items[idx].linkedAssetId)
                                 },
                                 tone = LiquidGlassTone.OBSIDIAN_CTA,
-                                darkSurface = false,
+                                darkSurface = rackIsDark,
                                 minHeight = OotdTouchTarget.Min,
                                 elevation = 10.dp,
                                 contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
@@ -569,8 +606,7 @@ fun RackShowroomScreen(
                                     text = "3D 上身试穿 ↗",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp,
-                                    color = Color.White
+                                    letterSpacing = 1.sp
                                 )
                             }
                         }
@@ -630,31 +666,31 @@ fun RackShowroomScreen(
                         }
                     }
 
-                    // 左右极简 70% 液态玻璃圆形轮播箭头按钮（48dp 标准无障碍热区）
+                    // 左右极简光学液态玻璃圆形轮播箭头按钮（48dp 标准无障碍热区）
                     LiquidGlassCircleButton(
                         onClick = { stepCarousel(-1) },
                         accessibilityLabel = "切换上一件成衣",
-                        darkSurface = false,
+                        darkSurface = rackIsDark,
                         size = OotdTouchTarget.Min,
                         elevation = 8.dp,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(start = OotdSpacing.Space150)
                     ) {
-                        Text("←", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = RackInk)
+                        Text("←", fontSize = 17.sp, fontWeight = FontWeight.Medium)
                     }
 
                     LiquidGlassCircleButton(
                         onClick = { stepCarousel(1) },
                         accessibilityLabel = "切换下一件成衣",
-                        darkSurface = false,
+                        darkSurface = rackIsDark,
                         size = OotdTouchTarget.Min,
                         elevation = 8.dp,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = OotdSpacing.Space150)
                     ) {
-                        Text("→", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = RackInk)
+                        Text("→", fontSize = 17.sp, fontWeight = FontWeight.Medium)
                     }
 
                     // 中央 3D 翻面单品展示 + 底部错峰控件
@@ -722,15 +758,15 @@ fun RackShowroomScreen(
                             onSelectBack = { isBackFace = it }
                         )
 
-                        // SEE AVAILABILITY & 3D TRY-ON 70% 液态玻璃操作胶囊
+                        // SEE AVAILABILITY & 3D TRY-ON 光学液态玻璃操作胶囊
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LiquidGlassPillButton(
                                 onClick = { mode = NativeRackMode.PDP_VIEW },
-                                tone = LiquidGlassTone.FROSTED,
-                                darkSurface = false,
+                                tone = LiquidGlassTone.CLEAR,
+                                darkSurface = rackIsDark,
                                 minHeight = OotdTouchTarget.CompactButton,
                                 elevation = 6.dp,
                                 contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
@@ -739,14 +775,13 @@ fun RackShowroomScreen(
                                     text = "查看详情 ↗",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp,
-                                    color = RackInk
+                                    letterSpacing = 1.sp
                                 )
                             }
                             LiquidGlassPillButton(
                                 onClick = { onTryOnGarment(item.linkedAssetId) },
                                 tone = LiquidGlassTone.OBSIDIAN_CTA,
-                                darkSurface = false,
+                                darkSurface = rackIsDark,
                                 minHeight = OotdTouchTarget.CompactButton,
                                 elevation = 8.dp,
                                 contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100)
@@ -755,8 +790,7 @@ fun RackShowroomScreen(
                                     text = "3D 上身试穿 ↗",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp,
-                                    color = Color.White
+                                    letterSpacing = 1.sp
                                 )
                             }
                         }
@@ -823,9 +857,16 @@ fun RackShowroomScreen(
 
                 @Composable
                 fun PdpSpecPane(paneModifier: Modifier) {
+                    val pdpSpecBg = if (LocalOotdHighContrast.current) Color(0xFF0E0E12)
+                        else if (LocalOotdDarkTheme.current) Color(0xFF151A22)
+                        else Color(0xFFF4F4F2)
+                    val pdpActiveBg = if (LocalOotdHighContrast.current) Color(0xFFFFD60A)
+                        else if (LocalOotdDarkTheme.current) Color(0xFFF3F1EC)
+                        else Color(0xFF0A0A0A)
+                    val pdpActiveFg = if (LocalOotdHighContrast.current || LocalOotdDarkTheme.current) Color(0xFF000000) else Color.White
                     Column(
                         modifier = paneModifier
-                            .background(Color(0xFFF4F4F2))
+                            .background(pdpSpecBg)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space250),
                         verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
@@ -856,8 +897,8 @@ fun RackShowroomScreen(
                                 item.colorways.forEachIndexed { idx, cw ->
                                     val sel = idx == activeCwIdx
                                     Surface(
-                                        color = if (sel) Color(0xFF0A0A0A) else Color.Transparent,
-                                        border = BorderStroke(1.dp, if (sel) Color(0xFF0A0A0A) else RackInk.copy(alpha = 0.28f)),
+                                        color = if (sel) pdpActiveBg else Color.Transparent,
+                                        border = BorderStroke(1.dp, if (sel) pdpActiveBg else RackInk.copy(alpha = 0.28f)),
                                         modifier = Modifier.clickable { triggerColorWipe(idx) }
                                     ) {
                                         Row(
@@ -876,7 +917,7 @@ fun RackShowroomScreen(
                                                 text = cw.shortLabel,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (sel) Color.White else RackInk
+                                                color = if (sel) pdpActiveFg else RackInk
                                             )
                                         }
                                     }
@@ -899,12 +940,12 @@ fun RackShowroomScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(40.dp)
-                                                .background(if (sel) Color(0xFF0A0A0A) else Color.Transparent)
-                                                .border(1.dp, if (sel) Color(0xFF0A0A0A) else RackInk.copy(alpha = 0.28f))
+                                                .background(if (sel) pdpActiveBg else Color.Transparent)
+                                                .border(1.dp, if (sel) pdpActiveBg else RackInk.copy(alpha = 0.28f))
                                                 .clickable { selectedSize = sz },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(sz, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else RackInk)
+                                            Text(sz, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (sel) pdpActiveFg else RackInk)
                                         }
                                     }
                                 }
@@ -925,7 +966,7 @@ fun RackShowroomScreen(
                             }
                         }
 
-                        // 全宽黑色 ADD TO CART + 一键 3D 试穿按钮
+                        // 全宽主操作 ADD TO CART + 一键 3D 试穿按钮
                         Button(
                             onClick = {
                                 bagCount += quantity
@@ -938,8 +979,8 @@ fun RackShowroomScreen(
                             },
                             shape = RoundedCornerShape(2.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (addedFeedback) RackSkyAccent else Color(0xFF0A0A0A),
-                                contentColor = if (addedFeedback) RackIndigoInk else Color.White
+                                containerColor = if (addedFeedback) RackSkyAccent else pdpActiveBg,
+                                contentColor = if (addedFeedback) RackIndigoInk else pdpActiveFg
                             ),
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
@@ -962,14 +1003,14 @@ fun RackShowroomScreen(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.2.sp,
-                                color = RackIndigoInk
+                                color = RackActionText
                             )
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text("工艺与 3D 适配说明", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = RackInkMuted)
                             item.details.forEach { d ->
-                                Text("•  $d", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF343840))
+                                Text("•  $d", fontSize = 12.sp, lineHeight = 18.sp, color = RackInk.copy(alpha = 0.88f))
                             }
                         }
                     }
@@ -1419,12 +1460,16 @@ private fun FrontBackSegmentedPill(
 ) {
     val thumbOffset by animateDpAsState(
         targetValue = if (isBack) 86.dp else 0.dp,
-        animationSpec = tween(320, easing = RackEditorialEase),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
         label = "fbThumb"
     )
+    val darkSurface = LocalOotdDarkTheme.current || LocalOotdHighContrast.current
+    val thumbBg = if (LocalOotdHighContrast.current) Color(0xFFFFD60A) else RackInk
+    val thumbFg = if (LocalOotdHighContrast.current || LocalOotdDarkTheme.current) Color(0xFF000000) else Color.White
     LiquidGlassSurface(
         shape = RoundedCornerShape(OotdRadius.Pill),
-        darkSurface = false,
+        cornerRadius = OotdRadius.Pill,
+        darkSurface = darkSurface,
         elevation = 8.dp,
         modifier = Modifier
             .width(178.dp)
@@ -1441,7 +1486,7 @@ private fun FrontBackSegmentedPill(
                     .width(86.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(OotdRadius.Pill))
-                    .background(RackInk)
+                    .background(thumbBg)
             )
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -1459,7 +1504,7 @@ private fun FrontBackSegmentedPill(
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.6.sp,
-                        color = if (!isBack) Color.White else RackInk
+                        color = if (!isBack) thumbFg else RackInk
                     )
                 }
                 Box(
@@ -1477,7 +1522,7 @@ private fun FrontBackSegmentedPill(
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.6.sp,
-                        color = if (isBack) Color.White else RackInk
+                        color = if (isBack) thumbFg else RackInk
                     )
                 }
             }

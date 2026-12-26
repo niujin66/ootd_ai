@@ -76,6 +76,7 @@ fun isLightGarmentColor(argb: Long): Boolean {
     return lum >= 0.55
 }
 
+@Composable
 fun garmentWellColorFor(
     meta: GarmentVisualMeta,
     isDarkStage: Boolean = false

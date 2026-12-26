@@ -36,10 +36,15 @@ import com.ootd.ai.ui.LayeredConflictPromptState
 import com.ootd.ai.ui.SlotAdaptStatus
 import com.ootd.ai.ui.SlotAdaptationState
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
+import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdNavy
 import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdRoseSoft
 import com.ootd.ai.ui.theme.OotdSpacing
 
 /**
@@ -173,8 +178,8 @@ fun TryOnV2ControlsBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isError) Color(0xFFFFF4F4) else Color(0xFFF3F6FA))
-                    .border(1.dp, if (isError) Color(0xFFF0C7C7) else Color(0xFFDDE6EE), RoundedCornerShape(8.dp))
+                    .background(if (isError) OotdRoseSoft else OotdAccentIndigoSoft)
+                    .border(1.dp, if (isError) OotdRose else OotdHairline, RoundedCornerShape(8.dp))
                     .clickable {
                         if (isError && onRetryAdapt != null) onRetryAdapt()
                         else expandDetails = !expandDetails
@@ -190,11 +195,11 @@ fun TryOnV2ControlsBar(
                         Text(
                             text = detailBanner,
                             fontSize = 11.sp,
-                            color = if (isError) Color(0xFFA63434) else Color(0xFF365B7D),
+                            color = if (isError) OotdRose else OotdInk,
                             modifier = Modifier.weight(1f)
                         )
                         if (isError && onRetryAdapt != null) {
-                            Text("重试", fontSize = 11.sp, color = Color(0xFFA63434), fontWeight = FontWeight.SemiBold)
+                            Text("重试", fontSize = 11.sp, color = OotdRose, fontWeight = FontWeight.SemiBold)
                         } else if (slotAdaptState?.status == SlotAdaptStatus.READY) {
                             Text(if (expandDetails) "收起" else "详情", fontSize = 10.sp, color = OotdAccentIndigo)
                         }
@@ -226,19 +231,19 @@ fun TryOnV2ControlsBar(
             val isBlocking = conflictPrompt.isBlocking
             val isUnverified = conflictPrompt.level == "unverified"
             val bg = when {
-                isBlocking -> Color(0xFFFEF2F2)
-                isUnverified -> Color(0xFFF8FAFC)
-                else -> Color(0xFFFFFBEB)
+                isBlocking -> OotdRoseSoft
+                isUnverified -> OotdLinen
+                else -> OotdAccentIndigoSoft
             }
             val bd = when {
-                isBlocking -> Color(0xFFDC2626)
-                isUnverified -> Color(0xFF64748B)
-                else -> Color(0xFFD97706)
+                isBlocking -> OotdRose
+                isUnverified -> OotdHairline
+                else -> OotdAccentIndigo
             }
             val fg = when {
-                isBlocking -> Color(0xFF7F1D1D)
-                isUnverified -> Color(0xFF334155)
-                else -> Color(0xFF78350F)
+                isBlocking -> OotdRose
+                isUnverified -> OotdInkMuted
+                else -> OotdInk
             }
             Column(
                 modifier = Modifier
