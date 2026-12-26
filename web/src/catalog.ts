@@ -265,12 +265,12 @@ export function resolveGarmentMeta(
   }
   if (id === "top-003") {
     return {
-      shortName: "实拍挂版卫衣 T",
-      miniName: "挂版卫衣",
-      fabricNote: "2DGS 点云实拍重建 · 立体肌理",
-      styleTag: "2DGS 实拍",
-      primaryColor: "#495463",
-      secondaryColor: "#2f3845",
+      shortName: "雾霾蓝牛津纺衬衫",
+      miniName: "雾霾蓝衬衫",
+      fabricNote: "长绒棉牛津纺 · 挺括微肌理",
+      styleTag: "通勤衬衫",
+      primaryColor: "#6b8299",
+      secondaryColor: "#4f6478",
       hasWeave: true,
     };
   }
@@ -309,12 +309,12 @@ export function resolveGarmentMeta(
   }
   if (id === "bottom-003") {
     return {
-      shortName: "深咖直筒西裤",
-      miniName: "深咖西裤",
-      fabricNote: "垂坠精纺斜纹 · 修饰腿型廓形",
+      shortName: "炭灰九分休闲西裤",
+      miniName: "炭灰西裤",
+      fabricNote: "垂感 TR 精纺 · 修饰腿型廓形",
       styleTag: "质感通勤",
-      primaryColor: "#52463e",
-      secondaryColor: "#362e29",
+      primaryColor: "#45484f",
+      secondaryColor: "#2f3238",
       hasWeave: true,
     };
   }

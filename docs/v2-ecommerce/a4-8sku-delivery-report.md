@@ -52,6 +52,12 @@
 - 而 `check_package_seams.py` 仍报 **10.4% / 10.5%**。原因：它用的是 `trimesh.proximity.signed_distance`，对**非水密**人体网格（`person-001` 有 3,304 条边界边）会大量误判为"体内"；且双面壳的内层表面本就贴在体表 1–2 mm 处，会被整层计入。
 - **建议 C 岗**：把 `asset_validation` 的 clip 指标换成 `garment_pipeline_core` 的法线法（或先把人体 weld 成水密再算），否则同一件衣服在两套口径下能差 10 倍。
 
+> **2026-12-24 C 岗复核更新（替代 §3 原“原因”与 §五第 4 条中的旧口径判断）**
+> - 原记录称 `check_package_seams.py` 调用 `trimesh.proximity.signed_distance`，与实际代码不符。旧 `_check_garment_body_clearance` 实际是纯 NumPy 顶点最近邻 + `abs(gn·bn) >= 0.20` + 局部切平面投影；双面壳内层与顶点采样偏差都会被计入，因此不能把 10.4% / 10.5% 当作外表面真实穿模。
+> - 已在 `feat/v2-c-clearance-metric` 改为**最近三角面的精确欧氏距离 + 人体外法向定符号**，并按有向法向同向（`gn·bn >= 0.20`）仅统计外表面；同向样本不足 50% 时自动回退全样本，避免绕序异常令检查失效。测量失败会阻断校验，不再静默通过；2 mm 穿模阈值保持不变，并保留未筛选的诊断值。
+> - C 岗正式校验实测（每件 3000 个均匀样本）：`top-001` 0.16%、`top-002` 0.43%、`top-003` 0.08%、`outer-001` 0.00%、`outer-002` 0.13%、`bottom-001` 0.36%、`bottom-002` 0.24%、`bottom-003` 0.04%（未筛选 0.10%–2.17%）；其中 `top-002` 外法向样本仅 48.3%，按规则回退全样本统计。该数值与 A 岗按 `<0 mm` 统计的约 0.3%–0.4% 不要求逐位相同，但已处于同一量级。
+> - 2026-12-24 对齐最新主干（含 §七 `bottom-001/002` 补回 `NORMAL`）后复验：`export_glb_guard` **9/9 clean**，`validate_asset_package.py --expected-garments 8 --integrity-gate` **通过（exit 0，0 error）**，8 件衣物均 `has_normals=true / primitives_missing_normal=0`；非流形边、`size_chart_ref` 未识别、部分 UV 超出 [0,1] 仍以 warning 保留。隔离库执行 `seed_v2_catalog.py --import-package ... --expected-garments 8`：`products_seeded=8`、`pending_a4_products=[]`。
+
 ## 四、门禁
 
 ```

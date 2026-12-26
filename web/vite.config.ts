@@ -3,19 +3,22 @@ import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 const V5_FINAL_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-2dgs-v5-final");
+const SHARED_V5_FINAL_ASSETS_DIR = path.resolve(__dirname, "../shared-models/fullbody-2dgs-v5-final");
 const V5_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-2dgs-v5-head4k");
 const V4_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-2dgs-v4");
 const FALLBACK_DEMO_ASSETS_DIR = path.resolve(__dirname, "../outputs/fullbody-real-03-fixed");
 const ANDROID_LOCAL_DEMO_DIR = path.resolve(__dirname, "../android/app/src/main/assets/local-demo");
 const DEMO_ASSETS_DIR = fs.existsSync(path.join(V5_FINAL_ASSETS_DIR, "manifest.json"))
   ? V5_FINAL_ASSETS_DIR
-  : fs.existsSync(path.join(V5_ASSETS_DIR, "manifest.json"))
-    ? V5_ASSETS_DIR
-    : fs.existsSync(path.join(V4_ASSETS_DIR, "manifest.json"))
-      ? V4_ASSETS_DIR
-      : fs.existsSync(path.join(FALLBACK_DEMO_ASSETS_DIR, "manifest.json"))
-        ? FALLBACK_DEMO_ASSETS_DIR
-        : ANDROID_LOCAL_DEMO_DIR;
+  : fs.existsSync(path.join(SHARED_V5_FINAL_ASSETS_DIR, "manifest.json"))
+    ? SHARED_V5_FINAL_ASSETS_DIR
+    : fs.existsSync(path.join(V5_ASSETS_DIR, "manifest.json"))
+      ? V5_ASSETS_DIR
+      : fs.existsSync(path.join(V4_ASSETS_DIR, "manifest.json"))
+        ? V4_ASSETS_DIR
+        : fs.existsSync(path.join(FALLBACK_DEMO_ASSETS_DIR, "manifest.json"))
+          ? FALLBACK_DEMO_ASSETS_DIR
+          : ANDROID_LOCAL_DEMO_DIR;
 
 function demoAssetsMiddleware(): Plugin {
   const mountHandler = (reqPath: string | undefined, res: import("node:http").ServerResponse, next: () => void) => {

@@ -103,6 +103,8 @@ export interface V2ConsumerBarDeps {
   setCameraState: (state: { pos: [number, number, number]; target: [number, number, number] }) => void;
   captureSnapshot: () => string;
   getDiagnostics: () => StageDiagnostics;
+  resetLoadTimings?: () => void;
+  getLastPerfStats?: () => { download_ms: number; parse_ms: number; render_ms: number; cache_hits: number; model_loads: number };
   onToast: (msg: string) => void;
 }
 
@@ -126,6 +128,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
   const cancelShareBtn = document.getElementById("v2CancelShareBtn") as HTMLButtonElement | null;
   const shareHintEl = document.getElementById("v2ShareHint") as HTMLElement | null;
   const shareBannerEl = document.getElementById("shareReadonlyBanner") as HTMLElement | null;
+  const shareDecisionBannerEl = document.getElementById("shareDecisionBanner") as HTMLElement | null;
 
   const compareBtnA = document.getElementById("v2CompareBtnA") as HTMLButtonElement | null;
   const compareBtnB = document.getElementById("v2CompareBtnB") as HTMLButtonElement | null;
@@ -401,15 +404,29 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
           typeof col?.outer_surface_visible_clip_rate === "number"
             ? `${(col.outer_surface_visible_clip_rate * 100).toFixed(2)}%`
             : "—";
-        const warnText = st.fitWarnings.length ? ` | 提示：${st.fitWarnings.join("；")}` : "";
         const confLabel =
           st.confidenceLevel === "high" ? "高" : st.confidenceLevel === "medium" ? "中" : "低";
         adaptDetailEl.hidden = false;
         adaptDetailEl.className = "v2-adapt-detail";
-        adaptDetailEl.textContent =
-          `当前 ${st.size} 码（缓存 ${st.cacheKey?.slice(0, 8) || "—"}）｜` +
-          `松量：${easeEntries || "已按尺码表计算"}｜` +
-          `外表面近似穿模 ${clipVal}（计算质量：${confLabel}）${warnText}`;
+        const friendlySummary =
+          `当前 ${st.size} 码｜松紧余量：${easeEntries || "已按尺码表匹配"}` +
+          `${st.fitWarnings.length ? `｜提醒：${st.fitWarnings.join("；")}` : "｜版型自然"}`;
+        const techMeta =
+          `cache=${st.cacheKey?.slice(0, 12) || "—"} | outer_clip=${clipVal} | confidence=${confLabel} | algo=${st.report.algo_version || "—"}`;
+        adaptDetailEl.innerHTML = "";
+        const sumSpan = document.createElement("div");
+        sumSpan.textContent = friendlySummary;
+        const details = document.createElement("details");
+        details.className = "v2-tech-details";
+        const summary = document.createElement("summary");
+        summary.textContent = "查看技术参数";
+        const body = document.createElement("div");
+        body.className = "v2-tech-body";
+        body.textContent = techMeta;
+        details.appendChild(summary);
+        details.appendChild(body);
+        adaptDetailEl.appendChild(sumSpan);
+        adaptDetailEl.appendChild(details);
       } else {
         adaptDetailEl.hidden = true;
       }
@@ -531,8 +548,32 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     let outerRespRef: GarmentAdaptResponse | null = null;
     let innerMetaForOuter: { key: string; productId: string; size: string } | null = null;
 
+    const tClick = performance.now();
+    deps.resetLoadTimings?.();
+    const reusedSlots: SlotName[] = [];
+    const requestedSlots: SlotName[] = [];
+    const requestMsBySlot: Partial<Record<SlotName, number>> = {};
+    let queueWaitMs = 0;
+
     adaptingBusy = true;
     renderSlotControls();
+
+    const canReuseSlot = (slot: SlotName, resolvedSize: string, prodId: string): boolean => {
+      if (!lastCommitted || reason === "retry") return false;
+      if (lastCommitted.presetId.toLowerCase() !== targetPresetId.toLowerCase()) return false;
+      if ((lastCommitted.bodyUrlOverride || null) !== (targetBodyOverride || null)) return false;
+      if (lastCommitted.selection[slot] !== sel[slot]) return false;
+      if (lastCommitted.sizeBySlot[slot]?.toUpperCase() !== resolvedSize.toUpperCase()) return false;
+      const prevSt = lastCommitted.adaptStateBySlot[slot];
+      if (!prevSt || prevSt.status !== "ready" || !prevSt.adaptedUrl || !prevSt.cacheKey) return false;
+      if (prevSt.productId !== prodId) return false;
+      if (slot === "outerwear") {
+        const prevInnerKey = lastCommitted.adaptStateBySlot.inner_top?.cacheKey ?? null;
+        const curInnerKey = innerMetaForOuter?.key ?? null;
+        if (prevInnerKey !== curInnerKey) return false;
+      }
+      return true;
+    };
 
     const runSlotAdapt = async (slot: SlotName): Promise<{ ok: boolean; resp?: GarmentAdaptResponse; size?: string; productId?: string; errMsg?: string }> => {
       const prod = findProductForAsset(sel[slot]);
@@ -541,17 +582,41 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         return { ok: true };
       }
 
+      const availableSizes = Object.keys(prod.size_chart || {}).map((k) => k.toUpperCase());
+      const requested = stagedSizes[slot].toUpperCase();
+      const resolvedSize = availableSizes.includes(requested) ? requested : (availableSizes[0] || "M");
+      stagedSizes[slot] = resolvedSize;
+
+      // Fast path: reuse unchanged committed slot instead of hammering /v1/garments/adapt & /fit
+      if (canReuseSlot(slot, resolvedSize, prod.product_id) && lastCommitted) {
+        const prevSt = lastCommitted.adaptStateBySlot[slot];
+        reusedSlots.push(slot);
+        stagedUrls[slot] = prevSt.adaptedUrl!;
+        stagedStates[slot] = { ...prevSt, fitWarnings: [...prevSt.fitWarnings] };
+        if (lastCommitted.fitBySlot[slot]) stagedFits[slot] = lastCommitted.fitBySlot[slot];
+        return {
+          ok: true,
+          size: resolvedSize,
+          productId: prod.product_id,
+          resp: {
+            cache_key: prevSt.cacheKey!,
+            adapted_asset_url: prevSt.adaptedUrl!,
+            glb_sha256: prevSt.glbSha256 || "",
+            report: prevSt.report,
+            confidence_level: prevSt.confidenceLevel,
+            fit_warnings: prevSt.fitWarnings,
+          } as GarmentAdaptResponse,
+        };
+      }
+
+      requestedSlots.push(slot);
       const ev = createOrUpdateTryOnEvent(prod.product_id, bodyId, slot, gen);
       ev.state = "LOADING";
       touchedEvents.push(ev);
 
       try {
+        const tReq = performance.now();
         const fitReq = evaluateProductFit(cat, { product_id: prod.product_id, preset_id: bodyId }).catch(() => null);
-        const availableSizes = Object.keys(prod.size_chart || {}).map((k) => k.toUpperCase());
-        const requested = stagedSizes[slot].toUpperCase();
-        const resolvedSize = availableSizes.includes(requested) ? requested : (availableSizes[0] || "M");
-        stagedSizes[slot] = resolvedSize;
-
         const adaptResp = await adaptGarmentForBody(
           cat,
           {
@@ -569,6 +634,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
           controller.signal,
         );
         const fit = await fitReq;
+        requestMsBySlot[slot] = Math.round((performance.now() - tReq) * 100) / 100;
         if (controller.signal.aborted || gen !== generationSeq) {
           ev.state = "STALE";
           return { ok: false, errMsg: "aborted" };
@@ -602,10 +668,12 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
 
     try {
       // 1) 并行准备基础层（inner_top || bottom）
+      const tQueue = performance.now();
       const [innerRes, bottomRes] = await Promise.all([
         runSlotAdapt("inner_top"),
         runSlotAdapt("bottom"),
       ]);
+      queueWaitMs = Math.round((performance.now() - tQueue) * 100) / 100;
       if (controller.signal.aborted || gen !== generationSeq) return;
 
       // 关键红线：内搭已选但失败 -> 整套中止并保持上一套，绝不当作未选内搭继续适配外套
@@ -695,6 +763,32 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       }
 
       // 仅在渲染确认成功后提交新状态并上报事件
+      const totalMs = Math.round((performance.now() - tClick) * 100) / 100;
+      const vStats = deps.getLastPerfStats?.() ?? { download_ms: 0, parse_ms: 0, render_ms: 0, cache_hits: 0, model_loads: 0 };
+      const reqSum = Object.values(requestMsBySlot).reduce((s, n) => s + (n || 0), 0);
+      const perfRecord = {
+        reason,
+        focus_slot: focusSlot || null,
+        preset: bodyId,
+        sizes: { ...stagedSizes },
+        reused_slots: reusedSlots,
+        requested_slots: requestedSlots,
+        request_ms: Math.round(reqSum * 100) / 100,
+        queue_ms: queueWaitMs,
+        download_ms: vStats.download_ms,
+        parse_ms: vStats.parse_ms,
+        render_ms: vStats.render_ms,
+        cache_hits: vStats.cache_hits,
+        total_ms: totalMs,
+        ok: true,
+        timestamp: Date.now(),
+      };
+      (window as unknown as { __ootdLastSwitchPerf?: unknown }).__ootdLastSwitchPerf = perfRecord;
+      adaptDetailEl?.setAttribute("data-last-perf", JSON.stringify(perfRecord));
+      if (new URLSearchParams(window.location.search).get("debug_perf") === "1") {
+        console.info("[OOTD_PERF]", JSON.stringify(perfRecord));
+      }
+
       activePresetId = targetPresetId;
       activeBodyUrlOverride = targetBodyOverride;
       sizeBySlot = { ...stagedSizes };
@@ -865,25 +959,117 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return false;
     }
     document.getElementById("app")?.classList.add("is-share-readonly");
+    // Allow unauthenticated public share links to specify ?api=<url> (same-origin or loopback only, no token ever sent)
+    const rawApiParam = (params.get("api") || "").trim();
+    let safeApiParam = "";
+    if (rawApiParam) {
+      if (rawApiParam.startsWith("/") && !rawApiParam.startsWith("//")) {
+        safeApiParam = rawApiParam;
+      } else {
+        try {
+          const parsed = new URL(rawApiParam);
+          const isSameOrigin = parsed.origin === window.location.origin;
+          const isLoopback =
+            (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+            (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]");
+          if (isSameOrigin || isLoopback) {
+            safeApiParam = parsed.origin + parsed.pathname.replace(/\/+$/, "");
+          }
+        } catch {
+          safeApiParam = "";
+        }
+      }
+    }
     const cat = deps.getCatalog();
-    const baseUrl = cat?.baseUrl || "/api";
+    const baseUrl = safeApiParam || cat?.baseUrl || "/api";
     if (shareBannerEl) {
       shareBannerEl.hidden = false;
       shareBannerEl.textContent = `正在加载公开只读搭配分享（${shareId}）…`;
     }
+    if (shareDecisionBannerEl) {
+      shareDecisionBannerEl.hidden = true;
+      shareDecisionBannerEl.className = "share-decision-banner";
+      shareDecisionBannerEl.textContent = "";
+    }
     try {
+      hideConflictBar();
       const rec = await fetchPublicOutfitShare(baseUrl, shareId);
       const count = rec.garments?.length ?? rec.garment_ids?.length ?? 0;
+      const unavailable = rec.unavailable_garments ?? [];
       await deps.applyShareScene(rec, baseUrl);
+      const hasIncompatible =
+        rec.layer_conflict_level === "incompatible" ||
+        unavailable.some((u) => u.conflict_level === "incompatible");
+      const hasWarning = rec.layer_conflict_level === "warning";
+      const hasUnverified = rec.layer_conflict_level === "unverified" || rec.layer_validation_status === "unverified";
+      const conflictReasons = rec.layer_conflict_reasons || [];
+      if (hasIncompatible) {
+        const conflictItems = unavailable.filter((u) => u.conflict_level === "incompatible");
+        const detailReasons = conflictItems.flatMap((u) =>
+          u.conflict_reasons?.length ? u.conflict_reasons : [u.reason],
+        );
+        const reasonsToShow = detailReasons.length
+          ? detailReasons
+          : conflictReasons.length
+            ? conflictReasons
+            : ["已保留其余可展示商品，未加载冲突外套"];
+        showConflictBar({
+          mode: "incompatible",
+          title: "这件外套与内搭尺码冲突，暂未展示",
+          reasons: reasonsToShow,
+          showActions: false,
+        });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-incompatible";
+          shareDecisionBannerEl.textContent = `这件外套与内搭尺码冲突，暂未展示（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
+      } else if (hasUnverified) {
+        const reasonsToShow = conflictReasons.length ? conflictReasons : ["当前公开分享未能完成内搭与外套叠穿校验"];
+        showConflictBar({
+          mode: "unverified",
+          title: UNVERIFIED_TEXT,
+          reasons: reasonsToShow,
+          showActions: false,
+        });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-unverified";
+          shareDecisionBannerEl.textContent = `${UNVERIFIED_TEXT}（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
+      } else if (hasWarning) {
+        const reasonsToShow = conflictReasons.length ? conflictReasons : ["当前搭配存在局部贴合或尺码提醒，仅供参考"];
+        showConflictBar({
+          mode: "warning",
+          title: "只读分享提醒：存在偏紧或局部贴合风险",
+          reasons: reasonsToShow,
+          showActions: false,
+        });
+        if (shareDecisionBannerEl) {
+          shareDecisionBannerEl.hidden = false;
+          shareDecisionBannerEl.className = "share-decision-banner is-warning";
+          shareDecisionBannerEl.textContent = `只读提醒：当前搭配存在偏紧或局部贴合风险（${reasonsToShow.slice(0, 2).join("；")}）`;
+        }
+      }
+      const unavailNote = unavailable.length
+        ? ` · 暂未展示 ${unavailable.length} 件（${unavailable.map((u) => `${u.display_name || u.asset_id}：${u.reason}`).join("；")}）`
+        : "";
       if (shareBannerEl) {
-        shareBannerEl.textContent = `只读公开分享「${rec.title || shareId}」（${count} 件成衣 · 使用公共标准人台预览，已隐藏私人人台与身体测量数据）`;
+        const prefix = hasIncompatible
+          ? `只读公开分享「${rec.title || shareId}」（已保留 ${count} 件可展示成衣`
+          : `只读公开分享「${rec.title || shareId}」（${count} 件成衣`;
+        shareBannerEl.textContent = `${prefix} · 已按公共标准人台独立适配，已隐藏私人人台与身体测量数据${unavailNote}）`;
       }
       if (shareHintEl) {
-        shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣）`;
+        shareHintEl.textContent = `只读分享「${rec.title || shareId}」（${count} 件成衣${unavailNote}）`;
       }
-      deps.onToast(`已还原公开 3D 分享搭配：${rec.title || shareId}`);
+      const toastMsg = hasIncompatible
+        ? `已部分还原公开分享：这件外套与内搭尺码冲突，暂未展示`
+        : `已还原公开 3D 分享搭配：${rec.title || shareId}${unavailNote}`;
+      deps.onToast(toastMsg);
       return true;
     } catch (err) {
+      hideConflictBar();
       const msg = err instanceof Error ? err.message : "分享链接已失效或已取消";
       if (shareBannerEl) {
         shareBannerEl.hidden = false;
@@ -1039,10 +1225,18 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       return;
     }
     try {
+      const garmentSizes: Record<string, string> = {};
+      (["inner_top", "bottom", "outerwear"] as SlotName[]).forEach((s) => {
+        const gid = sel[s];
+        if (gid && sizeBySlot[s]) {
+          garmentSizes[gid] = sizeBySlot[s];
+        }
+      });
       const created = await createOutfitShare(cat, {
         person_id: cat.personId,
         catalog_version: cat.catalogVersion,
         garment_ids: gids,
+        garment_sizes: garmentSizes,
         title: `衣序搭配（${gids.length} 件）`,
       });
       lastShareId = created.share_id;

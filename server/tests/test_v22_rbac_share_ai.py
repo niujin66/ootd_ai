@@ -159,7 +159,13 @@ class TestV22RbacShareAi(unittest.TestCase):
         self.assertEqual(r_pub_off.status_code, 200, r_pub_off.text)
         pub_off = r_pub_off.json()
         self.assertEqual([g["asset_id"] for g in pub_off["garments"]], ["bottom-001"])
-        self.assertEqual(pub_off["unavailable_garments"], [{"asset_id": "top-001", "reason": "商品已下架"}])
+        self.assertEqual(
+            pub_off["unavailable_garments"],
+            [{"asset_id": "top-001", "slot": "inner_top", "reason": "商品已下架"}],
+        )
+        low_off = r_pub_off.text.lower()
+        for forbidden in ("tok-c1", "tok-c2", "user-c1", "person-001", "_owner_principal_id", "_garment_sizes", "body_measurements"):
+            self.assertNotIn(forbidden, low_off)
 
         # Consumer 2 CANNOT delete Consumer 1's share
         r_del_other = self.client.delete(f"/v1/share/{sid}", headers=self._h("tok-c2"))

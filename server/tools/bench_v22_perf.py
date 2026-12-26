@@ -277,7 +277,7 @@ def main() -> int:
         env["OOTD_DB_PATH"] = str(tmp_path / "perf.db")
         env["OOTD_ASSETS_ROOT"] = str(tmp_path / "assets")
         env["OOTD_JOBS_ROOT"] = str(tmp_path / "jobs")
-        env["OOTD_API_TOKEN"] = token
+        env["OOTD_AUTH_TOKEN"] = token
         env["OOTD_BODY_PRESETS_ROOT"] = str(REPO_DIR / "shared-models" / "body-presets")
         env["OOTD_AI_MODE"] = "mock"
         env["PYTHONUTF8"] = "1"

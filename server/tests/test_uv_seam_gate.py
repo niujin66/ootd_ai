@@ -44,6 +44,127 @@ def _grid(offset_x=0.0, n=6, size=1.0, z=0.0):
     return trimesh.Trimesh(vertices=verts, faces=np.array(faces), process=False)
 
 
+class GarmentClearanceMetricUnit(unittest.TestCase):
+    def _wall_body(self, with_back=False):
+        front = _grid(offset_x=0.0, n=6, size=1.0, z=0.0)
+        if not with_back:
+            return front
+        back = _grid(offset_x=0.0, n=6, size=1.0, z=-0.20)
+        back.faces = back.faces[:, [0, 2, 1]]
+        return trimesh.util.concatenate([front, back])
+
+    def _inward(self, offset_x=0.0, n=6, size=1.0, z=0.0):
+        patch = _grid(offset_x=offset_x, n=n, size=size, z=z)
+        patch.faces = patch.faces[:, [0, 2, 1]]
+        return patch
+
+    def test_signed_distance_uses_nearest_triangle_not_vertex_projection(self):
+        from asset_validation import _closest_body_surface_distance
+
+        body = _grid(offset_x=0.0, n=4, size=1.0, z=0.0)
+        points = np.array([[0.5, 0.5, 0.004], [0.5, 0.5, -0.004]], dtype=float)
+        signed, closest, outward = _closest_body_surface_distance(
+            points, np.asarray(body.vertices), np.asarray(body.faces)
+        )
+        self.assertAlmostEqual(float(signed[0]), 0.004, places=6)
+        self.assertAlmostEqual(float(signed[1]), -0.004, places=6)
+        np.testing.assert_allclose(closest, [[0.5, 0.5, 0.0], [0.5, 0.5, 0.0]], atol=1e-9)
+        np.testing.assert_allclose(outward, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]], atol=1e-9)
+
+    def test_closed_inverted_body_is_reoriented_before_signing(self):
+        from asset_validation import _closest_body_surface_distance
+
+        body = trimesh.creation.icosphere(subdivisions=2, radius=0.5)
+        inverted = np.asarray(body.faces)[:, [0, 2, 1]]
+        points = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.55]], dtype=float)
+        signed, _, _ = _closest_body_surface_distance(
+            points, np.asarray(body.vertices), inverted
+        )
+        self.assertLess(float(signed[0]), 0.0)
+        self.assertGreater(float(signed[1]), 0.0)
+
+    def test_inner_lining_is_not_counted_when_outer_surface_is_clear(self):
+        from asset_validation import _check_garment_body_clearance
+
+        body = self._wall_body(with_back=True)
+        outer = _grid(offset_x=0.0, n=6, size=1.0, z=0.004)  # outward, +4 mm
+        inner = self._inward(offset_x=0.0, n=6, size=1.0, z=-0.003)  # lining, -3 mm
+        garment = trimesh.util.concatenate([outer, inner])
+        result = _check_garment_body_clearance(body, garment)
+        self.assertTrue(result["available"])
+        self.assertTrue(result["outward_filter_applied"])
+        self.assertEqual(result["evaluated_vertices"], 49)
+        self.assertEqual(result["outward_excluded_vertices"], 49)
+        self.assertEqual(result["clipping_ratio"], 0.0)
+        self.assertEqual(result["raw_clipping_ratio"], 0.5)
+        self.assertGreaterEqual(result["min_signed_clearance_mm"], 3.9)
+
+    def test_true_outer_penetration_is_still_blocked(self):
+        from asset_validation import _check_garment_body_clearance
+
+        body = self._wall_body(with_back=True)
+        outer = _grid(offset_x=0.0, n=6, size=1.0, z=-0.004)  # outward-facing, 4 mm inside
+        inner = self._inward(offset_x=0.0, n=6, size=1.0, z=-0.006)
+        garment = trimesh.util.concatenate([outer, inner])
+        result = _check_garment_body_clearance(body, garment)
+        self.assertTrue(result["outward_filter_applied"])
+        self.assertEqual(result["clipping_ratio"], 1.0)
+        self.assertLessEqual(result["min_signed_clearance_mm"], -3.9)
+
+    def test_flipped_garment_falls_back_to_unfiltered_check(self):
+        from asset_validation import _check_garment_body_clearance
+
+        body = self._wall_body()
+        flipped = self._inward(offset_x=0.0, n=4, size=1.0, z=-0.004)
+        result = _check_garment_body_clearance(body, flipped)
+        self.assertFalse(result["outward_filter_applied"])
+        self.assertEqual(result["evaluated_vertices"], result["sampled_vertices"])
+        self.assertEqual(result["clipping_ratio"], 1.0)
+
+    def test_under_half_outward_samples_disables_filter(self):
+        from asset_validation import _check_garment_body_clearance
+
+        body = self._wall_body()
+        clear_part = _grid(offset_x=0.0, n=2, size=1.0, z=0.004)  # 9 outward vertices
+        deep_part = self._inward(offset_x=0.0, n=6, size=1.0, z=-0.004)  # 49 inward vertices
+        garment = trimesh.util.concatenate([clear_part, deep_part])
+        result = _check_garment_body_clearance(body, garment)
+        self.assertFalse(result["outward_filter_applied"])
+        self.assertEqual(result["evaluated_vertices"], 58)
+        self.assertGreater(result["clipping_ratio"], 0.8)
+        self.assertEqual(result["clipping_ratio"], result["raw_clipping_ratio"])
+
+    def test_measurement_failure_is_reported_and_blocks_package(self):
+        from unittest.mock import patch
+
+        import asset_validation
+        from asset_validation import _check_garment_body_clearance
+
+        body = self._wall_body()
+        garment = _grid(offset_x=0.0, n=4, size=1.0, z=0.004)
+        with patch.object(
+            asset_validation,
+            "_closest_body_surface_distance",
+            side_effect=ValueError("simulated failure"),
+        ):
+            direct = _check_garment_body_clearance(body, garment)
+        self.assertFalse(direct["available"])
+        self.assertIn("simulated failure", direct["distance_error"])
+
+        person = trimesh.creation.icosphere(subdivisions=2, radius=0.50)
+        outer = trimesh.creation.icosphere(subdivisions=2, radius=0.55)
+        with tempfile.TemporaryDirectory() as td:
+            _write_package(Path(td), outer, person)
+            with patch.object(
+                asset_validation,
+                "_closest_body_surface_distance",
+                side_effect=ValueError("simulated failure"),
+            ):
+                report = validate_package(td, expected_garments=1, seam_strict=True)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("穿模测量失败" in error for error in report.errors), msg=str(report.errors))
+
+
 class UvSeamGateUnit(unittest.TestCase):
     def test_closed_box_has_no_open_seam(self):
         box = trimesh.creation.box(extents=(1, 1, 1))

@@ -24,7 +24,7 @@ if str(REPO_DIR) not in sys.path:
 from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION, adapt_garment_glb
 from reconstruction.garment_adaptation.pipeline import METRIC_VERSION
 
-CACHE_SCHEMA_VERSION = "cache-v2.2"
+CACHE_SCHEMA_VERSION = "cache-v2.3.2"
 _CACHE_KEY_RE = re.compile(r"^[0-9a-f]{24,64}$")
 _GLB_MAGIC = b"glTF"
 UNVERIFIED_LAYER_REASON = "叠穿尚未校验：缺少服务端可信内搭尺码表"
@@ -185,6 +185,14 @@ def resolve_cached_adapted_glb(
         raise PermissionError("适配缓存缺少归属元数据，已拒绝访问")
     if owner_scope != "public" and expected_owner_scope != owner_scope:
         raise PermissionError("无权引用其他用户的私有适配缓存")
+
+    cached_schema = str(meta.get("schema_version") or "").strip()
+    cached_algo = str((meta.get("report") or {}).get("algo_version") or "").strip()
+    if cached_schema != CACHE_SCHEMA_VERSION or cached_algo != ADAPTATION_ALGO_VERSION:
+        raise ValueError(
+            f"内层适配缓存版本已过期（cached={cached_schema or 'unknown'}/{cached_algo or 'unknown'}，"
+            f"current={CACHE_SCHEMA_VERSION}/{ADAPTATION_ALGO_VERSION}），请先重新适配内层衣物"
+        )
 
     if expected_body_digest and str(meta.get("body_digest") or "").lower() != expected_body_digest.lower():
         raise ValueError("内层适配缓存与当前人体模型不一致，请先重适配内层衣物")

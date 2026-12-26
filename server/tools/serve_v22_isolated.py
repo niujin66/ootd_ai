@@ -28,6 +28,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Start isolated localhost V2.2 server for browser/perf E2E")
     parser.add_argument("--port", type=int, default=18082)
     parser.add_argument("--package-dir", default=str(DEFAULT_PACKAGE))
+    parser.add_argument("--candidate-overlay-dir", default="", help="Optional candidate GLB overlay dir (copied into temp package)")
     parser.add_argument("--expected-garments", type=int, default=8)
     parser.add_argument("--token-env", default="OOTD_E2E_TOKEN", help="Env var holding local test token")
     parser.add_argument("--ready-file", default="", help="Optional path to write JSON readiness marker")
@@ -47,10 +48,9 @@ def main() -> int:
         os.environ["OOTD_DB_PATH"] = str(db_path)
         os.environ["OOTD_ASSETS_ROOT"] = str(assets_root)
         os.environ["OOTD_JOBS_ROOT"] = str(jobs_root)
-        os.environ["OOTD_API_TOKEN"] = token
+        os.environ["OOTD_AUTH_TOKEN"] = token
         os.environ["OOTD_BODY_PRESETS_ROOT"] = str(REPO_DIR / "shared-models" / "body-presets")
         os.environ["OOTD_AI_MODE"] = "mock"
-        os.environ["OOTD_LLM_MODE"] = "mock"
 
         if str(SERVER_DIR) not in sys.path:
             sys.path.insert(0, str(SERVER_DIR))
@@ -59,9 +59,37 @@ def main() -> int:
         from importer import import_package  # noqa: E402
         from seed_v2_catalog import seed_v2_catalog  # noqa: E402
 
+        effective_pkg = Path(args.package_dir).resolve()
+        overlaid_files: list[str] = []
+        if args.candidate_overlay_dir.strip():
+            ov_dir = Path(args.candidate_overlay_dir).resolve()
+            os.environ["OOTD_ASSET_OVERLAY_LABEL"] = ov_dir.name
+            if not ov_dir.is_dir():
+                raise FileNotFoundError(f"候选覆盖目录不存在：{ov_dir}")
+            tmp_pkg = tmp_dir / "effective-pkg"
+            tmp_pkg.mkdir(parents=True, exist_ok=True)
+            for src in effective_pkg.iterdir():
+                if src.is_file():
+                    shutil.copy2(src, tmp_pkg / src.name)
+            for ov in sorted(ov_dir.glob("*.glb")):
+                shutil.copy2(ov, tmp_pkg / ov.name)
+                overlaid_files.append(ov.name)
+            mf = tmp_pkg / "manifest.json"
+            if mf.is_file():
+                import hashlib, json as _json
+                meta = _json.loads(mf.read_text(encoding="utf-8"))
+                for entry in (meta.get("garments") or []):
+                    gp = tmp_pkg / (entry.get("file") or "")
+                    if gp.is_file():
+                        raw = gp.read_bytes()
+                        entry["sha256"] = hashlib.sha256(raw).hexdigest()
+                        entry["size_bytes"] = len(raw)
+                mf.write_text(_json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            effective_pkg = tmp_pkg
+
         conn = db.connect(db_path)
         db.init_db(conn)
-        import_package(conn, Path(args.package_dir), assets_root, expected_garments=args.expected_garments)
+        import_package(conn, effective_pkg, assets_root, expected_garments=args.expected_garments)
         seed_v2_catalog(conn)
         conn.close()
 
@@ -78,6 +106,8 @@ def main() -> int:
                         "token_set": True,
                         "isolated_dir": str(tmp_dir),
                         "package_dir": str(args.package_dir),
+                        "candidate_overlay_dir": args.candidate_overlay_dir.strip() or None,
+                        "overlaid_files": overlaid_files,
                     },
                     ensure_ascii=False,
                     indent=2,
