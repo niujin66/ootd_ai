@@ -167,7 +167,7 @@ gitGraph
 ## 11. 剩余风险及阻塞事项
 
 1. **`bottom-003.glb` 候选资产 4 个未引用 `bufferView`**：死字节 `1382.04 KiB`，严格 `--integrity-gate` 报错（非严格入库与运行时正常）。建议下次重打包候选资产时回收死字节。
-2. **`web/vite.config.ts` 未回退至 `shared-models/fullbody-2dgs-v5-final/`**：新克隆工作区无 `outputs/fullbody-2dgs-v5-final/` 时，本地 `npx vite` 默认 `/demo-assets/manifest.json` 会 404（本轮验证用临时 junction 绕开并在结束后移除）。建议后续小 PR 补齐 `vite.config.ts` 回退路径。
+2. **`web/vite.config.ts` 回退路径（已修复）**：此前新克隆工作区无 `outputs/fullbody-2dgs-v5-final/` 时，本地 `npx vite` 默认 `/demo-assets/manifest.json` 会 404。现已补齐回退至 `shared-models/fullbody-2dgs-v5-final/` 并经无 `outputs/fullbody-2dgs-v5-final/` 目录实测返回 HTTP 200（`BYTES: 3489, PERSON: person-001, ASSETS: 7`）。
 3. **已知视觉局限**：`top-002` XL 下摆与腋下仍存在因 `preset-M.glb` 烘焙深色底衣导致的小块黑边；`outer-002` 夹克表面低频起伏与袖口偏蓬松；`top-003` 单穿配 `bottom-003` 时腹部露灰高腰带。
 4. **未执行的外部验收**：Android 真机实测与性能遥测、正式签名 Release APK、线上真实大模型评测、真人上身对照实验、`localStorage` `v1 → v2` 浏览器实测。
 5. **静态校验耗时**：PR #80 使单次 8-SKU 校验从 `8s` 升至 `16–21s`（仅影响离线入库，不影响试穿运行时）。

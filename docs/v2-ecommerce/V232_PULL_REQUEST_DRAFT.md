@@ -55,7 +55,7 @@ feat(v2.3.2): 视觉质量修复、公开分享一致性、团队 PR #80/#82 统
 ## 四、已知局限与未执行项
 
 - **候选资产死字节**：`shared-models/candidates/v23-visual-fixes/bottom-003.glb` 在 `--integrity-gate` 下检出 4 个未引用 `bufferView`（死字节 `1382.04 KiB`），非严格入库与运行时正常，待后续重打包回收。
-- **`vite.config.ts` 回退路径**：新克隆环境缺失 `outputs/fullbody-2dgs-v5-final/` 时，本地 `npx vite` 默认 `/demo-assets/manifest.json` 会 404，建议后续补齐回退至 `shared-models/fullbody-2dgs-v5-final/`。
+- **`vite.config.ts` 回退路径（已修复）**：已补齐回退至 `shared-models/fullbody-2dgs-v5-final/`，新克隆环境缺失 `outputs/fullbody-2dgs-v5-final/` 时本地 `npx vite` 可直接提供 `/demo-assets/manifest.json`（HTTP 200）。
 - **视觉局限**：`top-002` XL 下摆/腋下因 `preset-M.glb` 烘焙深色底衣存在残余黑边；`outer-002` 低频褶皱起伏感与袖口偏蓬松；`top-003` 单穿配 `bottom-003` 腹部露灰高腰带。
 - **未执行项**：Android 真机验收（未连接真机）、正式签名 Release APK、线上真实大模型评测、真人实穿对照实验。
 
