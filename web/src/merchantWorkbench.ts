@@ -510,7 +510,8 @@ export function createMerchantWorkbenchController(
     for (const s of knownShops) {
       const opt = document.createElement("option");
       opt.value = s.merchant_id;
-      opt.textContent = `${s.shop_name} (${s.merchant_id})`;
+      opt.textContent = s.shop_name || s.merchant_id;
+      opt.title = `${s.shop_name} (${s.merchant_id})`;
       opt.selected = s.merchant_id === shop.merchant_id;
       elements.shopSelect.appendChild(opt);
     }
