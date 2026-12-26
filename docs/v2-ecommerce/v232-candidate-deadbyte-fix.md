@@ -40,3 +40,35 @@
 - `dead_bytes_stripped` / `dead_bytes_note`
 
 若需要严格复现旧的 SHA 基线，回退方式：`git checkout 933a3f0 -- shared-models/candidates/v23-visual-fixes/`。
+
+## 七、附加修复：`top-003` 与 `bottom-003` 的叠穿层级（"露灰高腰带"）
+
+评审第 11 节第 3 条提到「`top-003` 单穿配 `bottom-003` 时腹部露灰高腰带」。A 岗用**射线法**量化：
+
+- 从人体轴向外、在裤腰高度 `y = 0.95–1.06 m` 取 72 个方位角，分别测衬衫与裤子的**最外层半径**；
+- 裤子半径大于衬衫时即为"裤腰外露"。
+
+| 版本 | 裤腰可见角度 | 衬衫相对人体的最小间隙 |
+|---|---|---|
+| 修复前 | **31.9%**（最大外露 14.9 mm） | +15.7 mm |
+| 修复后 | **0.0%** | +31.7 mm |
+
+修法：**只改 POSITION**——衬衫 `top-003` 腰段径向平滑外扩 **16 mm**（`y ≤ 1.00` 全额，至 `y = 1.18` 渐隐），外套 `outer-002` 腰段外扩 **8 mm**（至 `y = 1.20` 渐隐）留叠穿余量。
+
+为什么不用 trimesh/open3d 重导出：会重编码贴图、重排 bufferView（2.14 MB 衬衫会变 2.02 MB 且贴图字节全变）。改用 `reconstruction/edit_glb_positions.py` 做**二进制级 POSITION 编辑**：
+
+- 文件大小不变（`2,138,260 B` / `1,958,804 B`）；
+- **两张贴图 SHA-256 与原版完全一致**，`normalTexture`、`baseColorFactor` 未变；
+- 只同步更新 accessor 的 `min/max`。
+
+> 注：早期一版工具用 `max(b-a, 1e-9)` 处理 smoothstep 负分母，导致影响区间反向（改到 `y > 1.18`）；已改为符号安全实现，并用"逐高度带位移统计"复核（腰段 100% 顶点位移 16 mm、`y > 1.18` 位移 0）。
+
+## 八、SHA 变化汇总
+
+| 文件 | 变化 | 几何影响 |
+|---|---|---|
+| `bottom-003.glb` | 剥死字节 | 顶点/面/属性/包围盒完全不变 |
+| `top-003.glb` | 腰段外扩 16 mm | 腰段及以下位移 ≤16 mm，`y>1.18` 不变，贴图字节不变 |
+| `outer-002.glb` | 腰段外扩 8 mm | 腰段及以下位移 ≤8 mm，`y>1.20` 不变，贴图字节不变 |
+
+manifest 保留 `candidate_sha256_before_deadbyte_strip` / `candidate_sha256_before_layering`，便于回溯。
