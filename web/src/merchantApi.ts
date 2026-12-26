@@ -161,6 +161,7 @@ export interface OutfitShareCreateInput {
   person_id: string;
   catalog_version: string;
   garment_ids: string[];
+  garment_sizes?: Record<string, string>;
   title?: string;
   reason?: string;
   weather_context?: Record<string, unknown> | null;
@@ -181,13 +182,39 @@ export interface OutfitShareRecord {
     display_name?: string;
     asset_url: string;
   } | null;
+  layer_conflict_level?: LayerConflictLevel;
+  layer_validation_status?: "verified" | "unverified" | "not_applicable";
+  recommended_client_action?: RecommendedClientAction;
+  layer_conflict_reasons?: string[];
   garments?: Array<{
     asset_id: string;
+    product_id?: string | null;
+    asset_version?: string;
+    size?: string | null;
     slot?: string;
     display_name?: string;
     asset_url?: string;
     url?: string;
+    sha256?: string;
+    adapted?: boolean;
+    adaptation_status?: string;
+    preset_id?: string;
     size_label?: string | null;
+    layer_conflict_level?: LayerConflictLevel;
+    layer_validation_status?: "verified" | "unverified" | "not_applicable";
+    recommended_client_action?: RecommendedClientAction;
+    layer_conflict_reasons?: string[];
+  }>;
+  unavailable_garments?: Array<{
+    asset_id: string;
+    product_id?: string;
+    display_name?: string;
+    slot?: string;
+    size?: string;
+    reason: string;
+    conflict_level?: LayerConflictLevel;
+    recommended_client_action?: RecommendedClientAction;
+    conflict_reasons?: string[];
   }>;
 }
 
@@ -300,6 +327,18 @@ export async function recordProductTryOn(
     },
   );
   return readJsonOrThrow(res, "记录试穿次数失败");
+}
+
+/** GET /v1/merchants（按服务端可信身份返回授权店铺列表） */
+export async function fetchMerchants(
+  baseUrl: string,
+  token: string,
+): Promise<MerchantRecord[]> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/merchants`, {
+    headers: buildHeaders(token),
+  });
+  const data = await readJsonOrThrow<{ merchants?: MerchantRecord[] }>(res, "获取店铺列表失败");
+  return Array.isArray(data.merchants) ? data.merchants : [];
 }
 
 /** POST /v1/merchants */

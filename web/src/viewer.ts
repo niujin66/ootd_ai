@@ -269,6 +269,9 @@ export class OotdStageViewer {
 
   private personHeight = 1.72;
   private personCentered = false;
+  private userAdjustedOrbit = false;
+  private lastLoadTimings: { url: string; download_ms: number; parse_ms: number; cache_hit: boolean }[] = [];
+  private lastRenderMs = 0;
   private cameraTween: {
     targetPos: THREE.Vector3;
     targetLook: THREE.Vector3;
@@ -327,6 +330,7 @@ export class OotdStageViewer {
     this.controls.target.set(0, 0.88, 0);
     this.controls.addEventListener("start", () => {
       this.markDirty();
+      this.userAdjustedOrbit = true;
       if (this.cameraTween) this.cameraTween.active = false;
       if (!this.firstInteractFired) {
         this.firstInteractFired = true;
@@ -345,6 +349,7 @@ export class OotdStageViewer {
     this.keyLight.shadow.mapSize.set(2048, 2048);
     this.keyLight.shadow.radius = 6;
     this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.025;
     this.keyLight.shadow.camera.near = 0.5;
     this.keyLight.shadow.camera.far = 9.5;
     const d = 1.45;
@@ -467,13 +472,27 @@ export class OotdStageViewer {
     this.focusCamera("full", false);
   }
 
+  private computeSafeFullDistance(h: number): number {
+    const compactHeight = this.container.clientHeight > 0 && this.container.clientHeight < 480;
+    const aspect = Math.max(this.camera.aspect || 1, 0.35);
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov || 34);
+    const tanHalfV = Math.tan(vFov * 0.5);
+    const tanHalfH = tanHalfV * aspect;
+    const totalH = h + TURNTABLE_TOTAL_THICKNESS_M;
+    // Leave top/bottom margin for readonly share banner and bottom camera bar; left/right margin for hands
+    const distV = (totalH * 0.5 * 1.44) / Math.max(tanHalfV, 1e-4);
+    const distH = (0.86 * 0.5 * 1.50) / Math.max(tanHalfH, 1e-4);
+    return Math.max(distV, distH, compactHeight ? 4.45 : 3.75);
+  }
+
   public focusCamera(preset: CameraPreset, instant = false): void {
     this.currentPreset = preset;
+    this.userAdjustedOrbit = false;
     const h = this.personHeight || 1.72;
     const midY = (h - TURNTABLE_TOTAL_THICKNESS_M) * 0.5;
     const upperY = h * 0.74;
-    const compactHeight = this.container.clientHeight > 0 && this.container.clientHeight < 480;
-    const fullDist = compactHeight ? 4.45 : this.camera.aspect < 0.88 ? 4.05 : 3.65;
+    const fullDist = this.computeSafeFullDistance(h);
+    this.controls.maxDistance = Math.max(5.5, fullDist * 1.5);
     let targetPos: THREE.Vector3;
     let targetLook: THREE.Vector3;
 
@@ -484,16 +503,16 @@ export class OotdStageViewer {
         break;
       case "side":
         targetLook = new THREE.Vector3(0, midY, 0);
-        targetPos = new THREE.Vector3(fullDist * 0.92, midY + 0.14, 0.55);
+        targetPos = new THREE.Vector3(fullDist * 0.94, midY + 0.12, 0.48);
         break;
       case "back":
         targetLook = new THREE.Vector3(0, midY, 0);
-        targetPos = new THREE.Vector3(-0.22, midY + 0.14, -fullDist);
+        targetPos = new THREE.Vector3(-0.22, midY + 0.12, -fullDist);
         break;
       case "full":
       default:
         targetLook = new THREE.Vector3(0, midY, 0);
-        targetPos = new THREE.Vector3(0.26, midY + 0.14, fullDist);
+        targetPos = new THREE.Vector3(0.22, midY + 0.12, fullDist);
         break;
     }
 
@@ -618,10 +637,30 @@ export class OotdStageViewer {
     this.swapPulse = 1;
     this.outfitRoot.scale.setScalar(1);
 
+    const renderStart = performance.now();
     this.renderer.render(this.scene, this.camera);
+    this.lastRenderMs = Math.round((performance.now() - renderStart) * 100) / 100;
     this.needsRender = false;
     this.publishDiagnostics();
     return seq;
+  }
+
+  public getLastPerfStats(): { download_ms: number; parse_ms: number; render_ms: number; cache_hits: number; model_loads: number } {
+    const dl = this.lastLoadTimings.reduce((s, t) => s + t.download_ms, 0);
+    const pr = this.lastLoadTimings.reduce((s, t) => s + t.parse_ms, 0);
+    const hits = this.lastLoadTimings.filter((t) => t.cache_hit).length;
+    return {
+      download_ms: Math.round(dl * 100) / 100,
+      parse_ms: Math.round(pr * 100) / 100,
+      render_ms: this.lastRenderMs,
+      cache_hits: hits,
+      model_loads: this.lastLoadTimings.length,
+    };
+  }
+
+  public resetLoadTimings(): void {
+    this.lastLoadTimings = [];
+    this.lastRenderMs = 0;
   }
 
   /**
@@ -957,7 +996,11 @@ export class OotdStageViewer {
         tex.needsUpdate = true;
       }
       if (mat.normalMap) {
-        mat.normalScale.set(1.05, 1.05);
+        // 尊重各 GLB 资产自身的 normalTexture.scale（问题资产已在模型内单独标定为 0.18），
+        // 仅对极端 > 0.85 的值做温和限幅，避免全局压低牛仔/卫衣/皮肤正常法线细节（V2.3.1）
+        const cur = Math.abs(mat.normalScale?.x ?? 0.5);
+        const ns = Math.min(cur > 0 ? cur : 0.5, 0.85);
+        mat.normalScale.set(ns, ns);
       }
       // 防止皮肤与棉质织物在影棚环境光下出现塑料反光或曝光冲白
       mat.roughness = Math.max(mat.roughness ?? 0.8, 0.68);
@@ -973,24 +1016,37 @@ export class OotdStageViewer {
       // 刷新 LRU 顺序
       this.cache.delete(cacheKey);
       this.cache.set(cacheKey, cached);
+      this.lastLoadTimings.push({ url, download_ms: 0, parse_ms: 0, cache_hit: true });
       return cached;
     }
 
     const promise = (async () => {
+      let downloadMs = 0;
       let buffer = this.bufferCache.get(url);
       if (!buffer) {
+        const tDl = performance.now();
         const resp = await fetch(url, { headers });
         if (!resp.ok) {
           throw new Error(`模型下载失败（HTTP ${resp.status}）`);
         }
         buffer = await resp.arrayBuffer();
+        downloadMs = performance.now() - tDl;
       }
+      const tParse = performance.now();
       const gltf = await this.gltfLoader.parseAsync(buffer, "");
+      const parseMs = performance.now() - tParse;
+      this.lastLoadTimings.push({
+        url,
+        download_ms: Math.round(downloadMs * 100) / 100,
+        parse_ms: Math.round(parseMs * 100) / 100,
+        cache_hit: false,
+      });
       const root = gltf.scene;
       root.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.castShadow = true;
-          child.receiveShadow = true;
+          // 关闭双面薄层网格自阴影接收以彻底消除斜向 shadow acne 条纹；保留地面与圆台受光投影
+          child.receiveShadow = false;
           if (Array.isArray(child.material)) {
             child.material.forEach((m) => this.tuneLoadedMaterial(m));
           } else if (child.material) {
@@ -1024,8 +1080,20 @@ export class OotdStageViewer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
-    if (this.personCentered && this.currentPreset === "full") {
-      this.focusCamera("full", true);
+    if (this.personCentered) {
+      if (!this.userAdjustedOrbit) {
+        // Auto-adjust framing across viewport changes while preserving user's chosen preset (full/side/back/upper)
+        this.focusCamera(this.currentPreset, true);
+      } else {
+        // Preserve user's custom orbit direction, only widen distance if too close for the new aspect
+        const minSafe = this.computeSafeFullDistance(this.personHeight || 1.72);
+        const offset = this.camera.position.clone().sub(this.controls.target);
+        if (offset.length() < minSafe * 0.92 && this.currentPreset !== "upper") {
+          offset.setLength(minSafe);
+          this.camera.position.copy(this.controls.target).add(offset);
+          this.controls.update();
+        }
+      }
     }
     this.markDirty();
   }

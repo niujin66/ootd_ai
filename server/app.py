@@ -37,6 +37,11 @@ from garment_fit_service import (
     check_cache_entry_access,
     resolve_cached_adapted_glb,
 )
+from layered_decision import (
+    INCOMPATIBLE_OUTER_MESSAGE,
+    INNER_UNAVAILABLE_OUTER_MESSAGE,
+    evaluate_layered_decision,
+)
 
 
 @dataclass(frozen=True)
@@ -206,6 +211,7 @@ class OutfitShareCreateRequest(BaseModel):
     person_id: str = Field(min_length=1, max_length=64)
     catalog_version: str = Field(min_length=1, max_length=64)
     garment_ids: list[str] = Field(min_length=1, max_length=12)
+    garment_sizes: dict[str, str] | None = None
     title: str = Field(default="", max_length=120)
     reason: str = Field(default="", max_length=300)
     weather_context: dict[str, Any] | None = None
@@ -513,7 +519,13 @@ def create_app(
 
     @app.get("/v1/health")
     def health():
-        return {"status": "ok", "auth_mode": auth_mode}
+        from reconstruction.garment_adaptation import ADAPTATION_ALGO_VERSION
+        return {
+            "status": "ok",
+            "auth_mode": auth_mode,
+            "algo_version": ADAPTATION_ALGO_VERSION,
+            "asset_overlay": os.environ.get("OOTD_ASSET_OVERLAY_LABEL", "original-8sku"),
+        }
 
     @app.get("/v1/persons", dependencies=[Depends(require_auth)])
     def persons():
@@ -981,6 +993,29 @@ def create_app(
             weather_meta = dict(body.weather_context) if isinstance(body.weather_context, dict) else {}
             weather_meta["_share_body_mode"] = share_body_mode
             weather_meta["_owner_principal_id"] = principal.principal_id
+            if isinstance(body.garment_sizes, dict) and body.garment_sizes:
+                clean_sizes: dict[str, str] = {}
+                for k, v in body.garment_sizes.items():
+                    sk = _check_safe_id(str(k), "garment_id")
+                    sv = str(v or "").strip().upper()[:16]
+                    if sk in dedup_ids and sv:
+                        clean_sizes[sk] = sv
+                if clean_sizes:
+                    weather_meta["_garment_sizes"] = clean_sizes
+            prod_snaps: dict[str, dict[str, str]] = {}
+            for p_row in conn.execute(
+                "SELECT product_id, asset_id, catalog_version FROM merchant_products "
+                "WHERE person_id=? AND catalog_version=?",
+                (pid, ver_id),
+            ).fetchall():
+                aid_k = str(p_row["asset_id"])
+                if aid_k in dedup_ids:
+                    prod_snaps[aid_k] = {
+                        "product_id": str(p_row["product_id"]),
+                        "asset_version": str(p_row["catalog_version"] or ""),
+                    }
+            if prod_snaps:
+                weather_meta["_product_snapshots"] = prod_snaps
             share = db.create_outfit_share(
                 conn,
                 share_id=share_id,
@@ -1028,6 +1063,346 @@ def create_app(
         finally:
             conn.close()
 
+    def _resolve_public_share_preset(conn) -> tuple[str, Path, dict[str, Any]] | None:
+        """Resolve a strictly public standard preset body (NEVER personal scans or measurements)."""
+        spec_by_id: dict[str, dict[str, Any]] = {}
+        spec_path = Path(__file__).resolve().parents[1] / "docs" / "v2-ecommerce" / "body-presets-v2.json"
+        if spec_path.is_file():
+            try:
+                spec_by_id = {
+                    p["preset_id"]: p
+                    for p in json.loads(spec_path.read_text(encoding="utf-8")).get("presets", [])
+                }
+            except Exception:
+                spec_by_id = {}
+        for candidate_pid in ("preset-m", "preset-s", "preset-l"):
+            glb_path = _resolve_preset_glb(candidate_pid)
+            if glb_path is None:
+                continue
+            preset_row = db.get_body_preset(conn, candidate_pid)
+            if preset_row is not None and preset_row.get("preset_kind") == "standard":
+                meas = {
+                    "height_cm": preset_row["height_cm"],
+                    "weight_kg": preset_row["weight_kg"],
+                    "chest_cm": preset_row["chest_cm"],
+                    "waist_cm": preset_row["waist_cm"],
+                    "hip_cm": preset_row["hip_cm"],
+                    "shoulder_cm": preset_row["shoulder_cm"],
+                }
+            elif candidate_pid in spec_by_id:
+                sp = spec_by_id[candidate_pid]
+                meas = {
+                    "height_cm": sp.get("height_cm", 172.0),
+                    "weight_kg": sp.get("weight_kg", 65.0),
+                    "chest_cm": sp.get("chest_cm", 94.0),
+                    "waist_cm": sp.get("waist_cm", 78.0),
+                    "hip_cm": sp.get("hip_cm", 94.0),
+                    "shoulder_cm": sp.get("shoulder_cm", 44.0),
+                }
+            else:
+                meas = {"height_cm": 172.0, "weight_kg": 65.0, "chest_cm": 94.0, "waist_cm": 78.0, "hip_cm": 94.0, "shoulder_cm": 44.0}
+            return candidate_pid, glb_path, meas
+        return None
+
+    def _resolve_public_share_garments(
+        conn,
+        share: dict[str, Any],
+        *,
+        target_asset_id: str | None = None,
+    ) -> tuple[
+        tuple[str, Path, dict[str, Any]] | None,
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, dict[str, Any]],
+        dict[str, Any],
+    ]:
+        """Resolve public share garments with independent public-preset adaptation (inner->bottom->outer).
+
+        Never reads personal body scans, personal measurements, or private try-on caches.
+        Never silently falls back to unadapted GLB bytes for catalog products when adaptation fails.
+        Never silently replaces an explicitly requested missing/delisted size with ``M``.
+        Enforces shared layered conflict decisions so incompatible outerwear is excluded from
+        both the manifest and asset download route (HTTP 409).
+
+        When ``target_asset_id`` is provided, only that asset (and its ``inner_top`` dependency
+        if the target is ``outerwear``) is resolved, avoiding full-outfit reprocessing per file request.
+        """
+        sid = share["share_id"]
+        version = db.get_version(conn, share["person_id"], share["catalog_version"])
+        base_dir = Path(version["storage_dir"]).resolve() if version is not None else None
+        asset_rows = {
+            r["asset_id"]: dict(r)
+            for r in db.get_assets(conn, share["person_id"], share["catalog_version"])
+            if r["asset_type"] == "garment"
+        }
+        prod_rows: dict[str, dict[str, Any]] = {}
+        for pr in conn.execute(
+            "SELECT * FROM merchant_products WHERE person_id=? AND catalog_version=?",
+            (share["person_id"], share["catalog_version"]),
+        ).fetchall():
+            prod_rows[str(pr["asset_id"])] = dict(pr)
+
+        raw_weather = share["weather_context"] if isinstance(share["weather_context"], dict) else {}
+        saved_sizes = raw_weather.get("_garment_sizes") if isinstance(raw_weather.get("_garment_sizes"), dict) else {}
+        prod_snaps = raw_weather.get("_product_snapshots") if isinstance(raw_weather.get("_product_snapshots"), dict) else {}
+
+        slot_order = {"inner_top": 0, "bottom": 1, "outerwear": 2}
+        all_ordered_ids = sorted(
+            share["garment_ids"],
+            key=lambda gid: slot_order.get(str((asset_rows.get(gid) or {}).get("slot") or "inner_top"), 9),
+        )
+        share_inner_ids = [
+            gid for gid in all_ordered_ids
+            if str((asset_rows.get(gid) or {}).get("slot") or "").strip().lower() == "inner_top"
+        ]
+        share_had_inner = bool(share_inner_ids)
+
+        if target_asset_id is not None:
+            target_row = asset_rows.get(target_asset_id)
+            target_slot = str((target_row or {}).get("slot") or "inner_top").strip().lower()
+            if target_slot == "outerwear" and share_inner_ids:
+                ordered_ids = list(dict.fromkeys([*share_inner_ids, target_asset_id]))
+            else:
+                ordered_ids = [target_asset_id]
+        else:
+            ordered_ids = all_ordered_ids
+
+        preset_bundle = _resolve_public_share_preset(conn)
+        cache_dir = storage_root.resolve() / ".adapted_cache"
+
+        garments_out: list[dict[str, Any]] = []
+        unavailable_out: list[dict[str, Any]] = []
+        file_map: dict[str, dict[str, Any]] = {}
+
+        public_inner_bytes: bytes | None = None
+        public_inner_row: dict[str, Any] | None = None
+        public_inner_pid: str | None = None
+        public_inner_ver: str | None = None
+        public_inner_size: str | None = None
+        public_inner_key: str | None = None
+        inner_failed_reason: str | None = None
+
+        summary_decision: dict[str, Any] = {
+            "layer_conflict_level": "none",
+            "layer_validation_status": "not_applicable",
+            "recommended_client_action": "render",
+            "layer_conflict_reasons": [],
+        }
+
+        for gid in ordered_ids:
+            row = asset_rows.get(gid)
+            if row is None or base_dir is None:
+                reason = "资产已移除"
+                unavailable_out.append({"asset_id": gid, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if gid in share_inner_ids:
+                    inner_failed_reason = reason
+                continue
+            norm_slot = str(row["slot"] or "inner_top").strip().lower()
+            p_row = prod_rows.get(gid)
+            if p_row is not None and str(p_row.get("listing_status")) != "published":
+                reason = "商品已下架"
+                unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if norm_slot == "inner_top":
+                    inner_failed_reason = reason
+                continue
+            raw_path = (base_dir / row["relative_file"]).resolve()
+            if not raw_path.is_relative_to(base_dir) or not raw_path.is_file():
+                reason = "资产文件缺失"
+                unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                file_map[gid] = {"error_status": 404, "error": reason}
+                if norm_slot == "inner_top":
+                    inner_failed_reason = reason
+                continue
+
+            if p_row is not None:
+                if preset_bundle is None:
+                    reason = "公开标准展示人台不可用"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
+                    continue
+                preset_id, preset_path, preset_meas = preset_bundle
+                try:
+                    raw_chart = json.loads(p_row.get("size_chart_json") or "{}")
+                except Exception:
+                    raw_chart = {}
+                chart_upper = {str(k).strip().upper(): v for k, v in raw_chart.items() if isinstance(v, dict)}
+                if not chart_upper:
+                    reason = "商品缺少尺码表，无法适配公开人台"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
+                    continue
+
+                # Distinguish explicit requested size (fail closed if missing) vs legacy share without size
+                has_explicit_size = gid in saved_sizes and str(saved_sizes.get(gid) or "").strip() != ""
+                if has_explicit_size:
+                    req_sz = str(saved_sizes[gid]).strip().upper()
+                    if req_sz not in chart_upper:
+                        reason = f"指定尺码 {req_sz} 已下架或不存在"
+                        unavailable_out.append({
+                            "asset_id": gid,
+                            "product_id": str(p_row.get("product_id") or gid),
+                            "display_name": row["display_name"],
+                            "slot": norm_slot,
+                            "size": req_sz,
+                            "reason": reason,
+                        })
+                        file_map[gid] = {"error_status": 409, "error": reason}
+                        if norm_slot == "inner_top":
+                            inner_failed_reason = reason
+                        continue
+                    chosen_sz = req_sz
+                else:
+                    chosen_sz = "M" if "M" in chart_upper else next(iter(chart_upper.keys()))
+
+                # Never silently evaluate outerwear as standalone when its share inner_top failed/disappeared
+                if norm_slot == "outerwear" and share_had_inner and public_inner_bytes is None:
+                    reason = INNER_UNAVAILABLE_OUTER_MESSAGE
+                    if inner_failed_reason:
+                        reason = f"{INNER_UNAVAILABLE_OUTER_MESSAGE}（{inner_failed_reason}）"
+                    unavailable_out.append({
+                        "asset_id": gid,
+                        "product_id": str(p_row.get("product_id") or gid),
+                        "display_name": row["display_name"],
+                        "slot": norm_slot,
+                        "size": chosen_sz,
+                        "reason": reason,
+                        "conflict_level": "unverified",
+                        "recommended_client_action": "keep_previous_and_prompt",
+                    })
+                    file_map[gid] = {"error_status": 409, "error": reason}
+                    summary_decision = {
+                        "layer_conflict_level": "unverified",
+                        "layer_validation_status": "unverified",
+                        "recommended_client_action": "keep_previous_and_prompt",
+                        "layer_conflict_reasons": [reason],
+                    }
+                    continue
+
+                snap = prod_snaps.get(gid) if isinstance(prod_snaps.get(gid), dict) else {}
+                prod_id = str(p_row.get("product_id") or snap.get("product_id") or gid)
+                asset_ver = str(p_row.get("catalog_version") or snap.get("asset_version") or "")
+                try:
+                    body_bytes = preset_path.read_bytes()
+                    garment_bytes = raw_path.read_bytes()
+                    adapt_res = adapt_and_cache(
+                        cache_dir=cache_dir,
+                        garment_glb_bytes=garment_bytes,
+                        body_glb_bytes=body_bytes,
+                        product_id=prod_id,
+                        slot=norm_slot,
+                        body_measurements=preset_meas,
+                        target_size=chosen_sz,
+                        size_chart=chart_upper,
+                        inner_garment_glb_bytes=(public_inner_bytes if norm_slot == "outerwear" else None),
+                        inner_size_chart=(public_inner_row if norm_slot == "outerwear" else None),
+                        inner_product_id=(public_inner_pid if norm_slot == "outerwear" else None),
+                        inner_asset_version=(public_inner_ver if norm_slot == "outerwear" else None),
+                        inner_size=(public_inner_size if norm_slot == "outerwear" else None),
+                        inner_chart_verified=bool(norm_slot == "outerwear" and public_inner_bytes and public_inner_row),
+                        asset_version=asset_ver,
+                        reference_size="M",
+                        owner_scope="public_share",
+                        inner_adaptation_key_used=(public_inner_key if norm_slot == "outerwear" else None),
+                    )
+                    adapted_path = (cache_dir / f"{adapt_res['cache_key']}.glb").resolve()
+                    if not adapted_path.is_file():
+                        raise RuntimeError("适配缓存文件缺失")
+                    if norm_slot == "inner_top":
+                        public_inner_bytes = adapted_path.read_bytes()
+                        public_inner_row = chart_upper[chosen_sz]
+                        public_inner_pid = prod_id
+                        public_inner_ver = asset_ver
+                        public_inner_size = chosen_sz
+                        public_inner_key = adapt_res["cache_key"]
+                except Exception:
+                    reason = "公开标准人台适配失败，已拦截未适配穿模模型"
+                    unavailable_out.append({"asset_id": gid, "slot": norm_slot, "reason": reason})
+                    file_map[gid] = {"error_status": 409, "error": "公开标准人台适配失败"}
+                    if norm_slot == "inner_top":
+                        inner_failed_reason = reason
+                    continue
+
+                item_decision: dict[str, Any] | None = None
+                if norm_slot == "outerwear":
+                    item_decision = evaluate_layered_decision(
+                        adapt_res.get("report"),
+                        has_inner=bool(public_inner_bytes),
+                    )
+                    summary_decision = {
+                        "layer_conflict_level": item_decision["level"],
+                        "layer_validation_status": item_decision["validation_status"],
+                        "recommended_client_action": item_decision["recommended_client_action"],
+                        "layer_conflict_reasons": item_decision["reasons"],
+                    }
+                    if item_decision["block_outer_in_share"]:
+                        unavailable_out.append({
+                            "asset_id": gid,
+                            "product_id": prod_id,
+                            "display_name": row["display_name"],
+                            "slot": norm_slot,
+                            "size": chosen_sz,
+                            "reason": INCOMPATIBLE_OUTER_MESSAGE,
+                            "conflict_level": item_decision["level"],
+                            "recommended_client_action": item_decision["recommended_client_action"],
+                            "conflict_reasons": item_decision["reasons"],
+                        })
+                        file_map[gid] = {
+                            "error_status": 409,
+                            "error": INCOMPATIBLE_OUTER_MESSAGE,
+                        }
+                        continue
+
+                item = {
+                    "asset_id": gid,
+                    "product_id": prod_id,
+                    "display_name": row["display_name"],
+                    "asset_version": asset_ver,
+                    "size": chosen_sz,
+                    "slot": norm_slot,
+                    "layer": row["layer"],
+                    "tags": json.loads(row["tags"]),
+                    "catalog_source": _row_field(row, "catalog_source", "merchant"),
+                    "asset_url": f"/v1/share/{sid}/assets/{gid}",
+                    "sha256": adapt_res["glb_sha256"],
+                    "adapted": True,
+                    "adaptation_status": "public_preset_adapted",
+                    "preset_id": preset_id,
+                }
+                if item_decision is not None:
+                    item["layer_conflict_level"] = item_decision["level"]
+                    item["layer_validation_status"] = item_decision["validation_status"]
+                    item["recommended_client_action"] = item_decision["recommended_client_action"]
+                    item["layer_conflict_reasons"] = item_decision["reasons"]
+                garments_out.append(item)
+                file_map[gid] = {"path": adapted_path, "meta": item}
+            else:
+                # Legacy non-catalog personal static asset compatibility (explicitly marked unadapted)
+                item = {
+                    "asset_id": gid,
+                    "product_id": None,
+                    "display_name": row["display_name"],
+                    "asset_version": "",
+                    "size": saved_sizes.get(gid),
+                    "slot": norm_slot,
+                    "layer": row["layer"],
+                    "tags": json.loads(row["tags"]),
+                    "catalog_source": _row_field(row, "catalog_source", "personal"),
+                    "asset_url": f"/v1/share/{sid}/assets/{gid}",
+                    "sha256": row["sha256"],
+                    "adapted": False,
+                    "adaptation_status": "personal_unadapted",
+                }
+                garments_out.append(item)
+                file_map[gid] = {"path": raw_path, "meta": item}
+
+        return preset_bundle, garments_out, unavailable_out, file_map, summary_decision
+
     # Public read-only share endpoints (NO auth required, strictly sanitized — NEVER exposes person-*.glb or body metrics)
     @app.get("/v1/share/{share_id}")
     def get_outfit_share_public(share_id: str):
@@ -1037,50 +1412,17 @@ def create_app(
             share = db.get_outfit_share(conn, sid)
             if share is None or _is_share_expired(share["expires_at"]):
                 raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
-            rows = {
-                r["asset_id"]: r
-                for r in db.get_assets(conn, share["person_id"], share["catalog_version"])
-                if r["asset_type"] == "garment"
-            }
-            prod_rows = conn.execute(
-                "SELECT asset_id, listing_status FROM merchant_products "
-                "WHERE person_id=? AND catalog_version=?",
-                (share["person_id"], share["catalog_version"]),
-            ).fetchall()
-            prod_status_by_asset = {str(r["asset_id"]): str(r["listing_status"]) for r in prod_rows}
-            garments = []
-            unavailable_garments = []
-            for gid in share["garment_ids"]:
-                row = rows.get(gid)
-                if row is None:
-                    unavailable_garments.append({"asset_id": gid, "reason": "资产已移除"})
-                    continue
-                if gid in prod_status_by_asset and prod_status_by_asset[gid] != "published":
-                    unavailable_garments.append({"asset_id": gid, "reason": "商品已下架"})
-                    continue
-                garments.append(
-                    {
-                        "asset_id": gid,
-                        "display_name": row["display_name"],
-                        "slot": row["slot"],
-                        "layer": row["layer"],
-                        "tags": json.loads(row["tags"]),
-                        "catalog_source": _row_field(row, "catalog_source", "personal"),
-                        "asset_url": f"/v1/share/{sid}/assets/{gid}",
-                        "sha256": row["sha256"],
-                    }
-                )
+            preset_bundle, garments, unavailable_garments, _, layered_decision = _resolve_public_share_garments(conn, share)
             raw_weather = share["weather_context"] if isinstance(share["weather_context"], dict) else {}
             share_body_mode = raw_weather.get("_share_body_mode")
             public_weather = {k: v for k, v in raw_weather.items() if not str(k).startswith("_")}
-            public_preset_file = _resolve_preset_glb("preset-m") or _resolve_preset_glb("preset-s") or _resolve_preset_glb("preset-l")
             public_body = (
                 {
-                    "preset_id": "preset-m",
-                    "display_name": "标准 M（公开分享人台）",
+                    "preset_id": preset_bundle[0],
+                    "display_name": f"标准 {preset_bundle[0].split('-')[-1].upper()}（公开分享人台）",
                     "asset_url": f"/v1/share/{sid}/body",
                 }
-                if public_preset_file is not None
+                if preset_bundle is not None
                 else None
             )
             return {
@@ -1092,6 +1434,10 @@ def create_app(
                 "public_body": public_body,
                 "garments": garments,
                 "unavailable_garments": unavailable_garments,
+                "layer_conflict_level": layered_decision["layer_conflict_level"],
+                "layer_validation_status": layered_decision["layer_validation_status"],
+                "recommended_client_action": layered_decision["recommended_client_action"],
+                "layer_conflict_reasons": layered_decision["layer_conflict_reasons"],
                 "created_at": share["created_at"],
                 "expires_at": share["expires_at"],
             }
@@ -1110,10 +1456,10 @@ def create_app(
             share = db.get_outfit_share(conn, sid)
             if share is None or _is_share_expired(share["expires_at"]):
                 raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
-            preset_file = _resolve_preset_glb("preset-m") or _resolve_preset_glb("preset-s") or _resolve_preset_glb("preset-l")
-            if preset_file is None:
+            preset_bundle = _resolve_public_share_preset(conn)
+            if preset_bundle is None:
                 raise HTTPException(404, "公开标准展示人台不可用")
-            return FileResponse(preset_file, media_type="model/gltf-binary")
+            return FileResponse(preset_bundle[1], media_type="model/gltf-binary")
         finally:
             conn.close()
 
@@ -1128,13 +1474,14 @@ def create_app(
                 raise HTTPException(404, f"分享链接不存在或已过期：{sid}")
             if aid not in share["garment_ids"]:
                 raise HTTPException(404, f"该分享不包含此资产：{aid}")
-            version = db.get_version(conn, share["person_id"], share["catalog_version"])
-            row = db.get_asset(conn, share["person_id"], share["catalog_version"], aid)
-            if version is None or row is None or row["asset_type"] != "garment":
-                raise HTTPException(404, f"分享成衣文件不存在：{aid}")
-            base_dir = Path(version["storage_dir"]).resolve()
-            path = (base_dir / row["relative_file"]).resolve()
-            if not path.is_relative_to(base_dir) or not path.is_file():
+            _, _, _, file_map, _ = _resolve_public_share_garments(conn, share, target_asset_id=aid)
+            entry = file_map.get(aid)
+            if entry is None:
+                raise HTTPException(404, f"分享成衣已下架或不可用：{aid}")
+            if "error_status" in entry:
+                raise HTTPException(int(entry["error_status"]), str(entry["error"]))
+            path = Path(entry["path"]).resolve()
+            if not path.is_file():
                 raise HTTPException(404, f"分享成衣文件缺失：{aid}")
             return FileResponse(path, media_type="model/gltf-binary")
         finally:
@@ -1350,6 +1697,24 @@ def create_app(
                 "tryon_count": count,
                 "deduplicated": deduplicated,
             }
+        finally:
+            conn.close()
+
+    @app.get("/v1/merchants", dependencies=[Depends(require_auth)])
+    def list_merchants_endpoint(principal: PrincipalContext = Depends(require_auth)):
+        conn = db.connect(db_location)
+        try:
+            if principal.auth_mode == "principal_token_map":
+                if principal.role == "consumer":
+                    raise HTTPException(403, "消费者身份无权查看商家管理列表")
+                if principal.role == "merchant":
+                    row = db.get_merchant(conn, principal.merchant_id or "")
+                    return {"merchants": [row] if row is not None else []}
+            rows = conn.execute(
+                "SELECT merchant_id, shop_name, contact_hint, status, created_at "
+                "FROM merchants ORDER BY merchant_id ASC"
+            ).fetchall()
+            return {"merchants": [dict(r) for r in rows]}
         finally:
             conn.close()
 

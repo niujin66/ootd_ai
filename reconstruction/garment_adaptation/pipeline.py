@@ -16,9 +16,12 @@ import numpy as np
 
 from .collision import (
     CollisionMetrics,
+    _NearestNeighborIndex,
     detect_and_resolve_collisions,
+    extract_exterior_surface,
     measure_layered_interference,
     measure_signed_distance_metrics,
+    resolve_bottom_body_protrusion,
     resolve_residual_collisions,
 )
 from .deformation import apply_regional_deformation, build_deformation_plan, compute_vertical_anchor_shift
@@ -34,7 +37,7 @@ from .smoothing import (
     pack_seam_index,
 )
 
-ADAPTATION_ALGO_VERSION = "garment-adapt-v2.2"
+ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.2"
 METRIC_VERSION = "metric-v2.2"
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = b"JSON"
@@ -205,6 +208,7 @@ def _evaluate_layer_compatibility(
     outer_dims: dict[str, Any] | None,
     inner_dims: dict[str, Any] | None,
     layer_metrics: dict[str, float | int] | None,
+    body_measurements: dict[str, Any] | None = None,
 ) -> tuple[str, list[str], str]:
     """Classify layering compatibility using physical garment dimensions (cm) & final GLB residuals.
 
@@ -251,10 +255,24 @@ def _evaluate_layer_compatibility(
         ext_io = float(layer_metrics.get("ext_inner_outside_outer_rate", 0.0))
         ext_oi = float(layer_metrics.get("ext_outer_vs_inner_clip_rate", 0.0))
         max_prot = float(layer_metrics.get("ext_inner_max_protrude_mm", 0.0))
+        outer_tight_on_body = False
+        if isinstance(outer_dims, dict) and isinstance(body_measurements, dict):
+            oc = _pos_float(outer_dims, "chest_cm")
+            bc = _pos_float(body_measurements, "chest_cm")
+            os_ = _pos_float(outer_dims, "shoulder_cm")
+            bs = _pos_float(body_measurements, "shoulder_cm")
+            if oc is not None and bc is not None and os_ is not None and bs is not None:
+                # Jacket is smaller than the wearer's own torso in BOTH chest and shoulder
+                outer_tight_on_body = (oc - bc) < 0.0 and (os_ - bs) < 0.0
         if ext_io >= 0.08 or ext_oi >= 0.08:
             _bump("incompatible")
             reasons.append(
                 f"导出 GLB 双向外表面残留叠穿严重（内穿外 {ext_io*100:.1f}%，外陷内 {ext_oi*100:.1f}%，最大穿出 {max_prot:.1f} mm）"
+            )
+        elif outer_tight_on_body and (ext_io >= 0.035 or max_prot >= 50.0):
+            _bump("incompatible")
+            reasons.append(
+                f"外套胸围与肩宽相对当前体型均为负余量且存在显著内穿外风险（内穿外 {ext_io*100:.1f}%，最大穿出 {max_prot:.1f} mm），建议升码重试"
             )
         elif ext_io >= 0.025 or ext_oi >= 0.025:
             _bump("warning")
@@ -294,10 +312,20 @@ def adapt_garment_glb(
     body_pts, body_nrm, body_bounds = _extract_reference_surface(body_glb_bytes)
     cross_sections = extract_body_cross_sections(body_pts, body_bounds)
     body_center_xz = np.array([float(body_pts[:, 0].mean()), float(body_pts[:, 2].mean())], dtype=np.float64)
+    body_tree = _NearestNeighborIndex(body_pts) if len(body_pts) > 0 else None
 
     inner_pts = inner_nrm = None
+    inner_ext_pts = inner_ext_nrm = None
+    inner_ext_frac = None
+    inner_tree = None
     if inner_garment_glb_bytes:
         inner_pts, inner_nrm, _ = _extract_reference_surface(inner_garment_glb_bytes)
+        if len(inner_pts) > 0:
+            inner_ext_pts, inner_ext_nrm, inner_ext_mask = extract_exterior_surface(
+                inner_pts, inner_nrm, body_center_xz
+            )
+            inner_ext_frac = round(float(inner_ext_mask.mean()), 4)
+            inner_tree = _NearestNeighborIndex(inner_ext_pts)
 
     plan = build_deformation_plan(
         slot=slot,
@@ -359,7 +387,7 @@ def adapt_garment_glb(
     if mode == "A":
         final_pts = orig_all.copy()
         y_shift_m = 0.0
-        col_before = measure_signed_distance_metrics(final_pts, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz)
+        col_before = measure_signed_distance_metrics(final_pts, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
         col_after_initial = col_before
         col_after_smoothing = col_before
         iters_run = 0
@@ -402,7 +430,7 @@ def adapt_garment_glb(
         layer_physically_incompatible = pre_layer_level == "incompatible"
 
         if mode == "B":
-            col_before = measure_signed_distance_metrics(deformed, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz)
+            col_before = measure_signed_distance_metrics(deformed, nrm_all, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
             final_pts = deformed
             col_after_initial = col_before
             col_after_smoothing = col_before
@@ -419,9 +447,29 @@ def adapt_garment_glb(
                 inner_garment_normals=None if layer_physically_incompatible else inner_nrm,
                 clearance_m=clearance_m,
                 max_total_disp_m=total_cap,
+                body_tree=body_tree,
+                inner_ext_pts=None if layer_physically_incompatible else inner_ext_pts,
+                inner_ext_nrm=None if layer_physically_incompatible else inner_ext_nrm,
+                inner_tree=None if layer_physically_incompatible else inner_tree,
             )
             if mode == "E" and seam_index is not None:
                 resolved = enforce_seam_continuity(resolved, seam_index)
+
+            # V2.3.1: Prevent baked body legs/calves from poking outside bottom shells
+            if (slot or "").strip().lower() == "bottom" and mode == "E":
+                pre_bnrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
+                resolved, _ = resolve_bottom_body_protrusion(
+                    resolved,
+                    pre_bnrm,
+                    body_pts,
+                    clearance_m=0.008,
+                    max_total_disp_m=0.042,
+                    max_iters=4,
+                    ankle_preserve_margin_m=0.030,
+                    slice_height_m=0.060,
+                )
+                if seam_index is not None:
+                    resolved = enforce_seam_continuity(resolved, seam_index)
 
             if mode == "C":
                 final_pts = resolved
@@ -431,7 +479,7 @@ def adapt_garment_glb(
                     resolved, faces_all, iterations=1, strength=0.18, anchor_mask=anchor_mask
                 )
                 snrm = compute_welded_normals(smoothed, faces_all).astype(np.float64)
-                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz)
+                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
                 final_pts = smoothed
             else:
                 # Mode E (full V2.2): shrinkage-resistant Taubin tangential smoothing + seam sync + stage-2 polish
@@ -448,7 +496,7 @@ def adapt_garment_glb(
                     weld_groups=seam_index,
                 )
                 snrm = compute_welded_normals(smoothed, faces_all).astype(np.float64)
-                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz)
+                col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
 
                 polished = resolve_residual_collisions(
                     smoothed,
@@ -460,6 +508,10 @@ def adapt_garment_glb(
                     clearance_m=0.0028,
                     max_step_m=0.0025,
                     max_total_disp_m=(0.005 if (plan.fit_category == "incompatible" or layer_physically_incompatible) else 0.010),
+                    body_tree=body_tree,
+                    inner_ext_pts=None if layer_physically_incompatible else inner_ext_pts,
+                    inner_ext_nrm=None if layer_physically_incompatible else inner_ext_nrm,
+                    inner_tree=None if layer_physically_incompatible else inner_tree,
                 )
                 if seam_index is not None:
                     polished = enforce_seam_continuity(polished, seam_index)
@@ -487,8 +539,8 @@ def adapt_garment_glb(
     else:
         eval_pts, eval_nrm = final_pts.astype(np.float32).astype(np.float64), new_normals.astype(np.float64)
 
-    col_final = measure_signed_distance_metrics(eval_pts, eval_nrm, body_pts, body_nrm, body_center_xz=body_center_xz)
-    seam_metrics = measure_seam_continuity(eval_pts, eval_nrm, weld_groups)
+    col_final = measure_signed_distance_metrics(eval_pts, eval_nrm, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
+    seam_metrics = measure_seam_continuity(eval_pts, eval_nrm, seam_index if seam_index is not None else weld_groups)
     quality_final = assess_geometry_quality(
         orig_all,
         eval_pts,
@@ -506,12 +558,21 @@ def adapt_garment_glb(
     recommended_client_action = "render"
     if norm_slot == "outerwear" and inner_pts is not None and inner_nrm is not None:
         layer_metrics = measure_layered_interference(
-            eval_pts, eval_nrm, inner_pts, inner_nrm, body_center_xz=body_center_xz
+            eval_pts,
+            eval_nrm,
+            inner_pts,
+            inner_nrm,
+            body_center_xz=body_center_xz,
+            inner_ext_pts=inner_ext_pts,
+            inner_ext_nrm=inner_ext_nrm,
+            inner_tree=inner_tree,
+            inner_ext_fraction=inner_ext_frac,
         )
         layer_conflict_level, layer_conflict_reasons, recommended_client_action = _evaluate_layer_compatibility(
             outer_dims=target_size_chart,
             inner_dims=inner_size_chart,
             layer_metrics=layer_metrics,
+            body_measurements=body_measurements,
         )
 
     final_confidence = quality_final.confidence_level
