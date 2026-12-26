@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -240,6 +241,7 @@ private fun OotdAppContent(
     val customStore = remember(context) { CustomAssetStore(context) }
     val authStore = remember(context) { AuthSessionStore(context) }
     var authSession by remember { mutableStateOf(authStore.load()) }
+    var avatarRefreshTick by remember { mutableIntStateOf(0) }
 
     var activeAssets by remember { mutableStateOf<ActiveAssets?>(null) }
     var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
@@ -508,6 +510,8 @@ private fun OotdAppContent(
                 accountMode = appSettings.accountMode,
                 initialTab = r.initialTab,
                 sessionStore = authStore,
+                avatarRefreshTick = avatarRefreshTick,
+                onAvatarUpdated = { avatarRefreshTick++ },
                 onBack = {
                     route = AppRoute.MainShell
                     refreshShellSnapshot(selectedPersonId)
@@ -814,6 +818,8 @@ private fun OotdAppContent(
                             settings = appSettings,
                             garmentCount = activeAssets?.garments?.size ?: 0,
                             savedLookCount = lookbookOutfits.size,
+                            avatarRefreshTick = avatarRefreshTick,
+                            onAvatarUpdated = { avatarRefreshTick++ },
                             onOpenLoginOrAccount = { tab ->
                                 if (route is AppRoute.MainShell) route = AppRoute.AccountAuth(tab)
                             },

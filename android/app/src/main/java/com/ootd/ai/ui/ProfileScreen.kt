@@ -1,5 +1,8 @@
 package com.ootd.ai.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,12 +33,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,15 +50,22 @@ import com.ootd.ai.data.AppSettingsState
 import com.ootd.ai.data.LegalDocType
 import com.ootd.ai.data.LocalSecureAccountEngine
 import com.ootd.ai.data.StoredAuthSession
+import com.ootd.ai.data.UserAvatarSpec
+import com.ootd.ai.data.UserAvatarStore
+import com.ootd.ai.ui.components.AvatarPickerDialog
 import com.ootd.ai.ui.components.OotdSettingsGearIcon
 import com.ootd.ai.ui.components.OotdShieldIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
+import com.ootd.ai.ui.components.UserAvatarBadge
 import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
 import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdRose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 底部导航栏最右侧「我的」个人主页：
@@ -68,6 +80,8 @@ fun ProfileScreen(
     settings: AppSettingsState,
     garmentCount: Int,
     savedLookCount: Int,
+    avatarRefreshTick: Int = 0,
+    onAvatarUpdated: () -> Unit = {},
     onOpenLoginOrAccount: (AccountCenterTab) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenBlindAssistant: () -> Unit,
@@ -76,8 +90,55 @@ fun ProfileScreen(
     onOpenLookbook: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
+    val avatarStore = remember(context) { UserAvatarStore(context) }
+    val avatarUserKey = authSession?.user?.userId
+    var avatarSpec by remember(avatarUserKey, avatarRefreshTick) {
+        mutableStateOf(avatarStore.load(avatarUserKey))
+    }
+    var showAvatarPicker by remember { mutableStateOf(false) }
     var viewingDoc by remember { mutableStateOf<LegalDocType?>(null) }
+
+    val galleryAvatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    avatarStore.saveFromGalleryUri(avatarUserKey, uri)
+                }
+                res.onSuccess { saved ->
+                    avatarSpec = saved
+                    onAvatarUpdated()
+                    showAvatarPicker = false
+                    Toast.makeText(context, "头像已更换", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "头像保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    if (showAvatarPicker) {
+        AvatarPickerDialog(
+            displayName = authSession?.user?.displayName ?: "衣序",
+            currentSpec = avatarSpec,
+            onPickFromGallery = { galleryAvatarPicker.launch("image/*") },
+            onSelectMascot = {
+                avatarSpec = avatarStore.setMascotPreset(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已切换为衣序小蓝兔头像", Toast.LENGTH_SHORT).show()
+            },
+            onResetDefault = {
+                avatarSpec = avatarStore.resetToDefault(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已恢复默认字母头像", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showAvatarPicker = false }
+        )
+    }
 
     viewingDoc?.let { doc ->
         LegalDocumentDialog(docType = doc, onDismiss = { viewingDoc = null })
@@ -167,15 +228,13 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("衣序", color = cs.onPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            }
+                            UserAvatarBadge(
+                                displayName = "衣序",
+                                avatarSpec = avatarSpec,
+                                size = 56.dp,
+                                showEditBadge = true,
+                                onClick = { showAvatarPicker = true }
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = "登录 / 注册衣序 ID",
@@ -213,20 +272,13 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(OotdAccentIndigo),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = (u.displayName.trim().firstOrNull() ?: '衣').uppercase(),
-                                    color = OotdOnInk,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 22.sp
-                                )
-                            }
+                            UserAvatarBadge(
+                                displayName = u.displayName,
+                                avatarSpec = avatarSpec,
+                                size = 58.dp,
+                                showEditBadge = true,
+                                onClick = { showAvatarPicker = true }
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(u.displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
@@ -334,6 +386,12 @@ fun ProfileScreen(
 
             // 4. 分组卡片一：账号安全与隐私保护（Apple / Google 模式）
             ProfileGroupCard(title = "账号安全与隐私") {
+                ProfileMenuRow(
+                    title = "更换个人头像",
+                    subtitle = "支持相册选图、衣序小蓝兔预设或默认字母头像",
+                    onClick = { showAvatarPicker = true }
+                )
+                HorizontalDivider(color = cs.outline.copy(alpha = 0.28f), modifier = Modifier.padding(horizontal = 16.dp))
                 ProfileMenuRow(
                     title = "账号与安全中心",
                     subtitle = if (authSession == null) "登录、注册、修改密码" else "改密码 · 两步验证 · 在线设备与安全日志",

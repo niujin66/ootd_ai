@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -93,7 +96,10 @@ import com.ootd.ai.data.PasswordStrengthEvaluator
 import com.ootd.ai.data.StoredAuthSession
 import com.ootd.ai.data.TotpSetupInfo
 import com.ootd.ai.data.UnifiedAuthGateway
+import com.ootd.ai.data.UserAvatarStore
+import com.ootd.ai.ui.components.AvatarPickerDialog
 import com.ootd.ai.ui.components.OotdShieldIcon
+import com.ootd.ai.ui.components.UserAvatarBadge
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
@@ -123,6 +129,9 @@ private sealed interface AuthStage {
     data class SignedIn(val session: StoredAuthSession) : AuthStage {
         override val order: Int = 2
     }
+    data class ChangePassword(val session: StoredAuthSession) : AuthStage {
+        override val order: Int = 3
+    }
 }
 
 /**
@@ -139,6 +148,8 @@ fun AccountAuthScreen(
     accountMode: String = "auto",
     initialTab: AccountCenterTab = AccountCenterTab.OVERVIEW,
     sessionStore: AuthSessionStore,
+    avatarRefreshTick: Int = 0,
+    onAvatarUpdated: () -> Unit = {},
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onSessionChanged: (StoredAuthSession?) -> Unit,
@@ -148,14 +159,64 @@ fun AccountAuthScreen(
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val localEngine = remember(context) { LocalSecureAccountEngine(context) }
+    val avatarStore = remember(context) { UserAvatarStore(context) }
     val gateway = remember(initialBaseUrl, accountMode, localEngine) {
         UnifiedAuthGateway(initialBaseUrl, accountMode, localEngine)
     }
 
     var stored by remember { mutableStateOf(sessionStore.load()) }
+    val avatarUserKey = stored?.user?.userId
+    var avatarSpec by remember(avatarUserKey, avatarRefreshTick) {
+        mutableStateOf(avatarStore.load(avatarUserKey))
+    }
+    var showAvatarPicker by remember { mutableStateOf(false) }
+    var showChangePasswordPage by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
     var mfaChallenge by remember { mutableStateOf<Pair<LoginOutcome.MfaRequired, String>?>(null) }
     var mfaUseRecoveryMode by remember { mutableStateOf(false) }
+
+    val galleryAvatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    avatarStore.saveFromGalleryUri(avatarUserKey, uri)
+                }
+                res.onSuccess { saved ->
+                    avatarSpec = saved
+                    onAvatarUpdated()
+                    showAvatarPicker = false
+                    Toast.makeText(context, "头像已更换", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "头像保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    if (showAvatarPicker) {
+        AvatarPickerDialog(
+            displayName = stored?.user?.displayName ?: "衣序",
+            currentSpec = avatarSpec,
+            onPickFromGallery = { galleryAvatarPicker.launch("image/*") },
+            onSelectMascot = {
+                avatarSpec = avatarStore.setMascotPreset(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已切换为衣序小蓝兔头像", Toast.LENGTH_SHORT).show()
+            },
+            onResetDefault = {
+                avatarSpec = avatarStore.resetToDefault(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已恢复默认字母头像", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showAvatarPicker = false }
+        )
+    }
+
+    BackHandler(enabled = showChangePasswordPage) {
+        showChangePasswordPage = false
+    }
 
     // 表单输入
     var accountInput by remember { mutableStateOf("") }
@@ -180,6 +241,8 @@ fun AccountAuthScreen(
     var editNickInput by remember(stored?.user?.displayName) { mutableStateOf(stored?.user?.displayName.orEmpty()) }
     var curPwInput by remember { mutableStateOf("") }
     var newPwInput by remember { mutableStateOf("") }
+    var confirmNewPwInput by remember { mutableStateOf("") }
+    var showChangePwPlain by remember { mutableStateOf(false) }
     var totpSetupPw by remember { mutableStateOf("") }
     var totpSetupInfo by remember { mutableStateOf<TotpSetupInfo?>(null) }
     var totpEnableCode by remember { mutableStateOf("") }
@@ -425,13 +488,25 @@ fun AccountAuthScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TextButton(
-                onClick = onBack,
-                modifier = Modifier.semantics { contentDescription = "返回上一页" }
+                onClick = {
+                    if (showChangePasswordPage) {
+                        showChangePasswordPage = false
+                        setStatus(null)
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier.semantics { contentDescription = if (showChangePasswordPage) "返回账号安全中心" else "返回上一页" }
             ) {
-                Text("← 返回", color = cs.onBackground, fontWeight = FontWeight.Medium)
+                Text(if (showChangePasswordPage) "← 返回" else "← 返回", color = cs.onBackground, fontWeight = FontWeight.Medium)
             }
             Text(
-                text = if (stored != null) "账号安全与隐私中心" else if (mfaChallenge != null) "两步验证" else "衣序 ID",
+                text = when {
+                    showChangePasswordPage && stored != null -> "修改登录密码"
+                    stored != null -> "账号安全与隐私中心"
+                    mfaChallenge != null -> "两步验证"
+                    else -> "衣序 ID"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onBackground
@@ -474,6 +549,7 @@ fun AccountAuthScreen(
             }
 
             val currentStage: AuthStage = when {
+                stored != null && showChangePasswordPage -> AuthStage.ChangePassword(stored!!)
                 stored != null -> AuthStage.SignedIn(stored!!)
                 mfaChallenge != null -> AuthStage.Mfa(mfaChallenge!!.first, mfaChallenge!!.second)
                 else -> AuthStage.Credentials
@@ -877,6 +953,92 @@ fun AccountAuthScreen(
                     }
                     }
                 }
+                is AuthStage.ChangePassword -> {
+                    val u = stage.session.user
+                    val mismatch = confirmNewPwInput.isNotEmpty() && confirmNewPwInput != newPwInput
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        CenterCard(
+                            title = "验证并更新登录密码",
+                            subtitle = "为保护账号 ${u.accountMasked} 与 3D 身材资产，修改成功后将自动下线其他已登录设备"
+                        ) {
+                            OutlinedTextField(
+                                value = curPwInput,
+                                onValueChange = { curPwInput = it },
+                                label = { Text("当前密码") },
+                                visualTransformation = if (showChangePwPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newPwInput,
+                                onValueChange = { newPwInput = it },
+                                label = { Text("新密码（至少 10 位，建议字母+数字+符号）") },
+                                visualTransformation = if (showChangePwPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                trailingIcon = {
+                                    TextButton(onClick = { showChangePwPlain = !showChangePwPlain }) {
+                                        Text(if (showChangePwPlain) "隐藏" else "显示", fontSize = 12.sp, color = cs.primary)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            FlagshipPasswordStrengthBar(newPwInput, u.accountMasked)
+                            OutlinedTextField(
+                                value = confirmNewPwInput,
+                                onValueChange = { confirmNewPwInput = it },
+                                label = { Text("再次输入新密码") },
+                                isError = mismatch,
+                                supportingText = if (mismatch) {
+                                    { Text("两次输入的新密码不一致", color = OotdRose) }
+                                } else null,
+                                visualTransformation = if (showChangePwPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = !busy && curPwInput.isNotBlank() && newPwInput.isNotBlank() && confirmNewPwInput == newPwInput,
+                                colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        runCatching {
+                                            val kicked = runAuthed(
+                                                cloudBlock = { api, tok -> api.changePassword(tok, curPwInput, newPwInput) },
+                                                localBlock = { eng, tok -> eng.changePassword(tok, curPwInput, newPwInput) }
+                                            )
+                                            curPwInput = ""
+                                            newPwInput = ""
+                                            confirmNewPwInput = ""
+                                            showChangePasswordPage = false
+                                            setStatus("密码已安全更新，并已自动下线其他 $kicked 台设备")
+                                        }.onFailure { setStatus(it.message ?: "修改失败", isError = true) }
+                                        busy = false
+                                    }
+                                }
+                            ) { Text("确认修改密码", fontWeight = FontWeight.SemiBold) }
+                            OutlinedButton(
+                                enabled = !busy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                onClick = {
+                                    curPwInput = ""
+                                    newPwInput = ""
+                                    confirmNewPwInput = ""
+                                    showChangePasswordPage = false
+                                    setStatus(null)
+                                }
+                            ) { Text("取消并返回", color = cs.onSurface) }
+                        }
+                    }
+                }
                 is AuthStage.SignedIn -> {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -897,17 +1059,13 @@ fun AccountAuthScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Box(
-                            modifier = Modifier.size(48.dp).clip(CircleShape).background(cs.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = (u.displayName.trim().firstOrNull() ?: '衣').uppercase(),
-                                color = cs.onPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp
-                            )
-                        }
+                        UserAvatarBadge(
+                            displayName = u.displayName,
+                            avatarSpec = avatarSpec,
+                            size = 54.dp,
+                            showEditBadge = true,
+                            onClick = { showAvatarPicker = true }
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = cs.onSurface)
@@ -966,6 +1124,32 @@ fun AccountAuthScreen(
                 when (activeCenterTab) {
                     AccountCenterTab.OVERVIEW.index -> {
                         CenterCard("个人资料") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showAvatarPicker = true }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    UserAvatarBadge(
+                                        displayName = u.displayName,
+                                        avatarSpec = avatarSpec,
+                                        size = 44.dp
+                                    )
+                                    Column {
+                                        Text("个人头像", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                                        Text("相册选图 / 衣序小蓝兔 / 默认字母", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+                                    }
+                                }
+                                Text("更换 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
+                            }
+                            HorizontalDivider(color = cs.outline.copy(alpha = 0.25f))
                             OutlinedTextField(
                                 value = editNickInput,
                                 onValueChange = { editNickInput = it },
@@ -999,47 +1183,52 @@ fun AccountAuthScreen(
                             ) { Text("保存昵称") }
                         }
 
-                        CenterCard("修改密码", "修改成功后将自动下线其他所有已登录设备") {
-                            OutlinedTextField(
-                                value = curPwInput,
-                                onValueChange = { curPwInput = it },
-                                label = { Text("当前密码") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = newPwInput,
-                                onValueChange = { newPwInput = it },
-                                label = { Text("新密码（至少 10 位）") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            FlagshipPasswordStrengthBar(newPwInput, u.accountMasked)
-                            Button(
-                                enabled = !busy && curPwInput.isNotBlank() && newPwInput.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                onClick = {
-                                    busy = true
-                                    scope.launch {
-                                        runCatching {
-                                            val kicked = runAuthed(
-                                                cloudBlock = { api, tok -> api.changePassword(tok, curPwInput, newPwInput) },
-                                                localBlock = { eng, tok -> eng.changePassword(tok, curPwInput, newPwInput) }
-                                            )
-                                            curPwInput = ""
-                                            newPwInput = ""
-                                            setStatus("密码已安全更新，并已自动下线其他 $kicked 台设备")
-                                        }.onFailure { setStatus(it.message ?: "修改失败", isError = true) }
-                                        busy = false
+                        // 独立「修改登录密码」入口选项（点击后再进入二级安全改密页面，不直接暴露密码表单）
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cs.surface,
+                            border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    curPwInput = ""
+                                    newPwInput = ""
+                                    confirmNewPwInput = ""
+                                    setStatus(null)
+                                    showChangePasswordPage = true
+                                }
+                                .semantics { contentDescription = "修改登录密码，点击进入独立安全改密页面" }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(cs.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OotdShieldIcon(tint = cs.primary, modifier = Modifier.size(20.dp))
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("修改登录密码", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
+                                        Text("进入独立安全页修改密码，改密后自动下线其他设备", fontSize = 12.sp, color = cs.onSurfaceVariant)
                                     }
                                 }
-                            ) { Text("确认修改密码") }
+                                Text("去修改 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
+                            }
                         }
 
                         OutlinedButton(
