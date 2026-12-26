@@ -52,6 +52,7 @@ import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
+import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdRose
 
 /**
@@ -221,7 +222,7 @@ fun ProfileScreen(
                             ) {
                                 Text(
                                     text = (u.displayName.trim().firstOrNull() ?: '衣').uppercase(),
-                                    color = Color.White,
+                                    color = OotdOnInk,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 22.sp
                                 )
@@ -323,7 +324,8 @@ fun ProfileScreen(
                         onClick = onOpenBlindAssistant,
                         colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                     ) {
                         Text("进入语音穿搭台（听搭配 / 摸衣找衣 / 一键配搭）", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                     }
