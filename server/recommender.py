@@ -604,11 +604,13 @@ class AIModelRecommender:
         model: str,
         timeout_seconds: float = 12.0,
         client: httpx.Client | None = None,
+        reasoning_effort: str | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
+        self.reasoning_effort = (reasoning_effort or "").strip() or None
         self._client = client if client is not None else httpx.Client(timeout=timeout_seconds)
 
     def recommend(
@@ -621,7 +623,7 @@ class AIModelRecommender:
         user_preferences: dict[str, Any] | None = None,
     ) -> ModelCall:
         started = time.perf_counter()
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": build_prompt(
                 candidates,
@@ -633,6 +635,8 @@ class AIModelRecommender:
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -699,7 +703,14 @@ def create_recommender_from_env() -> "AIModelRecommender":
         )
     # R10：默认 12s，短于 Android 客户端的 20s 读超时，保证服务端先返回 503。
     timeout = float(os.environ.get("OOTD_AI_TIMEOUT_SECONDS", "12"))
-    return AIModelRecommender(base_url=base_url, api_key=api_key, model=model, timeout_seconds=timeout)
+    reasoning_effort = os.environ.get("OOTD_AI_REASONING_EFFORT", "").strip() or None
+    return AIModelRecommender(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout,
+        reasoning_effort=reasoning_effort,
+    )
 
 
 def append_call_log(entry: dict) -> None:
