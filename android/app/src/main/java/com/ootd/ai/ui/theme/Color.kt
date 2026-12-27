@@ -12,7 +12,7 @@ val OotdHairlineStrong = Color(0xFFCFCAC0)
 
 val OotdInk = Color(0xFF1B2026)
 val OotdInkMuted = Color(0xFF5E5C57)
-val OotdInkSubtle = Color(0xFF938F86)
+val OotdInkSubtle = Color(0xFF6B6860)
 
 val OotdNavy = Color(0xFF1B2026)
 val OotdNavyDeep = Color(0xFF23252A)

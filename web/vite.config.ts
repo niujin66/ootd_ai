@@ -48,13 +48,29 @@ function demoAssetsMiddleware(): Plugin {
     fs.createReadStream(absPath).pipe(res);
   };
 
+  const rewriteShareRoute = (req: import("node:http").IncomingMessage) => {
+    if (!req.url) return;
+    const qIdx = req.url.indexOf("?");
+    const pathname = qIdx >= 0 ? req.url.slice(0, qIdx) : req.url;
+    if (/^\/share\/[A-Za-z0-9_-]+\/?$/.test(pathname)) {
+      const query = qIdx >= 0 ? req.url.slice(qIdx) : "";
+      req.url = `/index.html${query}`;
+    }
+  };
+
   return {
     name: "ootd-demo-assets",
     configureServer(server) {
-      server.middlewares.use((req, res, next) => mountHandler(req.url, res, next));
+      server.middlewares.use((req, res, next) => {
+        rewriteShareRoute(req);
+        mountHandler(req.url, res, next);
+      });
     },
     configurePreviewServer(server) {
-      server.middlewares.use((req, res, next) => mountHandler(req.url, res, next));
+      server.middlewares.use((req, res, next) => {
+        rewriteShareRoute(req);
+        mountHandler(req.url, res, next);
+      });
     },
   };
 }

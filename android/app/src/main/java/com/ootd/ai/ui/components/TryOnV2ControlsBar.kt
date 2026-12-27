@@ -3,6 +3,7 @@ package com.ootd.ai.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,9 +43,13 @@ import com.ootd.ai.ui.LayeredConflictPromptState
 import com.ootd.ai.ui.SlotAdaptStatus
 import com.ootd.ai.ui.SlotAdaptationState
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdNavy
+import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdStudioColors
 
 /**
  * 试衣间 2.1 真实自适应控制条：
@@ -66,10 +77,15 @@ fun TryOnV2ControlsBar(
     conflictPrompt: LayeredConflictPromptState? = null,
     onConflictUpsizeOuter: ((String) -> Unit)? = null,
     onConflictRemoveOuter: (() -> Unit)? = null,
-    onConflictCancel: (() -> Unit)? = null
+    onConflictCancel: (() -> Unit)? = null,
+    isDarkStage: Boolean = false
 ) {
     var showBodyDialog by remember { mutableStateOf(false) }
     var expandDetails by remember { mutableStateOf(false) }
+
+    val labelMuted = if (isDarkStage) Color(0xFFD8D5CE) else OotdInkMuted
+    val actionAccent = if (isDarkStage) OotdStudioColors.Cyan else OotdAccentIndigo
+    val actionDisabled = if (isDarkStage) Color(0xFF9CA3AF) else OotdInkMuted.copy(alpha = 0.7f)
 
     val presets = listOf(
         "preset-s" to "偏瘦 S",
@@ -91,13 +107,14 @@ fun TryOnV2ControlsBar(
         ) {
             items(presets) { (id, label) ->
                 val active = selectedPresetId.equals(id, ignoreCase = true)
-                CapsuleChip(label = label, active = active, onClick = { onSelectPreset(id) })
+                CapsuleChip(label = label, active = active, isDarkStage = isDarkStage, onClick = { onSelectPreset(id) })
             }
             item {
                 CapsuleChip(
                     label = "+ 自定义身材",
                     active = false,
                     accent = true,
+                    isDarkStage = isDarkStage,
                     onClick = { showBodyDialog = true }
                 )
             }
@@ -105,56 +122,73 @@ fun TryOnV2ControlsBar(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "$activeSlotLabel:",
-                    fontSize = 11.sp,
-                    color = OotdInkMuted,
+                    fontSize = 12.sp,
+                    color = labelMuted,
                     fontWeight = FontWeight.Medium
                 )
                 sizes.forEach { sz ->
                     CapsuleChip(
                         label = sz,
                         active = selectedSize.equals(sz, ignoreCase = true),
+                        isDarkStage = isDarkStage,
+                        contentDescriptionOverride = "$activeSlotLabel $sz 码",
                         onClick = { onSelectSize(sz) }
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "撤销",
-                    fontSize = 11.sp,
-                    color = if (canUndo) OotdAccentIndigo else OotdInkMuted.copy(alpha = 0.45f),
+                    fontSize = 12.sp,
+                    color = if (canUndo) actionAccent else actionDisabled,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
+                        .semantics {
+                            contentDescription = "撤销上一步换衣"
+                            role = Role.Button
+                        }
                         .clickable(enabled = canUndo) { onUndo() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
                 Text(
                     text = "清空",
-                    fontSize = 11.sp,
-                    color = OotdInkMuted,
+                    fontSize = 12.sp,
+                    color = labelMuted,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
+                        .semantics {
+                            contentDescription = "清空当前搭配"
+                            role = Role.Button
+                        }
                         .clickable { onClearAll() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
                 Text(
                     text = "分享",
-                    fontSize = 11.sp,
-                    color = OotdAccentIndigo,
+                    fontSize = 12.sp,
+                    color = actionAccent,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
+                        .semantics {
+                            contentDescription = "创建公开分享链接"
+                            role = Role.Button
+                        }
                         .clickable { onShare() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
         }
@@ -167,17 +201,35 @@ fun TryOnV2ControlsBar(
         }
         val isError = slotAdaptState?.status == SlotAdaptStatus.ERROR
         if (!detailBanner.isNullOrBlank()) {
+            val bannerBg = when {
+                isDarkStage && isError -> Color(0xFF3F1616)
+                isDarkStage -> Color(0xFF1E293B)
+                isError -> Color(0xFFFFF4F4)
+                else -> OotdAccentIndigoSoft
+            }
+            val bannerBorder = when {
+                isDarkStage && isError -> Color(0xFF991B1B)
+                isDarkStage -> Color(0xFF3B5570)
+                isError -> Color(0xFFF0C7C7)
+                else -> OotdHairline
+            }
+            val bannerFg = when {
+                isDarkStage && isError -> Color(0xFFFECACA)
+                isDarkStage -> Color(0xFFE6F0FA)
+                isError -> Color(0xFFA63434)
+                else -> OotdAccentIndigo
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isError) Color(0xFFFFF4F4) else Color(0xFFF3F6FA))
-                    .border(1.dp, if (isError) Color(0xFFF0C7C7) else Color(0xFFDDE6EE), RoundedCornerShape(8.dp))
+                    .background(bannerBg)
+                    .border(1.dp, bannerBorder, RoundedCornerShape(8.dp))
                     .clickable {
                         if (isError && onRetryAdapt != null) onRetryAdapt()
                         else expandDetails = !expandDetails
                     }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
@@ -188,13 +240,13 @@ fun TryOnV2ControlsBar(
                         Text(
                             text = detailBanner,
                             fontSize = 11.sp,
-                            color = if (isError) Color(0xFFA63434) else Color(0xFF365B7D),
+                            color = bannerFg,
                             modifier = Modifier.weight(1f)
                         )
                         if (isError && onRetryAdapt != null) {
-                            Text("重试", fontSize = 11.sp, color = Color(0xFFA63434), fontWeight = FontWeight.SemiBold)
+                            Text("重试", fontSize = 11.sp, color = bannerFg, fontWeight = FontWeight.SemiBold)
                         } else if (slotAdaptState?.status == SlotAdaptStatus.READY) {
-                            Text(if (expandDetails) "收起" else "详情", fontSize = 10.sp, color = OotdAccentIndigo)
+                            Text(if (expandDetails) "收起" else "详情", fontSize = 11.sp, color = actionAccent, fontWeight = FontWeight.Medium)
                         }
                     }
                     if (expandDetails && slotAdaptState?.status == SlotAdaptStatus.READY) {
@@ -212,8 +264,8 @@ fun TryOnV2ControlsBar(
                         val warnText = if (slotAdaptState.fitWarnings.isNotEmpty()) "\n提示：${slotAdaptState.fitWarnings.joinToString("；")}" else ""
                         Text(
                             text = "松量：$easeText$clipText（计算质量：${slotAdaptState.confidenceLevel ?: "medium"}）$warnText",
-                            fontSize = 10.sp,
-                            color = OotdInkMuted
+                            fontSize = 11.sp,
+                            color = labelMuted
                         )
                     }
                 }
@@ -224,16 +276,25 @@ fun TryOnV2ControlsBar(
             val isBlocking = conflictPrompt.isBlocking
             val isUnverified = conflictPrompt.level == "unverified"
             val bg = when {
+                isDarkStage && isBlocking -> Color(0xFF450A0A)
+                isDarkStage && isUnverified -> Color(0xFF1E293B)
+                isDarkStage -> Color(0xFF451A03)
                 isBlocking -> Color(0xFFFEF2F2)
                 isUnverified -> Color(0xFFF8FAFC)
                 else -> Color(0xFFFFFBEB)
             }
             val bd = when {
+                isDarkStage && isBlocking -> Color(0xFFF87171)
+                isDarkStage && isUnverified -> Color(0xFF94A3B8)
+                isDarkStage -> Color(0xFFFBBF24)
                 isBlocking -> Color(0xFFDC2626)
                 isUnverified -> Color(0xFF64748B)
                 else -> Color(0xFFD97706)
             }
             val fg = when {
+                isDarkStage && isBlocking -> Color(0xFFFECACA)
+                isDarkStage && isUnverified -> Color(0xFFE2E8F0)
+                isDarkStage -> Color(0xFFFDE68A)
                 isBlocking -> Color(0xFF7F1D1D)
                 isUnverified -> Color(0xFF334155)
                 else -> Color(0xFF78350F)
@@ -247,21 +308,24 @@ fun TryOnV2ControlsBar(
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(text = conflictPrompt.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                Text(text = conflictPrompt.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
                 conflictPrompt.reasons.forEach { reason ->
-                    Text(text = "• $reason", fontSize = 10.sp, color = fg)
+                    Text(text = "• $reason", fontSize = 11.sp, color = fg)
                 }
                 if (isBlocking) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         val recSz = conflictPrompt.recommendedOuterSize
                         if (!recSz.isNullOrBlank() && onConflictUpsizeOuter != null) {
-                            CapsuleChip(label = "换外套 $recSz 码", active = false, accent = true, onClick = { onConflictUpsizeOuter(recSz) })
+                            CapsuleChip(label = "换外套 $recSz 码", active = false, accent = true, isDarkStage = isDarkStage, onClick = { onConflictUpsizeOuter(recSz) })
                         }
                         if (onConflictRemoveOuter != null) {
-                            CapsuleChip(label = "移除冲突外套", active = false, onClick = onConflictRemoveOuter)
+                            CapsuleChip(label = "移除冲突外套", active = false, isDarkStage = isDarkStage, onClick = onConflictRemoveOuter)
                         }
                         if (onConflictCancel != null) {
-                            CapsuleChip(label = "取消", active = false, onClick = onConflictCancel)
+                            CapsuleChip(label = "取消", active = false, isDarkStage = isDarkStage, onClick = onConflictCancel)
                         }
                     }
                 }
@@ -285,19 +349,30 @@ private fun CapsuleChip(
     label: String,
     active: Boolean,
     accent: Boolean = false,
+    isDarkStage: Boolean = false,
+    contentDescriptionOverride: String? = null,
     onClick: () -> Unit
 ) {
     val bg = when {
+        isDarkStage && active -> Color(0xFFF4F2EE)
+        isDarkStage && accent -> Color(0xFF1F3347)
+        isDarkStage -> OotdStudioColors.GlassSurface
         active -> OotdNavy
-        accent -> Color(0xFFEAF0F6)
-        else -> Color.White
+        accent -> OotdAccentIndigoSoft
+        else -> OotdPaper
     }
     val border = when {
+        isDarkStage && active -> Color(0xFFF4F2EE)
+        isDarkStage && accent -> OotdStudioColors.Cyan
+        isDarkStage -> OotdStudioColors.HairlineStrong
         active -> OotdNavy
         accent -> OotdAccentIndigo
         else -> OotdHairline
     }
     val fg = when {
+        isDarkStage && active -> OotdInk
+        isDarkStage && accent -> OotdStudioColors.Cyan
+        isDarkStage -> Color(0xFFF4F2EE)
         active -> Color.White
         accent -> OotdAccentIndigo
         else -> OotdNavy
@@ -307,8 +382,13 @@ private fun CapsuleChip(
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(14.dp))
+            .semantics {
+                if (contentDescriptionOverride != null) contentDescription = contentDescriptionOverride
+                selected = active
+                role = Role.Button
+            }
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Text(text = label, fontSize = 11.sp, color = fg, fontWeight = if (active || accent) FontWeight.SemiBold else FontWeight.Normal)
     }
