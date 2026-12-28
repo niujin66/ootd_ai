@@ -73,3 +73,32 @@
 - 重拟合目前是纯 CPU（单件 10–15 s，8 件约 2 min）；若要真机实时切换，需要预计算或降采样。
 - 重拟合会改变衣物轮廓（贴体化），极端体型（190 cm）下 `outer-001` 可能失去连帽体积感——演示时建议优先用 175 cm 标准人台，或对 L 码单独出一版。
 - 本报告只覆盖 `parametric-deform` 轨；`smplx-fitted` 轨本机无授权权重，未验证。
+
+## 七、预计算包已产出（S/M/L × 8 件），并附接线说明
+
+2026-12-24 已用 `reconstruction/pack_preset_fits.py` 离线跑完 3 档 × 8 件（端上无需再算）：
+
+| 档 | 人台 | 件数 | 体积 | `content_digest` |
+|---|---|---|---|---|
+| S | 165 cm / 52 kg / 84-68-86 | 9 | 19.72 MiB | `86fa95a6…` |
+| M | 175 cm / 70 kg / 96-80-96 | 9 | 19.72 MiB | `ec13c75e…` |
+| L | 182 cm / 88 kg / 106-92-102 | 9 | 19.72 MiB | `cddb1fb7…` |
+
+- 三档 `export_glb_guard` 均 **9/9 clean**、`validate --expected-garments 8` 均 **pass**；
+- 抽样穿模（有符号距离法）：S `top-002 0.79% / outer-001 0.00%`、M `0.29% / 0.02%`、L `0.22% / 0.09%`；
+- 交付包：`ecommerce-8sku-fitted-SML.zip`（49.61 MB，SHA-256 `ce46670b…`），目录结构 `S/ M/ L/`，每档含 `person-X.glb` + 8 件 + `manifest.json` + `size-charts.json`。
+
+### 接线方式（Web / Android 都适用）
+
+```
+切换身材 -> 把资产根目录从 <pkg>/ 换成 <pkg>/{S|M|L}/
+         -> person-00x 换成 person-{S|M|L}.glb
+         -> catalog_version 用 ecommerce-v2-8sku-fitted-{S|M|L}
+```
+
+**注意**：当前 Web/Android 只有"换人台"逻辑、没有"换衣物"逻辑（`web/src/main.ts` 与 `TryOnViewModel` 里检索不到 `conform` / `preset fit` 相关分支）。如果只换人台不换衣物，S/L 档会出现我们实测过的 16%–66% 穿模。两个可选落法：
+
+1. **整包切换（推荐，零改代码成本）**：把三档目录都挂到 demo 静态资源下，切身材时同时换人台与 8 件衣物 URL；
+2. **运行时重拟合（不换包）**：端上/服务端调用 `fit_to_body.py` 的等价逻辑（单件 10–15 s），首次选择后缓存。
+
+若时间不够接第 1 种，退而求其次：**演示只用 M 档**，S/L 只展示人台切换、不展示同屏衣物——但要在口径里说明，避免被问"为什么换体型衣服没变"。
