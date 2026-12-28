@@ -159,4 +159,92 @@ class V22LayeredConflictAndRollbackTest {
         assertEquals("preset-m", vm.selectedPresetId)
         assertEquals(g3, vm.adaptationGeneration)
     }
+
+    @Test
+    fun switchingBodyPresetUpdatesInFlightFitSummaryToReadyOrSwitched() {
+        val vm = TryOnViewModel()
+        val sel = LayeredOutfitSelection(mapOf("inner_top" to "top-002", "bottom" to "bottom-001"))
+        val sizes = mapOf("inner_top" to "M", "bottom" to "M")
+        val refs = mapOf(
+            "inner_top" to ref("sku-top-002", "top-002", "inner_top", "M"),
+            "bottom" to ref("sku-bottom-001", "bottom-001", "bottom", "M")
+        )
+        val paths = mapOf("inner_top" to "/tmp/in.glb", "bottom" to "/tmp/bot.glb")
+        val states = mapOf(
+            "inner_top" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "M"),
+            "bottom" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "M")
+        )
+
+        vm.updateFitEvaluationSummary("正在切换人台 微胖 L 并重适配当前衣物…")
+        val g1 = vm.nextAdaptationGeneration()
+        assertTrue(
+            vm.commitStagedOutfit(
+                g1, "preset-l", "/tmp/body_l.glb", "dig-l",
+                sel, sizes, refs, paths, states,
+                focusSlot = null
+            )
+        )
+        assertFalse(vm.fitEvaluationSummary.orEmpty().contains("正在"))
+        assertEquals("微胖 L · 已完成 2 件衣物适配", vm.fitEvaluationSummary)
+
+        vm.updateFitEvaluationSummary("正在切换人台 偏瘦 S 并重适配当前衣物…")
+        val g2 = vm.nextAdaptationGeneration()
+        assertTrue(
+            vm.commitStagedOutfit(
+                g2, "preset-s", "/tmp/body_s.glb", "dig-s",
+                LayeredOutfitSelection(), emptyMap(), emptyMap(), emptyMap(), emptyMap(),
+                focusSlot = null
+            )
+        )
+        assertEquals("已切换至偏瘦 S", vm.fitEvaluationSummary)
+    }
+
+    @Test
+    fun rollbackRestoresPreviousFitSummaryAndClearsWhenNoSnapshot() {
+        val emptyVm = TryOnViewModel()
+        emptyVm.updateFitEvaluationSummary("正在切换人台 微胖 L 并重适配当前衣物…")
+        val g0 = emptyVm.nextAdaptationGeneration()
+        assertTrue(emptyVm.rollbackToCommitted(g0, eventStatus = TryOnEventState.FAILED, errorToast = "下载失败"))
+        assertNull(emptyVm.fitEvaluationSummary)
+
+        val vm = TryOnViewModel()
+        val sel = LayeredOutfitSelection(mapOf("inner_top" to "top-002"))
+        val g1 = vm.nextAdaptationGeneration()
+        assertTrue(
+            vm.commitStagedOutfit(
+                g1, "preset-m", "/tmp/body_m.glb", "dig-m",
+                sel, mapOf("inner_top" to "M"),
+                mapOf("inner_top" to ref("sku-top-002", "top-002", "inner_top", "M")),
+                mapOf("inner_top" to "/tmp/in_m.glb"),
+                mapOf("inner_top" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "M"))
+            )
+        )
+        assertEquals("标准 M · 已完成 1 件衣物适配", vm.fitEvaluationSummary)
+
+        vm.updateFitEvaluationSummary("正在切换人台 微胖 L 并重适配当前衣物…")
+        val g2 = vm.nextAdaptationGeneration()
+        assertTrue(vm.rollbackToCommitted(g2, eventStatus = TryOnEventState.FAILED, errorToast = "下载失败"))
+        assertEquals("标准 M · 已完成 1 件衣物适配", vm.fitEvaluationSummary)
+    }
+
+    @Test
+    fun focusSlotCommitFormatsSummaryAndClearAllResetsSummary() {
+        val vm = TryOnViewModel()
+        val sel = LayeredOutfitSelection(mapOf("bottom" to "bottom-001"))
+        val g1 = vm.nextAdaptationGeneration()
+        assertTrue(
+            vm.commitStagedOutfit(
+                g1, "preset-m", "/tmp/body_m.glb", "dig-m",
+                sel, mapOf("bottom" to "L"),
+                mapOf("bottom" to ref("sku-bottom-001", "bottom-001", "bottom", "L")),
+                mapOf("bottom" to "/tmp/bot_l.glb"),
+                mapOf("bottom" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "L", cacheKey = "abcd1234efgh")),
+                focusSlot = "bottom"
+            )
+        )
+        assertEquals("已更新${LayeredOutfitState.slotDisplayTitle("bottom")} L 码（abcd1234）", vm.fitEvaluationSummary)
+
+        vm.clearAllGarments()
+        assertNull(vm.fitEvaluationSummary)
+    }
 }

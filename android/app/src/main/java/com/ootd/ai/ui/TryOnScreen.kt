@@ -774,15 +774,9 @@ private fun TryOnContent(
                 stagedRefs = stagedRefs,
                 stagedPaths = stagedPaths,
                 stagedStates = stagedStates,
-                promptAfterCommit = nonBlockingPrompt
+                promptAfterCommit = nonBlockingPrompt,
+                focusSlot = focusSlot
             )
-
-            val focusState = focusSlot?.let { viewModel.slotAdaptationState[it] }
-            if (focusSlot != null && focusState?.status == SlotAdaptStatus.READY) {
-                viewModel.updateFitEvaluationSummary(
-                    "已更新${LayeredOutfitState.slotDisplayTitle(focusSlot)} ${focusState.size} 码（${focusState.cacheKey?.take(8).orEmpty()}）"
-                )
-            }
         }
     }
 
@@ -1043,12 +1037,12 @@ private fun TryOnContent(
                         },
                         onSelectPreset = { pid ->
                             viewModel.selectBodyPreset(pid)
-                            viewModel.updateFitEvaluationSummary("正在切换人台 $pid 并重适配当前衣物…")
+                            viewModel.updateFitEvaluationSummary("正在切换人台 ${TryOnViewModel.bodyDisplayLabel(pid)} 并重适配当前衣物…")
                             scheduleAdaptivePipeline(targetBodyId = pid)
                         },
                         onSelectSize = { sz ->
                             viewModel.selectSize(sz, activeSlot)
-                            viewModel.updateFitEvaluationSummary("正在适配 $activeSlotShort $sz 码（体型 ${viewModel.selectedPresetId}）…")
+                            viewModel.updateFitEvaluationSummary("正在适配 $activeSlotShort $sz 码（${TryOnViewModel.bodyDisplayLabel(viewModel.selectedPresetId)}）…")
                             scheduleAdaptivePipeline(targetBodyId = viewModel.selectedPresetId, focusSlot = activeSlot)
                         },
                         onUndo = {
