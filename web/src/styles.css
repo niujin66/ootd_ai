@@ -9,7 +9,7 @@
   --hairline-strong: #c8cdd4;
   --ink-primary: #151a22;
   --ink-secondary: #4e5662;
-  --ink-muted: #76808e;
+  --ink-muted: #55606e;
   --ink-inverse: #ffffff;
   --accent: #386690;
   --brand-blue: #386690;
@@ -99,8 +99,8 @@ body {
 }
 
 .brand-tag {
-  font-size: 10.5px;
-  letter-spacing: 0.14em;
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
   color: var(--ink-secondary);
   font-weight: 500;
   white-space: nowrap;
@@ -197,6 +197,9 @@ body {
 .garment-card:focus-visible,
 .occasion-card:focus-visible,
 .icon-close-btn:focus-visible,
+.chip-btn:focus-visible,
+select:focus-visible,
+.v2-tech-details summary:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--ink-primary);
   outline-offset: 2px;
@@ -1256,7 +1259,7 @@ input:focus-visible {
   gap: 8px;
   padding: 10px 12px;
   margin-bottom: 12px;
-  background: #f7f7f5;
+  background: var(--bg-canvas);
   border: 1px solid #e7e9ec;
   border-radius: 12px;
 }
@@ -1286,7 +1289,7 @@ input:focus-visible {
 
 .v2-size-chips {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 5px;
   align-items: center;
 }
@@ -1332,7 +1335,7 @@ input:focus-visible {
   border: 1px solid #e2e6ec;
   border-radius: 8px;
   padding: 4px;
-  font-size: 10px;
+  font-size: 11.5px;
   color: #465363;
 }
 
@@ -1457,7 +1460,7 @@ input:focus-visible {
   border-radius: 6px;
   background: #f1f5f9;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: #334155;
   word-break: break-all;
 }
@@ -2989,4 +2992,42 @@ body.is-blind-high-contrast .btn-account-pill.is-signed-in {
 body.is-blind-high-contrast a,
 body.is-blind-high-contrast .text-action {
   color: #64d2ff !important;
+}
+
+/* B-4 基础无障碍：高对比度模式与减少动效偏好 */
+@media (prefers-contrast: more) {
+  :root {
+    --ink-secondary: #2b3340;
+    --ink-muted: #3b4452;
+    --hairline: #9ba3af;
+    --hairline-strong: #55606e;
+  }
+
+  .seg-btn:focus-visible,
+  .btn:focus-visible,
+  .cam-btn:focus-visible,
+  .tab-btn:focus-visible,
+  .filter-btn:focus-visible,
+  .chip:focus-visible,
+  .chip-btn:focus-visible,
+  .text-action:focus-visible,
+  .slot-mini-card:focus-visible,
+  .garment-card:focus-visible,
+  .occasion-card:focus-visible,
+  .icon-close-btn:focus-visible,
+  select:focus-visible,
+  .v2-tech-details summary:focus-visible,
+  input:focus-visible {
+    outline: 3px solid var(--ink-primary);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

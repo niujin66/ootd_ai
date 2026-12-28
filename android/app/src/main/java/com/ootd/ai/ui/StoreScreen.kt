@@ -42,6 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +57,7 @@ import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.StoreFavoriteStore
 import com.ootd.ai.data.StoreProduct
 import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
+import com.ootd.ai.ui.theme.LocalOotdHighContrast
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
@@ -334,7 +339,7 @@ fun StoreScreen(
                                     color = OotdNavy
                                 )
                                 Text(detailFit!!.explanation, fontSize = 12.sp, color = OotdInkMuted)
-                                Text(detailFit!!.disclaimer, fontSize = 10.sp, color = OotdInkMuted)
+                                Text(detailFit!!.disclaimer, fontSize = 11.sp, color = OotdInkMuted)
                             }
                         }
                         else -> Text("尺码建议暂不可用（可进入试衣间查看 3D 效果）", fontSize = 12.sp, color = OotdInkMuted)
@@ -354,7 +359,11 @@ fun StoreScreen(
                         onClick = { favorites = favoriteStore.toggle(activeDetail.productId) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (favorites.contains(activeDetail.productId)) "已收藏" else "收藏")
+                        Text(
+                            if (favorites.contains(activeDetail.productId)) "已收藏" else "收藏",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Button(
                         onClick = {
@@ -364,7 +373,7 @@ fun StoreScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                         modifier = Modifier.weight(1.4f)
                     ) {
-                        Text("一键加入试衣间")
+                        Text("一键加入试衣间", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -401,19 +410,29 @@ private fun ProductCard(
                     .background(OotdAccentIndigoSoft)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                Text("3D 可试穿", fontSize = 10.sp, color = OotdAccentIndigo, fontWeight = FontWeight.Medium)
+                Text("3D 可试穿", fontSize = 11.sp, color = OotdAccentIndigo, fontWeight = FontWeight.Medium)
             }
             Text(
                 text = if (isFav) "★" else "☆",
                 fontSize = 16.sp,
-                color = if (isFav) OotdAccentIndigo else OotdInkMuted,
-                modifier = Modifier.clickable { onToggleFav() }
+                color = when {
+                    !isFav -> OotdInkMuted
+                    LocalOotdHighContrast.current -> OotdAccentIndigo
+                    else -> Color(0xFF9A5B00)
+                },
+                modifier = Modifier
+                    .semantics {
+                        contentDescription = if (isFav) "取消收藏 ${product.displayName}" else "收藏 ${product.displayName}"
+                        role = Role.Button
+                    }
+                    .clickable { onToggleFav() }
+                    .padding(6.dp)
             )
         }
         Text(product.displayName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = OotdNavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(product.shopName, fontSize = 11.sp, color = OotdInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (product.fabric.isNotBlank()) {
-            Text(product.fabric, fontSize = 10.sp, color = OotdInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(product.fabric, fontSize = 11.sp, color = OotdInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(2.dp))
         Row(

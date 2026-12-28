@@ -48,7 +48,7 @@ object OotdLightRaw {
     val Ink = Color(0xFF1B2026)
     val OnInk = Color(0xFFFFFFFF)
     val InkMuted = Color(0xFF5E5C57)
-    val InkSubtle = Color(0xFF938F86)
+    val InkSubtle = Color(0xFF6B6860)
 
     val Navy = Color(0xFF1B2026)
     val NavyDeep = Color(0xFF23252A)
