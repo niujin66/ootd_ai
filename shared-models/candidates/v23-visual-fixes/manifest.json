@@ -10,7 +10,7 @@
       "file": "outer-002.glb",
       "src_sha256": "76f9fcacd1ee535fbf25b0ff534cefb8db5bab986a5361f791f4045fa1d123a4",
       "src_size_bytes": 1958844,
-      "candidate_sha256": "392d2e6374d1aca3f805da90b045edfba2c6c434dcf6eb32240d05f767904290",
+      "candidate_sha256": "0b93259b80d2508e66f0ab5b600252f3954fc07dcf5db4bc4e876cf334aaa022",
       "candidate_size_bytes": 1958804,
       "verts": 27164,
       "faces": 34776,
@@ -35,13 +35,15 @@
         ],
         "normalTexture_scale": 0.1,
         "reason": "保留 V2.3.1 领口重塑与深灰基色，将法线斜纹强度进一步柔化至 0.10。"
-      }
+      },
+      "candidate_sha256_before_layering": "392d2e6374d1aca3f805da90b045edfba2c6c434dcf6eb32240d05f767904290",
+      "layering_note": "2026-12-26 A 岗：腰段径向外扩 8 mm（y<=1.00 全额，至 y=1.20 渐隐），为内层衬衫留出叠穿余量；只改 POSITION"
     },
     {
       "file": "top-003.glb",
       "src_sha256": "595cec31374efd3be3edd1ba42db16622d14932758d9e4c20bd3d9efeabf3cb9",
       "src_size_bytes": 2138296,
-      "candidate_sha256": "5127a00726a964e3d025a6647ac0a1fa0af0578376742730c934af3931712e90",
+      "candidate_sha256": "d7ba87f4472c72757d3cd84af5b445b98e1ea3207dbf550d5e6e81a698f60f7c",
       "candidate_size_bytes": 2138260,
       "verts": 30165,
       "faces": 40054,
@@ -79,14 +81,16 @@
         ],
         "normalTexture_scale": 0.12,
         "reason": "保留 V2.3.1 领口重塑，收细前臂袖口并提齐至腕骨上沿；降低斜纹噪声并校准雾霾蓝牛津纺色。"
-      }
+      },
+      "candidate_sha256_before_layering": "5127a00726a964e3d025a6647ac0a1fa0af0578376742730c934af3931712e90",
+      "layering_note": "2026-12-26 A 岗：腰段径向外扩 16 mm（y<=1.00 全额，至 y=1.18 渐隐），用于消除与 bottom-003 的灰高腰带外露；只改 POSITION，贴图/材质字节未动（2 张贴图 SHA 一致）"
     },
     {
       "file": "bottom-003.glb",
       "src_sha256": "e6dbe8e70c9db8780e6722b410dc5a6e48c1a230c1b3aa3b4ab1bbe43075b108",
       "src_size_bytes": 2330472,
-      "candidate_sha256": "b42f2f02061de6c37c912675c663d18af84f4a94dacf9de280b4ccab32db5c75",
-      "candidate_size_bytes": 3676452,
+      "candidate_sha256": "979d3e534ab39b31d31fe59e2dcee5e3c08e8b7092d1d3b8b5713c529aeffa11",
+      "candidate_size_bytes": 2260968,
       "verts_before": 34887,
       "verts_after": 27128,
       "faces_before": 49804,
@@ -126,7 +130,11 @@
         ],
         "normalTexture_scale": 0.12,
         "reason": "切除腰侧寄生手部/前臂囊肿并修整裤脚毛边；降低斜纹法线噪声并校准炭灰精纺色调。"
-      }
+      },
+      "candidate_sha256_before_deadbyte_strip": "b42f2f02061de6c37c912675c663d18af84f4a94dacf9de280b4ccab32db5c75",
+      "candidate_size_bytes_before_deadbyte_strip": 3676452,
+      "dead_bytes_stripped": 1415485.44,
+      "dead_bytes_note": "2026-12-26 A 岗：剥掉 4 个未引用 bufferView（1,382.31 KiB 死字节），几何/属性/SHA 之外的全部内容未变（verts 27128 / faces 39799 与修复前一致）"
     },
     {
       "file": "top-002.glb",
