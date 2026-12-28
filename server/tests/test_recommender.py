@@ -465,6 +465,54 @@ class AiEndpointTests(ServerTestCase):
         self.assertIsNone(forced_nm.json()["garment_id"])
         self.assertEqual(forced_nm.json()["outfit_garment_ids"], [])
 
+    def test_optional_reasoning_effort_payload_and_env(self):
+        from recommender import create_recommender_from_env
+
+        captured: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": json.dumps({"garment_id": "top-001", "reason": "ok"})}}]},
+            )
+
+        # Default: reasoning_effort omitted from payload
+        rec_default = AIModelRecommender(
+            "https://example.invalid/v1", "k", "m", client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        rec_default.recommend(CANDIDATES, "日常", "浅色")
+        self.assertNotIn("reasoning_effort", captured[-1])
+
+        # Explicit reasoning_effort="none": forwarded in payload & loaded from env
+        rec_fast = AIModelRecommender(
+            "https://example.invalid/v1",
+            "k",
+            "m",
+            client=httpx.Client(transport=httpx.MockTransport(handler)),
+            reasoning_effort="none",
+        )
+        rec_fast.recommend(CANDIDATES, "日常", "浅色")
+        self.assertEqual(captured[-1].get("reasoning_effort"), "none")
+
+        prev = {k: os.environ.get(k) for k in ("OOTD_AI_BASE_URL", "OOTD_AI_API_KEY", "OOTD_AI_MODEL", "OOTD_AI_REASONING_EFFORT")}
+        try:
+            os.environ["OOTD_AI_BASE_URL"] = "https://example.invalid/v1"
+            os.environ["OOTD_AI_API_KEY"] = "test-key"
+            os.environ["OOTD_AI_MODEL"] = "test-model"
+            os.environ["OOTD_AI_REASONING_EFFORT"] = "none"
+            env_rec = create_recommender_from_env()
+            self.assertEqual(env_rec.reasoning_effort, "none")
+            os.environ.pop("OOTD_AI_REASONING_EFFORT", None)
+            env_rec_default = create_recommender_from_env()
+            self.assertIsNone(env_rec_default.reasoning_effort)
+        finally:
+            for k, v in prev.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

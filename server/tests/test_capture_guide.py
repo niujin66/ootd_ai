@@ -333,6 +333,64 @@ class CaptureGuideEndpointTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 503)
 
+    def test_optional_reasoning_effort_propagates_to_capture_guide(self):
+        from capture_guide import analyze_capture_metrics, create_capture_guide_from_env
+
+        captured: list[dict] = []
+        valid_reply = {
+            "summary": "补拍缺口。",
+            "can_reuse_existing": True,
+            "steps": [{"priority": 1, "target_area": "轨迹", "action": "放慢绕拍", "reason": "连续性偏低"}],
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": json.dumps(valid_reply, ensure_ascii=False)}}]},
+            )
+
+        diag = analyze_capture_metrics({"target_type": "garment", "orbit_continuity_min": 0.2})
+        g_default = AICaptureGuide(
+            "https://example.invalid/v1", "k", "m", client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        g_default.generate(diag)
+        self.assertNotIn("reasoning_effort", captured[-1])
+
+        g_fast = AICaptureGuide(
+            "https://example.invalid/v1",
+            "k",
+            "m",
+            client=httpx.Client(transport=httpx.MockTransport(handler)),
+            reasoning_effort="none",
+        )
+        g_fast.generate(diag)
+        self.assertEqual(captured[-1].get("reasoning_effort"), "none")
+
+        prev = {
+            k: os.environ.get(k)
+            for k in (
+                "OOTD_AI_BASE_URL",
+                "OOTD_AI_API_KEY",
+                "OOTD_AI_MODEL",
+                "OOTD_AI_REASONING_EFFORT",
+                "OOTD_CAPTURE_GUIDE_REASONING_EFFORT",
+            )
+        }
+        try:
+            os.environ["OOTD_AI_BASE_URL"] = "https://example.invalid/v1"
+            os.environ["OOTD_AI_API_KEY"] = "test-key"
+            os.environ["OOTD_AI_MODEL"] = "test-model"
+            os.environ["OOTD_AI_REASONING_EFFORT"] = "none"
+            os.environ.pop("OOTD_CAPTURE_GUIDE_REASONING_EFFORT", None)
+            self.assertEqual(create_capture_guide_from_env().reasoning_effort, "none")
+        finally:
+            for k, v in prev.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

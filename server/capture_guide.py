@@ -553,21 +553,25 @@ class AICaptureGuide:
         model: str,
         timeout_seconds: float = 12.0,
         client: httpx.Client | None = None,
+        reasoning_effort: str | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
+        self.reasoning_effort = (reasoning_effort or "").strip() or None
         self._client = client if client is not None else httpx.Client(timeout=timeout_seconds)
 
     def generate(self, diagnosis: dict[str, Any]) -> GuideCall:
         started = time.perf_counter()
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": build_capture_guide_prompt(diagnosis),
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -617,4 +621,17 @@ def create_capture_guide_from_env() -> AICaptureGuide:
             os.environ.get("OOTD_AI_TIMEOUT_SECONDS", "25"),
         )
     )
-    return AICaptureGuide(base_url=base_url, api_key=api_key, model=model, timeout_seconds=timeout)
+    reasoning_effort = (
+        os.environ.get(
+            "OOTD_CAPTURE_GUIDE_REASONING_EFFORT",
+            os.environ.get("OOTD_AI_REASONING_EFFORT", ""),
+        ).strip()
+        or None
+    )
+    return AICaptureGuide(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout,
+        reasoning_effort=reasoning_effort,
+    )
