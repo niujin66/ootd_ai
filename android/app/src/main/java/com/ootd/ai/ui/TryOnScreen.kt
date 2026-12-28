@@ -1003,6 +1003,7 @@ private fun TryOnContent(
                         availableSizes = activeSlotSizes,
                         slotAdaptState = viewModel.slotAdaptationState[activeSlot],
                         conflictPrompt = viewModel.conflictPrompt,
+                        isDarkStage = isDarkStage,
                         onConflictUpsizeOuter = { newSize ->
                             val cp = viewModel.conflictPrompt ?: return@TryOnV2ControlsBar
                             val nextSizes = (cp.attemptedSizes ?: viewModel.selectedSizeBySlot).toMutableMap()
