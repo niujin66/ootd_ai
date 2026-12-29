@@ -75,7 +75,7 @@ def _cross_midline_leg_verts(orig: np.ndarray, final: np.ndarray) -> int:
 
 
 @unittest.skipUnless(
-    (PRESETS_DIR / "preset-l.glb").is_file() and (EIGHT_SKU_DIR / "bottom-001.glb").is_file(),
+    (REPO_ROOT / PRESETS["preset-l"]["asset_file"]).is_file() and (EIGHT_SKU_DIR / "bottom-001.glb").is_file(),
     "LFS body/bottom assets unavailable",
 )
 class TestBottomSpikeGuard(unittest.TestCase):
@@ -90,7 +90,7 @@ class TestBottomSpikeGuard(unittest.TestCase):
     ) -> None:
         preset = PRESETS[preset_id]
         prod = PRODUCTS[garment_id]
-        body_bytes = (PRESETS_DIR / f"{preset_id}.glb").read_bytes()
+        body_bytes = (REPO_ROOT / preset["asset_file"]).read_bytes()
         g_bytes = (EIGHT_SKU_DIR / f"{garment_id}.glb").read_bytes()
         body_meas = {k: preset[k] for k in ("height_cm", "weight_kg", "chest_cm", "waist_cm", "hip_cm", "shoulder_cm")}
         chart = prod["size_chart"]

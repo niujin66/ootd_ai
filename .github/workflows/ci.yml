@@ -164,7 +164,7 @@ jobs:
               cmds.append([sys.executable, "server/validate_asset_package.py", "shared-models/fullbody-2dgs-v5-ecommerce-8sku", "--expected-garments", "8"])
           else:
               print("SKIPPED: shared-models/fullbody-2dgs-v5-ecommerce-8sku binary LFS assets not materialized.")
-          preset_glb = pathlib.Path("shared-models/body-presets/preset-m.glb")
+          preset_glb = pathlib.Path("shared-models/body-presets/preset-M.glb")
           if preset_glb.is_file() and preset_glb.read_bytes()[:4] == b"glTF":
               cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/body-presets"])
           else:

@@ -116,7 +116,7 @@ class TestV233CandidateIntegrityAndRegression(unittest.TestCase):
     def _run_layered_case(self, preset_id: str, inner_id: str, isz: str, outer_id: str, osz: str):
         p = self.presets[preset_id]
         bm = {k: p[k] for k in ("height_cm", "weight_kg", "chest_cm", "waist_cm", "hip_cm", "shoulder_cm")}
-        body_b = (PRESETS_DIR / f"{preset_id}.glb").read_bytes()
+        body_b = (REPO_DIR / p["asset_file"]).read_bytes()
         in_p = (CAND_DIR / f"{inner_id}.glb") if (CAND_DIR / f"{inner_id}.glb").is_file() else (EIGHT_DIR / f"{inner_id}.glb")
         out_p = (CAND_DIR / f"{outer_id}.glb") if (CAND_DIR / f"{outer_id}.glb").is_file() else (EIGHT_DIR / f"{outer_id}.glb")
         tc = self.products[inner_id]["size_chart"]
