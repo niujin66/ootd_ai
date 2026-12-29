@@ -8,7 +8,7 @@
  * - 仅在首帧渲染确认后以稳定 event_id 上报试穿事件。
  */
 
-import { resolveRemoteAssetUrl, type ActiveCatalog, type SlotName } from "./catalog";
+import { resolveGarmentMeta, resolveRemoteAssetUrl, type ActiveCatalog, type SlotName } from "./catalog";
 import {
   adaptGarmentForBody,
   createOutfitShare,
@@ -343,7 +343,9 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         const recText = fit?.recommended_size ? ` · 推荐 ${fit.recommended_size}` : "";
         activeSlotLabelEl.innerHTML = `<strong>${SLOT_LABELS[activeSlot]}</strong> · ${prod.display_name || prod.product_id}${recText}`;
       } else {
-        activeSlotLabelEl.innerHTML = `<strong>${SLOT_LABELS[activeSlot]}</strong> · ${assetId}（个人原衣）`;
+        const garment = cat?.garments.find((g) => g.assetId === assetId);
+        const friendlyName = garment ? resolveGarmentMeta(garment).shortName : assetId;
+        activeSlotLabelEl.innerHTML = `<strong>${SLOT_LABELS[activeSlot]}</strong> · ${friendlyName}`;
       }
     }
 
@@ -371,7 +373,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       if (!isRemote) {
         const note = document.createElement("span");
         note.className = "muted-note";
-        note.textContent = "离线静态预览：连接远端服务后可实时生成尺码网格";
+        note.textContent = "连接云端后支持实时尺码试穿";
         sizeChipsEl.appendChild(note);
       } else if (adaptingBusy) {
         const note = document.createElement("span");
