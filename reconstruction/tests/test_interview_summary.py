@@ -33,7 +33,18 @@ class TestSummarize(unittest.TestCase):
     def test_render_marks_demo(self):
         md = ami.render_md(ami.summarize(ami.SAMPLE), ami.SAMPLE, demo=True)
         self.assertIn("SAMPLE", md)
-        self.assertIn("不可引用为访谈结论", md)
+        self.assertIn("非真实访谈", md)
+        self.assertIn("不可", md)
+
+    def test_render_forces_label(self):
+        md = ami.render_md(ami.summarize(ami.SAMPLE), ami.SAMPLE, demo=False, label="SIMULATED")
+        self.assertIn("SIMULATED", md)
+        self.assertIn("非真实访谈", md)
+
+    def test_simulated_flag_in_record_triggers_banner(self):
+        rows = [dict(ami.SAMPLE[0]) | {"simulated": True}]
+        md = ami.render_md(ami.summarize(rows), rows, demo=False)
+        self.assertIn("非真实访谈", md)
 
 
 class TestLoadRecords(unittest.TestCase):

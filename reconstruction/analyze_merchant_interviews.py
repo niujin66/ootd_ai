@@ -95,10 +95,13 @@ def summarize(rows: list[dict]) -> dict:
     )
 
 
-def render_md(s: dict, rows: list[dict], demo: bool) -> str:
+def render_md(s: dict, rows: list[dict], demo: bool, label: str = "") -> str:
     L = []
-    if demo:
-        L.append("> **SAMPLE（样例数据，非真实访谈）**：仅用于验证汇总流程，不可引用为访谈结论。\n")
+    simulated = bool(demo or label or any(r.get("simulated") for r in rows))
+    if simulated:
+        tag = label or "SAMPLE"
+        L.append("> **%s（模拟/样例数据，非真实访谈）**：仅用于流程验证与情景假设，"
+                 "**不可**作为访谈证据引用，也不得写入验收材料的「已完成访谈」口径。\n" % tag)
     L.append("# 小店主访谈汇总\n")
     L.append("访谈样本：**%d 家**（%s）\n" % (
         s["shops"], "、".join(r["shop_code"] for r in rows)))
@@ -152,6 +155,7 @@ def main():
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--out-md", type=Path, default=OUT_MD)
     ap.add_argument("--out-json", type=Path, default=OUT_JSON)
+    ap.add_argument("--label", default="", help="强制页眉标签，如 SIMULATED")
     args = ap.parse_args()
 
     demo = args.demo
@@ -162,7 +166,8 @@ def main():
         return 1
     s = summarize(rows)
     s["demo"] = demo
-    md = render_md(s, rows, demo)
+    s["label"] = args.label
+    md = render_md(s, rows, demo, args.label)
     args.out_md.parent.mkdir(parents=True, exist_ok=True)
     args.out_md.write_text(md, encoding="utf-8")
     args.out_json.write_text(json.dumps(dict(summary=s, records=rows), ensure_ascii=False, indent=2) + "\n",

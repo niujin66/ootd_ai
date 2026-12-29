@@ -1,0 +1,33 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #G（运动瑜伽服）",
+  "simulation_basis": "运动服：弹力面料尺码容错高、退货率相对低（10%–18%）、更关心显瘦与版型",
+  "channel": "淘宝运动店",
+  "category": "瑜伽裤 / 运动上衣",
+  "avg_price_cny": 159,
+  "monthly_new_skus": 7,
+  "new_sku_cost": {
+    "hours": 2.5,
+    "cny": 280,
+    "note": "室内棚拍+模特动作"
+  },
+  "return_rate_pct": 14,
+  "return_reasons": [
+    "尺码不合身",
+    "色差",
+    "面料手感不符"
+  ],
+  "demo_feedback": {
+    "praise": "能看贴合度和长度",
+    "blocker": "运动姿态下会不会穿模、拉扯"
+  },
+  "pricing_tier": "C",
+  "pricing_note": "单件 2–5 元",
+  "metrics_interest": [
+    "转化率"
+  ],
+  "willing_to_pilot": true,
+  "verbatim": "瑜伽服看的是贴身效果，静态图不太够。"
+}

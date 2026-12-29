@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #I（抖音直播店）",
+  "simulation_basis": "直播带货：冲动下单、退货率高（30%–45%）、最看重即时转化与停留时长",
+  "channel": "抖音小店 / 直播",
+  "category": "女装直播款",
+  "avg_price_cny": 99,
+  "monthly_new_skus": 20,
+  "new_sku_cost": {
+    "hours": 1.0,
+    "cny": 80,
+    "note": "主播现场穿，几乎不拍图"
+  },
+  "return_rate_pct": 38,
+  "return_reasons": [
+    "尺码不合身",
+    "与直播效果不符",
+    "冲动下单"
+  ],
+  "demo_feedback": {
+    "praise": "直播间能直接挂 3D 让观众自己转，停留会涨",
+    "blocker": "加载慢一点观众就划走了"
+  },
+  "pricing_tier": "D",
+  "pricing_note": "超过 2 元一件就难谈，除非能证明降退货",
+  "metrics_interest": [
+    "停留时长",
+    "转化率"
+  ],
+  "willing_to_pilot": false,
+  "verbatim": "我们退货四成，但只要能降五个点，多少钱都值。"
+}

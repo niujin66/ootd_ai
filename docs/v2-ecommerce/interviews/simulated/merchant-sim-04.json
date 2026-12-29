@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #D（男装通勤）",
+  "simulation_basis": "男装通勤：客单 200–400、上新少而精、退货率低（8%–15%）但极看重版型",
+  "channel": "天猫男装",
+  "category": "衬衫 / 西裤",
+  "avg_price_cny": 289,
+  "monthly_new_skus": 5,
+  "new_sku_cost": {
+    "hours": 5.0,
+    "cny": 600,
+    "note": "外景+模特，一套图反复用"
+  },
+  "return_rate_pct": 12,
+  "return_reasons": [
+    "尺码不合身",
+    "版型偏紧",
+    "色差"
+  ],
+  "demo_feedback": {
+    "praise": "能看肩宽和衣长的比例，比尺码表直观",
+    "blocker": "深色面料细节糊、看不出质感"
+  },
+  "pricing_tier": "B",
+  "pricing_note": "单件 5–10 元，按年框谈",
+  "metrics_interest": [
+    "转化率",
+    "客单价"
+  ],
+  "willing_to_pilot": false,
+  "verbatim": "我们退货不多，但客户对版型很挑，图不真实就白拍。"
+}

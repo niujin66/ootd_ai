@@ -1,0 +1,32 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #B（校园文创定制）",
+  "simulation_basis": "校园定制：小批量多批次、客单 60–120、上新靠设计改稿+平铺拍（退货率 5%–10%）",
+  "channel": "校园文创 / 班服定制",
+  "category": "班服 / 文创 T 恤",
+  "avg_price_cny": 79,
+  "monthly_new_skus": 4,
+  "new_sku_cost": {
+    "hours": 2.0,
+    "cny": 150,
+    "note": "设计改稿 + 平铺拍摄"
+  },
+  "return_rate_pct": 8,
+  "return_reasons": [
+    "尺码不合身",
+    "印花位置与预期不符"
+  ],
+  "demo_feedback": {
+    "praise": "班级统一订购时能先看效果，减少来回沟通",
+    "blocker": "定制图案在 3D 上会不会变形"
+  },
+  "pricing_tier": "B",
+  "pricing_note": "单件 5–10 元，按班级批量谈",
+  "metrics_interest": [
+    "咨询转化率"
+  ],
+  "willing_to_pilot": true,
+  "verbatim": "我们最怕印出来和图片不一样，先看 3D 能省很多解释。"
+}
