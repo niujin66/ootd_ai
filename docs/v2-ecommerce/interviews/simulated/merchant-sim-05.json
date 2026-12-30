@@ -1,0 +1,33 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #E（工装牛仔裤）",
+  "simulation_basis": "工装/牛仔：版型敏感、裤长与裆深咨询多、退货率 15%–25%",
+  "channel": "淘宝工装店",
+  "category": "直筒牛仔 / 工装裤",
+  "avg_price_cny": 199,
+  "monthly_new_skus": 6,
+  "new_sku_cost": {
+    "hours": 4.0,
+    "cny": 380,
+    "note": "平铺+上身各一套"
+  },
+  "return_rate_pct": 20,
+  "return_reasons": [
+    "尺码不合身",
+    "裤长偏短",
+    "色差"
+  ],
+  "demo_feedback": {
+    "praise": "能看裤长落在哪，减少改裤脚咨询",
+    "blocker": "裤子的垂感和硬挺度拍不出来"
+  },
+  "pricing_tier": "C",
+  "pricing_note": "按件 3–5 元",
+  "metrics_interest": [
+    "退货率"
+  ],
+  "willing_to_pilot": true,
+  "verbatim": "十条退货里三条是裤长，客户量不准。"
+}

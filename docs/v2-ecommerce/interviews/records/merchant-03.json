@@ -1,0 +1,25 @@
+{
+  "shop_code": "店 #3",
+  "date": "",
+  "channel": "",
+  "consent": "",
+  "category": "",
+  "avg_price_cny": null,
+  "monthly_new_skus": null,
+  "new_sku_cost": {
+    "hours": null,
+    "cny": null,
+    "note": ""
+  },
+  "return_rate_pct": null,
+  "return_reasons": [],
+  "demo_feedback": {
+    "praise": "",
+    "blocker": ""
+  },
+  "pricing_tier": "",
+  "pricing_note": "",
+  "metrics_interest": [],
+  "willing_to_pilot": null,
+  "verbatim": ""
+}
