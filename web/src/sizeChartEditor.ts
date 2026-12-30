@@ -69,18 +69,31 @@ export function collectSizeColumns(chart: SizeChart): string[] {
   return cols;
 }
 
+const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
 export function validateDimensionValue(
   dimKey: string,
-  raw: string | number | null | undefined,
+  raw: unknown,
 ): DimensionCheckResult {
   if (raw === null || raw === undefined) {
     return { kind: "empty" };
   }
-  const text = typeof raw === "string" ? raw.trim() : String(raw);
-  if (text === "") {
-    return { kind: "empty" };
+  let num: number;
+  if (typeof raw === "number") {
+    num = raw;
+  } else if (typeof raw === "string") {
+    const text = raw.trim();
+    if (text === "") {
+      return { kind: "empty" };
+    }
+    if (!STRICT_DECIMAL_RE.test(text)) {
+      return { kind: "error", message: `${sizeFieldLabel(dimKey)}须为有效数字（不支持单位、科学计数法或特殊格式）` };
+    }
+    num = Number(text);
+  } else {
+    // 严格拒绝数组（如 [108]）、嵌套对象、布尔值、symbol 等一切非数字/字符串类型，绝不隐式调用 String(raw)
+    return { kind: "error", message: `${sizeFieldLabel(dimKey)}须为有效数字（不接受数组、对象或布尔值）` };
   }
-  const num = Number(text);
   if (!Number.isFinite(num)) {
     return { kind: "error", message: `${sizeFieldLabel(dimKey)}须为有效数字` };
   }
@@ -161,7 +174,7 @@ export function validateSizeChart(
     }
     const cleanRow: Record<string, number> = {};
     for (const [dimKey, rawVal] of Object.entries(dims)) {
-      const check = validateDimensionValue(dimKey, rawVal as unknown as string | number);
+      const check = validateDimensionValue(dimKey, rawVal as unknown);
       if (check.kind === "empty") {
         // 显式跳过空值，不填 0
         continue;
@@ -217,13 +230,10 @@ export function safeParseSizeChartJson(raw: string): SafeParseOutcome {
     }
     const row: Record<string, number> = {};
     for (const [dimKey, val] of Object.entries(dims as Record<string, unknown>)) {
-      if (val === null || val === undefined || (typeof val === "string" && val.trim() === "")) {
+      const check = validateDimensionValue(dimKey, val);
+      if (check.kind === "empty") {
         continue;
       }
-      if (typeof val === "boolean") {
-        return { ok: false, error: `${sz} 码${sizeFieldLabel(dimKey)}须为数字` };
-      }
-      const check = validateDimensionValue(dimKey, val as string | number);
       if (check.kind === "error") {
         return {
           ok: false,
@@ -231,9 +241,7 @@ export function safeParseSizeChartJson(raw: string): SafeParseOutcome {
           cellErrors: { [`${sz}::${dimKey}`]: check.message },
         };
       }
-      if (check.kind === "ok") {
-        row[dimKey] = check.value;
-      }
+      row[dimKey] = check.value;
     }
     candidate[sz] = row;
   }
