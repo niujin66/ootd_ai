@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #A（女装快时尚）",
+  "simulation_basis": "女装快时尚：周上新 2–3 款、客单 100–200、退货以尺码为主（行业常见区间 20%–35%）",
+  "channel": "淘宝女装小店",
+  "category": "女装连衣裙 / 上衣",
+  "avg_price_cny": 139,
+  "monthly_new_skus": 10,
+  "new_sku_cost": {
+    "hours": 3.0,
+    "cny": 260,
+    "note": "模特+拍摄+修图+详情页"
+  },
+  "return_rate_pct": 25,
+  "return_reasons": [
+    "尺码不合身",
+    "色差",
+    "版型与预期不符"
+  ],
+  "demo_feedback": {
+    "praise": "能按身高体重看上身效果，比看模特图直观",
+    "blocker": "担心身材不还原，反而误导买家"
+  },
+  "pricing_tier": "C",
+  "pricing_note": "单件 2–5 元可接受，按上新量打包更好",
+  "metrics_interest": [
+    "退货率",
+    "试穿转化率"
+  ],
+  "willing_to_pilot": true,
+  "verbatim": "退货里尺码占一半，客服一天到晚在回穿什么码。"
+}

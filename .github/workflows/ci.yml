@@ -80,7 +80,8 @@ jobs:
             reconstruction/tests/test_garment_adaptation.py \
             reconstruction/tests/test_v22_layered_occlusion.py \
             reconstruction/tests/test_v22_reconciliation.py \
-            reconstruction/tests/test_v23_face_occlusion.py -v
+            reconstruction/tests/test_v23_face_occlusion.py \
+            reconstruction/tests/test_bottom_spike_guard.py -v
 
   web-build:
     name: Web TypeScript Check & Vite Build
@@ -168,6 +169,33 @@ jobs:
               cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", "shared-models/body-presets"])
           else:
               print("SKIPPED: shared-models/body-presets binary LFS assets not materialized.")
+          cand_dir = pathlib.Path("shared-models/candidates/v23-visual-fixes")
+          cand_glb = cand_dir / "outer-002.glb"
+          if cand_glb.is_file() and cand_glb.read_bytes()[:4] == b"glTF":
+              cmds.append([sys.executable, "server/tools/export_glb_guard.py", "check", str(cand_dir)])
+              # Stdlib-only candidate SHA/manifest/dead-byte gate (no fastapi/scipy required in asset-gates)
+              import hashlib, json, struct
+              mf = json.loads((cand_dir / "manifest.json").read_text(encoding="utf-8"))
+              for entry in mf["edited_assets"]:
+                  fp = cand_dir / entry["file"]
+                  raw = fp.read_bytes()
+                  sha = hashlib.sha256(raw).hexdigest()
+                  if sha != entry["candidate_sha256"] or len(raw) != entry["candidate_size_bytes"]:
+                      raise SystemExit(f"Candidate mismatch for {entry['file']}: sha={sha} size={len(raw)}")
+                  if entry["file"] == "bottom-003.glb":
+                      clen, ctype = struct.unpack_from("<II", raw, 12)
+                      assert ctype == 0x4E4F534A
+                      js = json.loads(raw[20:20 + clen].decode("utf-8"))
+                      used = {a["bufferView"] for a in js.get("accessors", []) if "bufferView" in a}
+                      used |= {im["bufferView"] for im in js.get("images", []) if "bufferView" in im}
+                      bvs = js.get("bufferViews", [])
+                      unused_cnt = len(bvs) - len(used)
+                      unused_bytes = sum(bv.get("byteLength", 0) for i, bv in enumerate(bvs) if i not in used)
+                      if unused_cnt != 0 or unused_bytes != 0:
+                          raise SystemExit(f"bottom-003.glb has dead bytes: count={unused_cnt} bytes={unused_bytes}")
+              print("CANDIDATE_MANIFEST_AND_DEADBYTE_GATE_OK (4/4)")
+          else:
+              print("SKIPPED: shared-models/candidates/v23-visual-fixes binary LFS assets not materialized.")
           for cmd in cmds:
               print("RUN:", " ".join(cmd))
               subprocess.run(cmd, check=True)
