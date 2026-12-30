@@ -111,7 +111,8 @@ object GarmentUiCatalog {
         customMetaMap[garment.assetId]?.let { return it }
         val id = garment.assetId.lowercase()
         val label = garment.label
-        val isV5Catalog = catalogVersion.contains("v5", ignoreCase = true)
+        val isV5Catalog = catalogVersion.contains("v5", ignoreCase = true) ||
+            catalogVersion.contains("ecommerce", ignoreCase = true)
         return when {
             id == "top-001" -> GarmentVisualMeta(
                 shortName = "炭黑重磅短袖",
@@ -179,15 +180,27 @@ object GarmentUiCatalog {
                 secondaryColorArgb = 0xFF232831,
                 hasWeavePattern = true
             )
-            id == "top-003" -> GarmentVisualMeta(
-                shortName = "实拍挂版卫衣 T",
-                miniName = "挂版卫衣",
-                fabricNote = "实拍立体剪裁 · 细腻织理",
-                styleTag = "实拍质感",
-                primaryColorArgb = 0xFF495463,
-                secondaryColorArgb = 0xFF2F3845,
-                hasWeavePattern = true
-            )
+            id == "top-003" -> if (catalogVersion.contains("ecommerce", ignoreCase = true) || label.contains("衬衫") || label.contains("shirt", ignoreCase = true)) {
+                GarmentVisualMeta(
+                    shortName = "雾霾蓝牛津衬衫",
+                    miniName = "牛津衬衫",
+                    fabricNote = "精梳牛津纺 · 利落立领通勤剪裁",
+                    styleTag = "质感通勤",
+                    primaryColorArgb = 0xFF6E89AD,
+                    secondaryColorArgb = 0xFF4A6282,
+                    hasWeavePattern = true
+                )
+            } else {
+                GarmentVisualMeta(
+                    shortName = "实拍挂版卫衣 T",
+                    miniName = "挂版卫衣",
+                    fabricNote = "实拍立体剪裁 · 细腻织理",
+                    styleTag = "实拍质感",
+                    primaryColorArgb = 0xFF495463,
+                    secondaryColorArgb = 0xFF2F3845,
+                    hasWeavePattern = true
+                )
+            }
             id == "top-004" -> GarmentVisualMeta(
                 shortName = "精梳针织短袖",
                 miniName = "针织短袖",

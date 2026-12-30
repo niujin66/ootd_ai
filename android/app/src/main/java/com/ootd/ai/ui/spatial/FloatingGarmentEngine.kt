@@ -1,9 +1,14 @@
 package com.ootd.ai.ui.spatial
 
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * 2D → 3D 破框悬浮成衣状态机阶段：
@@ -92,22 +97,100 @@ data class FloatingHangCompletion(
     val nextState: FloatingGarmentState
 )
 
-/** 某一帧下悬浮成衣的 3D 姿态、44% 半透明黑幕不透明度与底层宫格双向纵深缩放（`1.0f → 0.96f`）。 */
+/**
+ * 某一帧下悬浮成衣的完整姿态快照：
+ * - 真 3D 世界坐标与缩放（[worldX] / [worldY] / [worldZ] / [worldScale]）：基于悬浮独立平视相机精确反投影，
+ *   配合 `FilamentAsset.boundingBox` 单位高度预归一化，直接驱动 `floatingGroupNode` 在 3D 空间内沿迎面抛物线飞行；
+ * - 2D 屏幕退化位移与缩放（[translationX] / [translationY] / [scale]）：仅在离线无 `.glb` 走纯 2D 翻转时使用；
+ * - 悬空呼吸柔影（[breathBobNorm] / [shadowAlpha] / [shadowScale]）、44% 半透明黑幕与底层宫格纵深缩放（`1.0f ↔ 0.96f`）。
+ */
 data class FloatingGarmentPose(
     val translationX: Float,
     val translationY: Float,
     val scale: Float,
+    val worldX: Float,
+    val worldY: Float,
+    val worldZ: Float,
+    val worldScale: Float,
     val yawDeg: Float,
     val pitchDeg: Float,
     val rollDeg: Float,
     val alpha: Float,
     val scrimAlpha: Float,
     val backdropScale: Float,
+    val breathBobNorm: Float,
+    val shadowAlpha: Float,
+    val shadowScale: Float,
     val hitBox: FloatingRectPx
 )
 
 /**
- * 纯 Kotlin 悬浮成衣运动学、44% 黑幕与双向纵深（`1.0f → 0.96f`）、抛衣阈值与点击衣物外严格仅收回判定引擎。
+ * 拖拽旋转指数阻尼追随纯 Kotlin 状态步进器（严格对齐 `floating-garment-demo.html` 轻盈丝线悬吊手感）：
+ * - 拖动时仅更新目标角（`targetYawDeg / targetPitchDeg`），实际渲染角每帧按 `1 - exp(-dt * 12)` 指数追随；
+ * - 松手后水平角保留平滑惯性滑行（`exp(-dt * 4.2)`），俯仰角按 `1 - exp(-dt * 4.8)` 温柔回正至 `0°`。
+ */
+data class FloatingDragDampingState(
+    val targetYawDeg: Float = 0f,
+    val targetPitchDeg: Float = 0f,
+    val displayYawDeg: Float = 0f,
+    val displayPitchDeg: Float = 0f,
+    val yawInertiaVelDegPerSec: Float = 0f,
+    val isDragging: Boolean = false
+)
+
+object FloatingDragDamping {
+    const val FOLLOW_RESPONSE_RATE = 12.0f
+    const val PITCH_RETURN_RATE = 4.8f
+    const val YAW_INERTIA_DECAY_RATE = 4.2f
+    const val MAX_PITCH_DEG = 34.0f
+    const val MAX_INERTIA_VEL_DEG_S = 320.0f
+
+    fun step(state: FloatingDragDampingState, dtSecRaw: Float): FloatingDragDampingState {
+        val dt = dtSecRaw.coerceIn(0f, 0.05f)
+        if (dt <= 0f) return state
+
+        var nextTargetYaw = state.targetYawDeg
+        var nextTargetPitch = state.targetPitchDeg.coerceIn(-MAX_PITCH_DEG, MAX_PITCH_DEG)
+        var nextVelYaw = state.yawInertiaVelDegPerSec
+
+        if (!state.isDragging) {
+            if (abs(nextVelYaw) > 0.4f) {
+                nextTargetYaw += nextVelYaw * dt
+                nextVelYaw *= exp((-dt * YAW_INERTIA_DECAY_RATE).toDouble()).toFloat()
+            } else {
+                nextVelYaw = 0f
+            }
+            val pitchReturn = (1.0 - exp((-dt * PITCH_RETURN_RATE).toDouble())).toFloat()
+            nextTargetPitch += (0f - nextTargetPitch) * pitchReturn
+            if (abs(nextTargetPitch) < 0.02f) nextTargetPitch = 0f
+        } else {
+            nextVelYaw = 0f
+        }
+
+        val followRate = (1.0 - exp((-dt * FOLLOW_RESPONSE_RATE).toDouble())).toFloat()
+        val nextDisplayYaw = state.displayYawDeg + (nextTargetYaw - state.displayYawDeg) * followRate
+        val nextDisplayPitch = state.displayPitchDeg + (nextTargetPitch - state.displayPitchDeg) * followRate
+
+        return state.copy(
+            targetYawDeg = nextTargetYaw,
+            targetPitchDeg = nextTargetPitch,
+            displayYawDeg = nextDisplayYaw,
+            displayPitchDeg = nextDisplayPitch,
+            yawInertiaVelDegPerSec = nextVelYaw
+        )
+    }
+}
+
+/** 屏幕矩形反投影到悬浮独立平视相机 `z = 0` 平面后的世界坐标与高度缩放。 */
+data class FloatingWorldAnchor(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val scale: Float
+)
+
+/**
+ * 纯 Kotlin 悬浮成衣 3D 世界坐标反投影、迎面 Z 弧线运动学、悬空呼吸柔影、44% 黑幕与双向纵深（`1.0f → 0.96f`）判定引擎。
  */
 object FloatingGarmentPhysics {
 
@@ -122,6 +205,28 @@ object FloatingGarmentPhysics {
 
     /** 挂进衣架缩飞入顶栏胶囊时长。 */
     const val HANG_TO_RACK_DURATION_MS = 680
+
+    /** 悬浮专用平视影棚相机距离 `eye = (0, 0, 5.2)` → `target = (0, 0, 0)`（与 floating-garment-demo.html 同源）。 */
+    const val FLOATING_CAMERA_Z = 5.2f
+
+    /** 悬浮终点 Z 坐标（温和迎面靠近镜头，保留立体层次又避免贴脸过巨）。 */
+    const val TARGET_WORLD_Z = 0.28f
+
+    /** 悬浮终点占视口高度基准比例（约 46%，在竖屏手机上完整舒适呈现并给上下留足呼吸留白）。 */
+    const val TARGET_HEIGHT_FRACTION = 0.46f
+
+    /** 悬浮终点占视口宽度安全上限（约 66%，保证 360° 旋转或宽袖廓形左右留足边距不越界）。 */
+    const val TARGET_WIDTH_MAX_FRACTION = 0.66f
+
+    /** 悬浮终点略居中偏上偏移比例（避让底部 60% 液态玻璃双按钮条与底部阴影）。 */
+    const val TARGET_CENTER_Y_FRACTION = 0.085f
+
+    /** 破框弹出真 3D 抛物线弧高与迎面 Z 弧突。 */
+    const val LAUNCH_ARC_Y_FRACTION = 0.09f
+    const val LAUNCH_ARC_Z = 0.22f
+
+    /** SceneView 默认 28mm 焦距（24mm 传感器高）对应的垂直视场角弧度。 */
+    val DEFAULT_VERTICAL_FOV_RAD: Double = 2.0 * atan(12.0 / 28.0)
 
     /** 克制半透明黑色背景幕布目标不透明度（约 0.44f，无矩形弹窗框）。 */
     const val SCRIM_MAX_ALPHA = 0.44f
@@ -146,6 +251,88 @@ object FloatingGarmentPhysics {
     const val MANNEQUIN_ANCHOR_Y_FRACTION = 0.36f
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    /** 计算悬浮平视相机在世界 `z = planeZ` 处的可视高度。 */
+    fun visibleHeightAtZ(
+        planeZ: Float = 0f,
+        verticalFovRad: Double = DEFAULT_VERTICAL_FOV_RAD
+    ): Float {
+        val dist = (FLOATING_CAMERA_Z - planeZ).coerceAtLeast(0.5f)
+        return (2.0 * tan(verticalFovRad * 0.5) * dist).toFloat()
+    }
+
+    /** 将卡片在 `FilamentTryOnStage` 容器内的本地像素矩形精确反投影到 `z = 0` 世界平面。 */
+    fun unprojectRectToWorld(
+        rect: FloatingRectPx,
+        viewportW: Float,
+        viewportH: Float,
+        verticalFovRad: Double = DEFAULT_VERTICAL_FOV_RAD
+    ): FloatingWorldAnchor {
+        val safeW = viewportW.coerceAtLeast(320f)
+        val safeH = viewportH.coerceAtLeast(480f)
+        val visH = visibleHeightAtZ(planeZ = 0f, verticalFovRad = verticalFovRad)
+        val visW = visH * (safeW / safeH)
+        val ndcX = (rect.centerX / safeW) * 2f - 1f
+        val ndcY = -((rect.centerY / safeH) * 2f - 1f)
+        val scale = ((rect.height / safeH) * visH).coerceAtLeast(0.10f)
+        return FloatingWorldAnchor(
+            x = ndcX * visW * 0.5f,
+            y = ndcY * visH * 0.5f,
+            z = 0f,
+            scale = scale
+        )
+    }
+
+    /** 将容器内像素点反投影到指定世界深度 `planeZ`。 */
+    fun unprojectPointToWorld(
+        px: Float,
+        py: Float,
+        viewportW: Float,
+        viewportH: Float,
+        planeZ: Float = 0f,
+        verticalFovRad: Double = DEFAULT_VERTICAL_FOV_RAD
+    ): FloatingWorldAnchor {
+        val safeW = viewportW.coerceAtLeast(320f)
+        val safeH = viewportH.coerceAtLeast(480f)
+        val visH = visibleHeightAtZ(planeZ = planeZ, verticalFovRad = verticalFovRad)
+        val visW = visH * (safeW / safeH)
+        val ndcX = (px / safeW) * 2f - 1f
+        val ndcY = -((py / safeH) * 2f - 1f)
+        return FloatingWorldAnchor(
+            x = ndcX * visW * 0.5f,
+            y = ndcY * visH * 0.5f,
+            z = planeZ,
+            scale = 1f
+        )
+    }
+
+    /** 计算悬浮终点世界位置与安全限幅缩放（占视口高度 ~46% 且宽不超视口 66%，确保任何竖屏手机一屏完整装下）。 */
+    fun computeFloatingTargetWorld(
+        viewportW: Float,
+        viewportH: Float,
+        garmentAspectRatio: Float = 0.72f,
+        verticalFovRad: Double = DEFAULT_VERTICAL_FOV_RAD
+    ): FloatingWorldAnchor {
+        val safeW = viewportW.coerceAtLeast(320f)
+        val safeH = viewportH.coerceAtLeast(480f)
+        val planeH = visibleHeightAtZ(planeZ = TARGET_WORLD_Z, verticalFovRad = verticalFovRad)
+        val planeW = planeH * (safeW / safeH)
+        val safeAspect = garmentAspectRatio.coerceIn(0.42f, 1.85f)
+        val desiredScale = planeH * TARGET_HEIGHT_FRACTION
+        val maxWidthScale = (planeW * TARGET_WIDTH_MAX_FRACTION) / safeAspect
+        val clampedScale = min(desiredScale, maxWidthScale).coerceAtLeast(0.36f)
+        return FloatingWorldAnchor(
+            x = 0f,
+            y = planeH * TARGET_CENTER_Y_FRACTION,
+            z = TARGET_WORLD_Z,
+            scale = clampedScale
+        )
+    }
 
     /** 单次缓出位移曲线（与 floating-garment-demo.html 数学完全一致：`1 - (1 - u)^3.6`）。 */
     fun easeOutWeighted(t: Float): Float {
@@ -183,10 +370,10 @@ object FloatingGarmentPhysics {
     fun computeInspectHitBox(stageW: Float, stageH: Float): FloatingRectPx {
         val safeW = stageW.coerceAtLeast(320f)
         val safeH = stageH.coerceAtLeast(560f)
-        val boxW = (safeW * 0.64f).coerceIn(196f, safeW * 0.78f)
-        val boxH = (safeH * 0.48f).coerceIn(240f, safeH * 0.56f)
+        val boxW = (safeW * 0.64f).coerceIn(196f, safeW * 0.74f)
+        val boxH = (safeH * 0.45f).coerceIn(220f, safeH * 0.52f)
         val cx = safeW * 0.50f
-        val cy = safeH * 0.43f
+        val cy = safeH * 0.415f
         return FloatingRectPx(
             left = cx - boxW * 0.5f,
             top = cy - boxH * 0.5f,
@@ -199,7 +386,7 @@ object FloatingGarmentPhysics {
     fun isPointInsideGarmentHitBox(x: Float, y: Float, hitBox: FloatingRectPx): Boolean =
         hitBox.contains(x, y)
 
-    /** 根据起飞卡片相对屏幕中心的左右位置自动决定 ±52° 初始侧身方向。 */
+    /** 根据起飞卡片相对屏幕中心的左右位置自动决定 ±62° 初始侧身方向。 */
     fun resolveSideSign(originRect: FloatingRectPx?, stageW: Float): Float {
         val ox = originRect?.centerX ?: (stageW * 0.5f)
         val dx = ox - stageW * 0.5f
@@ -210,7 +397,14 @@ object FloatingGarmentPhysics {
         }
     }
 
-    /** 计算单帧悬浮成衣的真 3D 姿态、44% 黑幕透明度与底层宫格纵深缩放（`1.0f ↔ 0.96f`）。 */
+    /**
+     * 计算单帧悬浮成衣的真 3D 世界坐标姿态、悬空呼吸柔影、44% 黑幕透明度与底层宫格纵深缩放（`1.0f ↔ 0.96f`）。
+     *
+     * @param stageW 实际 3D 舞台容器宽度（像素）
+     * @param stageH 实际 3D 舞台容器高度（像素）
+     * @param garmentAspectRatio 同步预归一化得到的成衣宽高比（宽 / 高），用于窄屏安全限幅
+     * @param verticalFovRad 悬浮相机垂直视场角弧度（与 `cameraNode` 一致）
+     */
     fun computePose(
         state: FloatingGarmentState,
         stageW: Float,
@@ -218,10 +412,12 @@ object FloatingGarmentPhysics {
         breathTimeSec: Float,
         userYawDeg: Float = 0f,
         userPitchDeg: Float = 0f,
-        reducedMotion: Boolean = false
+        reducedMotion: Boolean = false,
+        garmentAspectRatio: Float = 0.72f,
+        verticalFovRad: Double = DEFAULT_VERTICAL_FOV_RAD
     ): FloatingGarmentPose {
         val safeW = stageW.coerceAtLeast(320f)
-        val safeH = stageH.coerceAtLeast(560f)
+        val safeH = stageH.coerceAtLeast(480f)
         val hitBox = computeInspectHitBox(safeW, safeH)
         val origin = state.originRect ?: FloatingRectPx(
             left = safeW * 0.35f,
@@ -231,14 +427,24 @@ object FloatingGarmentPhysics {
         )
         val sideSign = resolveSideSign(origin, safeW)
 
+        // 2D 屏幕退化空间坐标（仅无 GLB 纯 2D 翻转时使用）
         val originDx = origin.centerX - hitBox.centerX
         val originDy = origin.centerY - hitBox.centerY
-        val originScale = (origin.height / hitBox.height).coerceIn(0.30f, 0.85f)
+        val originScale2d = (origin.height / hitBox.height).coerceIn(0.30f, 0.85f)
+
+        // 真 3D 世界空间起点与终点（精准反投影自卡片本地像素坐标）
+        val visH0 = visibleHeightAtZ(planeZ = 0f, verticalFovRad = verticalFovRad)
+        val planeHTarget = visibleHeightAtZ(planeZ = TARGET_WORLD_Z, verticalFovRad = verticalFovRad)
+        val startWorld = unprojectRectToWorld(origin, safeW, safeH, verticalFovRad)
+        val targetWorld = computeFloatingTargetWorld(safeW, safeH, garmentAspectRatio, verticalFovRad)
 
         val bt = breathTimeSec * BREATH_TIME_SCALE
-        val breathBobY = if (reducedMotion) 0f else {
-            (sin(bt * 1.13) * 0.62 + sin(bt * 0.71 + 1.4) * 0.38).toFloat() * (safeH * 0.011f)
+        val normBob = if (reducedMotion) 0f else {
+            (sin(bt * 1.13) * 0.62 + sin(bt * 0.71 + 1.4) * 0.38).toFloat()
         }
+        val breathBobScreenY = normBob * (safeH * 0.011f)
+        // 世界空间 +Y 向上，与屏幕坐标相反，保持自然呼吸浮动幅度约 ±1.1% 视口高
+        val breathBobWorldY = normBob * (planeHTarget * 0.011f)
         val breathYaw = if (reducedMotion) 0f else {
             (sin(bt * 0.59 + 0.9) * 0.65 + cos(bt * 0.37) * 0.35).toFloat() * 2.6f
         }
@@ -255,69 +461,110 @@ object FloatingGarmentPhysics {
             FloatingGarmentPhase.PREPARING -> FloatingGarmentPose(
                 translationX = originDx,
                 translationY = originDy,
-                scale = originScale,
+                scale = originScale2d,
+                worldX = startWorld.x,
+                worldY = startWorld.y,
+                worldZ = startWorld.z,
+                worldScale = startWorld.scale,
                 yawDeg = sideSign * START_SIDE_YAW_DEG,
                 pitchDeg = 0f,
                 rollDeg = 0f,
                 alpha = 0f,
                 scrimAlpha = 0f,
                 backdropScale = 1.0f,
+                breathBobNorm = 0f,
+                shadowAlpha = 0f,
+                shadowScale = 1f,
                 hitBox = hitBox
             )
 
             FloatingGarmentPhase.LAUNCHING -> {
                 val e = easeOutWeighted(p)
                 val eRot = easeOutRotation(p)
-                val arcLift = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.055f)
-                val hoverBlend = ((p - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                val arcLift2d = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.055f)
+                val arcWorldY = if (reducedMotion) 0f else sin(p * PI).toFloat() * (visH0 * LAUNCH_ARC_Y_FRACTION)
+                val arcWorldZ = if (reducedMotion) 0f else sin(p * PI).toFloat() * LAUNCH_ARC_Z
+                val hoverBlend = smoothstep(0.68f, 1.0f, p)
                 val startYaw = if (reducedMotion) 0f else sideSign * START_SIDE_YAW_DEG
                 val startRoll = if (reducedMotion) 0f else -sideSign * START_ROLL_DEG
                 val startPitch = if (reducedMotion) 0f else START_PITCH_DEG
                 val scrimFadeIn = easeOutWeighted((p / 0.68f).coerceIn(0f, 1f)) * SCRIM_MAX_ALPHA
                 val bgScale = if (reducedMotion) 1.0f else lerp(1.0f, BACKDROP_MIN_SCALE, e)
+                val effBob = normBob * hoverBlend
+                val shadowVis = smoothstep(0.30f, 1.0f, p)
+                val shadowAlpha = (shadowVis * (0.88f - effBob * 0.14f)).coerceIn(0f, 1f)
+                val shadowScale = (1f - effBob * 0.08f).coerceIn(0.84f, 1.16f)
+
                 FloatingGarmentPose(
                     translationX = lerp(originDx, 0f, e),
-                    translationY = lerp(originDy, 0f, e) - arcLift + breathBobY * hoverBlend,
-                    scale = lerp(originScale, 1.0f, e),
+                    translationY = lerp(originDy, 0f, e) - arcLift2d - breathBobScreenY * hoverBlend,
+                    scale = lerp(originScale2d, 1.0f, e),
+                    worldX = lerp(startWorld.x, targetWorld.x, e),
+                    worldY = lerp(startWorld.y, targetWorld.y, e) + arcWorldY + breathBobWorldY * hoverBlend,
+                    worldZ = lerp(startWorld.z, targetWorld.z, e) + arcWorldZ,
+                    worldScale = lerp(startWorld.scale, targetWorld.scale, e),
                     yawDeg = lerp(startYaw, 0f, eRot) + (breathYaw + userYawDeg) * hoverBlend,
                     pitchDeg = lerp(startPitch, 0f, eRot) + (breathPitch + userPitchDeg) * hoverBlend,
                     rollDeg = lerp(startRoll, 0f, eRot) + breathRoll * hoverBlend,
-                    // 第 0 帧即真 3D 清晰破框（无 2D 纸片半空跳变）
-                    alpha = (0.85f + p * 0.15f).coerceIn(0f, 1f),
+                    alpha = (0.88f + p * 0.12f).coerceIn(0f, 1f),
                     scrimAlpha = scrimFadeIn,
                     backdropScale = bgScale,
+                    breathBobNorm = effBob,
+                    shadowAlpha = shadowAlpha,
+                    shadowScale = shadowScale,
                     hitBox = hitBox
                 )
             }
 
-            FloatingGarmentPhase.FLOATING -> FloatingGarmentPose(
-                translationX = 0f,
-                translationY = breathBobY,
-                scale = 1.0f,
-                yawDeg = breathYaw + userYawDeg,
-                pitchDeg = breathPitch + userPitchDeg,
-                rollDeg = breathRoll,
-                alpha = 1.0f,
-                scrimAlpha = SCRIM_MAX_ALPHA,
-                backdropScale = if (reducedMotion) 1.0f else BACKDROP_MIN_SCALE,
-                hitBox = hitBox
-            )
+            FloatingGarmentPhase.FLOATING -> {
+                val shadowAlpha = (0.88f - normBob * 0.14f).coerceIn(0f, 1f)
+                val shadowScale = (1f - normBob * 0.08f).coerceIn(0.84f, 1.16f)
+                FloatingGarmentPose(
+                    translationX = 0f,
+                    translationY = -breathBobScreenY,
+                    scale = 1.0f,
+                    worldX = targetWorld.x,
+                    worldY = targetWorld.y + breathBobWorldY,
+                    worldZ = targetWorld.z,
+                    worldScale = targetWorld.scale,
+                    yawDeg = breathYaw + userYawDeg,
+                    pitchDeg = breathPitch + userPitchDeg,
+                    rollDeg = breathRoll,
+                    alpha = 1.0f,
+                    scrimAlpha = SCRIM_MAX_ALPHA,
+                    backdropScale = if (reducedMotion) 1.0f else BACKDROP_MIN_SCALE,
+                    breathBobNorm = normBob,
+                    shadowAlpha = shadowAlpha,
+                    shadowScale = shadowScale,
+                    hitBox = hitBox
+                )
+            }
 
             FloatingGarmentPhase.RETURNING -> {
                 val e = easeInOutCubic(p)
-                val arcLift = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.038f)
+                val arcLift2d = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.038f)
+                val arcWorldY = if (reducedMotion) 0f else sin(p * PI).toFloat() * (visH0 * 0.08f)
+                val arcWorldZ = if (reducedMotion) 0f else sin(p * PI).toFloat() * 0.20f
                 val endYaw = if (reducedMotion) 0f else sideSign * (START_SIDE_YAW_DEG * 0.90f)
                 val bgScale = if (reducedMotion) 1.0f else lerp(BACKDROP_MIN_SCALE, 1.0f, e)
+                val shadowFade = (1f - p * 2.8f).coerceIn(0f, 1f) * 0.84f
                 FloatingGarmentPose(
                     translationX = lerp(0f, originDx, e),
-                    translationY = lerp(0f, originDy, e) - arcLift,
-                    scale = lerp(1.0f, originScale, e),
+                    translationY = lerp(0f, originDy, e) - arcLift2d,
+                    scale = lerp(1.0f, originScale2d, e),
+                    worldX = lerp(targetWorld.x, startWorld.x, e),
+                    worldY = lerp(targetWorld.y, startWorld.y, e) + arcWorldY,
+                    worldZ = lerp(targetWorld.z, startWorld.z, e) + arcWorldZ,
+                    worldScale = lerp(targetWorld.scale, startWorld.scale, e),
                     yawDeg = lerp(userYawDeg, endYaw, e),
                     pitchDeg = lerp(userPitchDeg, 0f, e),
                     rollDeg = lerp(0f, -sideSign * START_ROLL_DEG, e),
-                    alpha = ((1f - p) / 0.20f).coerceIn(0f, 1f),
+                    alpha = ((1f - p) / 0.18f).coerceIn(0f, 1f),
                     scrimAlpha = (1f - e) * SCRIM_MAX_ALPHA,
                     backdropScale = bgScale,
+                    breathBobNorm = 0f,
+                    shadowAlpha = shadowFade,
+                    shadowScale = 1f,
                     hitBox = hitBox
                 )
             }
@@ -328,18 +575,29 @@ object FloatingGarmentPhysics {
                 val anchorY = safeH * MANNEQUIN_ANCHOR_Y_FRACTION
                 val targetDx = anchorX - hitBox.centerX
                 val targetDy = anchorY - hitBox.centerY
-                val tossArcLift = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.14f)
+                val tossArcLift2d = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.14f)
+                val manWorld = unprojectPointToWorld(anchorX, anchorY, safeW, safeH, planeZ = -0.35f, verticalFovRad = verticalFovRad)
+                val tossArcWorldY = if (reducedMotion) 0f else sin(p * PI).toFloat() * (visH0 * 0.14f)
+                val tossArcWorldZ = if (reducedMotion) 0f else sin(p * PI).toFloat() * 0.18f
                 val bgScale = if (reducedMotion) 1.0f else lerp(BACKDROP_MIN_SCALE, 1.0f, e)
+                val shadowFade = (1f - p * 3.0f).coerceIn(0f, 1f) * 0.80f
                 FloatingGarmentPose(
                     translationX = lerp(0f, targetDx, e),
-                    translationY = lerp(0f, targetDy, e) - tossArcLift,
+                    translationY = lerp(0f, targetDy, e) - tossArcLift2d,
                     scale = lerp(1.0f, 0.28f, e),
+                    worldX = lerp(targetWorld.x, manWorld.x, e),
+                    worldY = lerp(targetWorld.y, manWorld.y, e) + tossArcWorldY,
+                    worldZ = lerp(targetWorld.z, manWorld.z, e) + tossArcWorldZ,
+                    worldScale = lerp(targetWorld.scale, targetWorld.scale * 0.26f, e),
                     yawDeg = lerp(userYawDeg, -28f, e),
                     pitchDeg = lerp(userPitchDeg, -14f, e),
                     rollDeg = lerp(0f, -12f, e),
                     alpha = ((1f - p) / 0.22f).coerceIn(0f, 1f),
                     scrimAlpha = (1f - e) * SCRIM_MAX_ALPHA,
                     backdropScale = bgScale,
+                    breathBobNorm = 0f,
+                    shadowAlpha = shadowFade,
+                    shadowScale = 1f,
                     hitBox = hitBox
                 )
             }
@@ -350,18 +608,29 @@ object FloatingGarmentPhysics {
                 val destY = state.hangTargetRect?.centerY ?: (safeH * 0.08f)
                 val targetDx = destX - hitBox.centerX
                 val targetDy = destY - hitBox.centerY
-                val hangArcLift = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.08f)
+                val hangArcLift2d = if (reducedMotion) 0f else sin(p * PI).toFloat() * (safeH * 0.08f)
+                val hangWorld = unprojectPointToWorld(destX, destY, safeW, safeH, planeZ = 0f, verticalFovRad = verticalFovRad)
+                val hangArcWorldY = if (reducedMotion) 0f else sin(p * PI).toFloat() * (visH0 * 0.08f)
+                val hangArcWorldZ = if (reducedMotion) 0f else sin(p * PI).toFloat() * 0.16f
                 val bgScale = if (reducedMotion) 1.0f else lerp(BACKDROP_MIN_SCALE, 1.0f, e)
+                val shadowFade = (1f - p * 3.0f).coerceIn(0f, 1f) * 0.80f
                 FloatingGarmentPose(
                     translationX = lerp(0f, targetDx, e),
-                    translationY = lerp(0f, targetDy, e) - hangArcLift,
+                    translationY = lerp(0f, targetDy, e) - hangArcLift2d,
                     scale = lerp(1.0f, 0.16f, e),
+                    worldX = lerp(targetWorld.x, hangWorld.x, e),
+                    worldY = lerp(targetWorld.y, hangWorld.y, e) + hangArcWorldY,
+                    worldZ = lerp(targetWorld.z, hangWorld.z, e) + hangArcWorldZ,
+                    worldScale = lerp(targetWorld.scale, targetWorld.scale * 0.15f, e),
                     yawDeg = lerp(userYawDeg, -38f, e),
                     pitchDeg = lerp(userPitchDeg, -10f, e),
                     rollDeg = lerp(0f, -14f, e),
                     alpha = ((1f - p) / 0.20f).coerceIn(0f, 1f),
                     scrimAlpha = (1f - e) * SCRIM_MAX_ALPHA,
                     backdropScale = bgScale,
+                    breathBobNorm = 0f,
+                    shadowAlpha = shadowFade,
+                    shadowScale = 1f,
                     hitBox = hitBox
                 )
             }

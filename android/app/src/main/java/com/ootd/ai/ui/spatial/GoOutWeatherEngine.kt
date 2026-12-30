@@ -7,11 +7,12 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 
 /**
- * 「出门（Go-Out）」四档克制高定建筑光影气象态（严禁卡通图标与密集雨滴粒子）：
- * - [SUNNY]：晴日 5200K，左上 35° 斜切暖白日光 + 柔和窗格树影；
- * - [RAINY]：阴雨 6600K，清冷漫射天光 + 远景玻璃克制水汽与极少量慢滑反光雨痕；
- * - [COLD_WIND]：寒风多云 7000K + 右侧淡暖轮廓边光，强化厚外套立体廓形；
- * - [NIGHT]：夜间 3600K 暖廊主光 + 深靛蓝远景城市微光斑 Bokeh。
+ * 「出门（Go-Out）」五档克制高定建筑光影气象态（严禁卡通图标与土味特效）：
+ * - [SUNNY]：晴天 5200K，左上斜切暖白日光 + 丁达尔光柱微尘 + 摇曳树影；
+ * - [RAINY]：下雨 6600K，清冷漫射天光 + 倾斜雨幕 + AGSL 光学折射液态玻璃雨珠；
+ * - [COLD_WIND]：大风 7000K，冷调疾走云层 + 气流风丝 + 右侧淡暖轮廓边光强化厚外套立体感；
+ * - [SNOWY]：下雪 6800K，清冷漫射雪空 + 三层景深飘雪 + 自下而上冷白雪地反光补光；
+ * - [NIGHT]：夜晚 3600K，暖廊主光 + 深靛蓝银月微星夜空 + 失焦城市灯斑与车灯流光。
  */
 enum class WeatherMood(
     val displayName: String,
@@ -50,8 +51,8 @@ enum class WeatherMood(
         conditionText = "小到中雨"
     ),
     COLD_WIND(
-        displayName = "起风",
-        shortLabel = "冷",
+        displayName = "大风",
+        shortLabel = "风",
         symbol = "༄",
         kelvin = 7000,
         defaultCity = "北京",
@@ -59,10 +60,22 @@ enum class WeatherMood(
         maxTempC = 14f,
         eveningTempC = 9f,
         rainProb = 0.15f,
-        conditionText = "多云微风"
+        conditionText = "多云大风"
+    ),
+    SNOWY(
+        displayName = "下雪",
+        shortLabel = "雪",
+        symbol = "❄",
+        kelvin = 6800,
+        defaultCity = "哈尔滨",
+        minTempC = -6f,
+        maxTempC = 1f,
+        eveningTempC = -4f,
+        rainProb = 0.65f,
+        conditionText = "小到中雪"
     ),
     NIGHT(
-        displayName = "晚上",
+        displayName = "夜晚",
         shortLabel = "夜",
         symbol = "☾",
         kelvin = 3600,
@@ -74,11 +87,12 @@ enum class WeatherMood(
         conditionText = "晴朗夜空"
     );
 
-    /** 离线与现场答辩演示一键轮切：晴 -> 雨 -> 冷 -> 夜 -> 晴。 */
+    /** 离线与现场答辩演示一键轮切：晴天 -> 下雨 -> 大风 -> 下雪 -> 夜晚 -> 晴天。 */
     fun next(): WeatherMood = when (this) {
         SUNNY -> RAINY
         RAINY -> COLD_WIND
-        COLD_WIND -> NIGHT
+        COLD_WIND -> SNOWY
+        SNOWY -> NIGHT
         NIGHT -> SUNNY
     }
 }
@@ -187,8 +201,9 @@ object GoOutWeatherEngine {
 
     /**
      * 决定当前气温下是否需要穿戴 `outerwear` 外套槽位：
-     * - 晴日 / 寒风 / 夜间：`tempC <= thresholdC`（怕冷 22°C、正常 18°C、怕热 15°C）；
-     * - 阴雨态：因降雨与湿度体感偏凉，舒适阈值宽容上浮 `+2.5°C` 建议穿防风外套。
+     * - 晴天 / 大风 / 夜晚：`tempC <= thresholdC`（怕冷 22°C、正常 18°C、怕热 15°C）；
+     * - 下雨：因降雨与湿度体感偏凉，舒适阈值宽容上浮 `+2.5°C` 建议穿防风外套；
+     * - 下雪：雪天风寒湿冷偏置 `+6.0°C`，强建议穿厚大衣或羽绒外套。
      */
     fun shouldWearOuterwear(
         tempC: Float,
@@ -196,7 +211,11 @@ object GoOutWeatherEngine {
         mood: WeatherMood
     ): Boolean {
         val threshold = outerwearThresholdC(sensitivity)
-        val effectiveThreshold = if (mood == WeatherMood.RAINY) threshold + 2.5f else threshold
+        val effectiveThreshold = when (mood) {
+            WeatherMood.RAINY -> threshold + 2.5f
+            WeatherMood.SNOWY -> threshold + 6.0f
+            else -> threshold
+        }
         return tempC <= effectiveThreshold
     }
 
@@ -254,7 +273,7 @@ object GoOutWeatherEngine {
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     /**
-     * 平滑插值室内画廊灯光与四档高定建筑气象灯光（同步结合时间轴日照角偏移）。
+     * 平滑插值室内画廊灯光与五档高定建筑气象灯光（同步结合早晚时间轴日照角与明暗变化）。
      */
     fun resolveFilamentLight(
         goOutProgress: Float,
@@ -281,35 +300,58 @@ object GoOutWeatherEngine {
             )
         }
 
-        // 时间轴驱动轻微日光高度与斜度变化（晨/暮略暖偏低，正午更通透高斜）
+        // 时间轴驱动日光高度、斜度与色温变化（清晨清冷偏低 → 正午通透高斜 → 傍晚蜜桃暮暖）
         val noonFactor = (1f - kotlin.math.abs(p - 0.5f) * 2f).coerceIn(0f, 1f)
+        val eveningFactor = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
         val sunDirY = lerp(-0.46f, -0.68f, noonFactor)
-        val sunDirX = lerp(0.56f, 0.36f, p)
+        val sunDirX = lerp(0.56f, 0.34f, p)
 
         val outdoor = when (mood) {
             WeatherMood.SUNNY -> FilamentLightTarget(
-                // 5200K 左上 35° 斜切暖白日光
-                mainR = 1.00f, mainG = lerp(0.93f, 0.97f, noonFactor), mainB = lerp(0.84f, 0.91f, noonFactor),
-                mainIntensity = lerp(19_800f, 23_200f, noonFactor),
+                // 5200K 左上斜切暖白日光，傍晚带蜜桃晚霞余温
+                mainR = 1.00f,
+                mainG = lerp(0.95f, 0.97f, noonFactor) - eveningFactor * 0.06f,
+                mainB = lerp(0.89f, 0.92f, noonFactor) - eveningFactor * 0.14f,
+                mainIntensity = lerp(19_400f, 23_200f, noonFactor) - eveningFactor * 1_600f,
                 mainDirX = sunDirX, mainDirY = sunDirY, mainDirZ = -0.64f,
-                fillR = 0.88f, fillG = 0.95f, fillB = 1.00f, fillIntensity = 10_600f,
+                fillR = lerp(0.88f, 0.94f, eveningFactor),
+                fillG = lerp(0.95f, 0.90f, eveningFactor),
+                fillB = lerp(1.00f, 0.88f, eveningFactor),
+                fillIntensity = lerp(9_800f, 11_000f, noonFactor),
                 fillDirX = -0.52f, fillDirY = -0.24f, fillDirZ = 0.82f
             )
             WeatherMood.RAINY -> FilamentLightTarget(
-                // 6600K 清冷柔和漫射天光
-                mainR = 0.88f, mainG = 0.94f, mainB = 1.00f,
-                mainIntensity = 16_800f,
-                mainDirX = 0.34f, mainDirY = -0.64f, mainDirZ = -0.68f,
-                fillR = 0.84f, fillG = 0.92f, fillB = 1.00f, fillIntensity = 13_600f,
+                // 6600K 清冷柔和漫射天光（早晚偏暮灰，午间更通透）
+                mainR = lerp(0.84f, 0.89f, noonFactor),
+                mainG = lerp(0.91f, 0.95f, noonFactor),
+                mainB = 1.00f,
+                mainIntensity = lerp(15_200f, 17_800f, noonFactor),
+                mainDirX = 0.34f, mainDirY = lerp(-0.56f, -0.66f, noonFactor), mainDirZ = -0.68f,
+                fillR = 0.84f, fillG = 0.92f, fillB = 1.00f,
+                fillIntensity = lerp(12_200f, 14_000f, noonFactor),
                 fillDirX = -0.48f, fillDirY = -0.32f, fillDirZ = 0.81f
             )
             WeatherMood.COLD_WIND -> FilamentLightTarget(
-                // 7000K 寒风多云主光 + 右侧淡暖轮廓边光，强化厚外套立体廓形
-                mainR = 0.84f, mainG = 0.92f, mainB = 1.00f,
-                mainIntensity = 18_400f,
-                mainDirX = 0.44f, mainDirY = -0.54f, mainDirZ = -0.71f,
-                fillR = 1.00f, fillG = 0.90f, fillB = 0.78f, fillIntensity = 13_200f,
+                // 7000K 大风多云主光 + 右侧淡暖轮廓边光，强化厚外套立体廓形
+                mainR = lerp(0.81f, 0.86f, noonFactor),
+                mainG = lerp(0.90f, 0.94f, noonFactor),
+                mainB = 1.00f,
+                mainIntensity = lerp(16_800f, 19_400f, noonFactor),
+                mainDirX = 0.44f, mainDirY = lerp(-0.48f, -0.58f, noonFactor), mainDirZ = -0.71f,
+                fillR = 1.00f, fillG = 0.90f, fillB = 0.78f,
+                fillIntensity = lerp(12_400f, 13_800f, noonFactor),
                 fillDirX = -0.68f, fillDirY = -0.18f, fillDirZ = 0.71f
+            )
+            WeatherMood.SNOWY -> FilamentLightTarget(
+                // 6800K 清冷漫射雪天主光 + 自下而上柔和冷白雪地反光补光（fillDirY > 0），强化大衣/羽绒服立体感
+                mainR = lerp(0.85f, 0.89f, noonFactor),
+                mainG = lerp(0.92f, 0.95f, noonFactor),
+                mainB = 1.00f,
+                mainIntensity = lerp(16_600f, 19_400f, noonFactor),
+                mainDirX = lerp(0.42f, 0.30f, p), mainDirY = lerp(-0.54f, -0.66f, noonFactor), mainDirZ = -0.66f,
+                fillR = 0.91f, fillG = 0.96f, fillB = 1.00f,
+                fillIntensity = lerp(13_400f, 15_200f, noonFactor),
+                fillDirX = -0.36f, fillDirY = 0.46f, fillDirZ = -0.81f
             )
             WeatherMood.NIGHT -> FilamentLightTarget(
                 // 3600K 暖廊主光 + 深靛蓝远景微冷补光，检验夜间出街深浅色穿搭
@@ -336,6 +378,27 @@ object GoOutWeatherEngine {
             fillDirX = lerp(indoor.fillDirX, outdoor.fillDirX, t),
             fillDirY = lerp(indoor.fillDirY, outdoor.fillDirY, t),
             fillDirZ = lerp(indoor.fillDirZ, outdoor.fillDirZ, t)
+        )
+    }
+
+    /** 两个 Filament 灯光目标之间的线性插值（供 600ms 切换天气平滑溶变复用）。 */
+    fun lerpFilamentLight(a: FilamentLightTarget, b: FilamentLightTarget, t: Float): FilamentLightTarget {
+        val k = t.coerceIn(0f, 1f)
+        return FilamentLightTarget(
+            mainR = lerp(a.mainR, b.mainR, k),
+            mainG = lerp(a.mainG, b.mainG, k),
+            mainB = lerp(a.mainB, b.mainB, k),
+            mainIntensity = lerp(a.mainIntensity, b.mainIntensity, k),
+            mainDirX = lerp(a.mainDirX, b.mainDirX, k),
+            mainDirY = lerp(a.mainDirY, b.mainDirY, k),
+            mainDirZ = lerp(a.mainDirZ, b.mainDirZ, k),
+            fillR = lerp(a.fillR, b.fillR, k),
+            fillG = lerp(a.fillG, b.fillG, k),
+            fillB = lerp(a.fillB, b.fillB, k),
+            fillIntensity = lerp(a.fillIntensity, b.fillIntensity, k),
+            fillDirX = lerp(a.fillDirX, b.fillDirX, k),
+            fillDirY = lerp(a.fillDirY, b.fillDirY, k),
+            fillDirZ = lerp(a.fillDirZ, b.fillDirZ, k)
         )
     }
 }
@@ -506,10 +569,10 @@ object SpatialAccessibilityNarrator {
         sensitivity: WarmSensitivity,
         outfitSummary: String
     ): String {
-        val layerAdvice = if (snapshot.shouldWearOuterwear) {
-            "有点凉，建议加件外套。"
-        } else {
-            "温度挺舒服，单穿正好。"
+        val layerAdvice = when {
+            mood == WeatherMood.SNOWY && snapshot.shouldWearOuterwear -> "下雪偏冷，建议穿厚外套保暖。"
+            snapshot.shouldWearOuterwear -> "有点凉，建议加件外套。"
+            else -> "温度挺舒服，单穿正好。"
         }
         return "已打开出门天气试穿，${mood.defaultCity}${mood.displayName}，${snapshot.timeLabel}大概${snapshot.tempC.roundToInt()}度，按你选的${sensitivity.label}来算，$layerAdvice 现在穿的是：$outfitSummary。"
     }

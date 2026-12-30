@@ -234,10 +234,24 @@ class TurntableCameraManipulator(
     private var resetProgress = 0f
 
     /**
-     * 悬浮 3D 成衣动画活跃标志：保持 SceneView 原生 vsync 帧循环唤醒（通过 `onFrame` 零 Compose 重组驱动 3D 姿态），
+     * 悬浮 3D 成衣动画活跃标志：保持 SceneView 原生 vsync 帧循环唤醒（通过 `onBeforeRenderFloatingFrame` 零 Compose 重组驱动 3D 姿态），
      * 同时依然允许 [interactionLocked] 锁住人台相机手势，互不冲突。
      */
     var floatingAnimationActive: Boolean = false
+
+    /**
+     * 悬浮 3D 成衣独立平视相机覆写：
+     * SceneView 的内部帧循环在 `renderer.render(view)` **之前**调用 `cameraManipulator.getTransform()` 写入 `cameraNode.transform`，
+     * 而 `onFrame` 在 `renderFrame` **之后**才回调。因此悬浮态平视相机（eye=(0,0,5.2)）必须通过此处覆写，
+     * 才能确保每一帧渲染都严格使用悬浮相机而非被 3.16m 人台相机覆盖导致成衣放大溢出屏幕。
+     */
+    var floatingCameraOverride: Mat4? = null
+
+    /**
+     * 悬浮态渲染前逐帧回调（在 SceneView `onBeforeRender` 内、早于 `renderer.render(view)` 执行），
+     * 用于推进拖拽指数阻尼并同步写入 `floatingGroupNode` 的世界坐标/缩放/旋转，实现零延迟对齐。
+     */
+    var onBeforeRenderFloatingFrame: ((dtSec: Float) -> Unit)? = null
 
     override val isFrameActive: Boolean
         get() = floatingAnimationActive || (!interactionLocked && (
@@ -304,6 +318,7 @@ class TurntableCameraManipulator(
     }
 
     override fun getTransform(): Mat4 {
+        floatingCameraOverride?.let { return it }
         val clampedPitchRad = (pitchDeg * PI / 180.0)
         val distance = (baseDistance * userZoomFactor * orbitalDistanceMultiplier).coerceIn(0.90f, 8.2f)
         val yOffset = (distance * sin(clampedPitchRad)).toFloat()
@@ -392,8 +407,11 @@ class TurntableCameraManipulator(
     }
 
     override fun update(deltaTime: Float) {
-        if (interactionLocked) return
         val dt = deltaTime.coerceIn(0f, 0.05f)
+        if (floatingAnimationActive) {
+            onBeforeRenderFloatingFrame?.invoke(dt)
+        }
+        if (interactionLocked) return
         if (dt <= 0f) return
 
         var yawChanged = false

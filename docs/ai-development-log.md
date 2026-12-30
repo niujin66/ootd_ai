@@ -110,3 +110,14 @@
   - 静态红线检查：`download/` 目录 `.glb` 数量 `0`，禁用黑话/套话全端命中 `0`，`SpatialGalleryScreen.kt` 唯一 `FilamentTryOnStage` 且 `destroyModel` 回收完整；
   - 真机待复测项：Android 真机 60fps 环绕帧率、20 次连续切衣显存 PSS 与真机 AGSL 玻璃观感。
 - 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。
+
+## 2026-12-30 晚：五档建筑落地窗气象动画、真 3D 悬浮相机修复与 V5 8-SKU 资产自动同步（`feat/v2-auth-privacy-system`）
+
+- 任务：升级「出门」模式三层景深建筑落地窗与 5 档天气动画（新增 `SNOWY` 下雪、API 33+ `LIQUID_RAINDROP_GLASS_AGSL` 液态雨珠折射与陀螺仪视差）；将悬浮 3D 成衣升级为静止容器真 3D 世界坐标飞行、同步 `boundingBox` 预归一化、背面棚拍轮廓光与呼吸柔影；修复悬浮成衣飞出过大溢出屏幕及模拟器清理缓存后回退早期模型问题。
+- 根因定位与修复：
+  - **悬浮成衣过大根因**：反编译 `SceneView 4.67.0` 帧循环确认其在 `renderer.render(view)` **之前**调用 `cameraManipulator.getTransform()` 写入相机矩阵，而 `onFrame` 在渲染**之后**回调，导致此前在 `onFrame` 设置的 `z=5.2` 悬浮相机每帧被 `3.16 m` 人台相机覆盖，使按 `z=5.2` 计算的缩放被放大 2× 以上。在 `TurntableCameraManipulator` 新增 `floatingCameraOverride` 与 `onBeforeRenderFloatingFrame` 钩子，直接读取 Filament `Camera.getFieldOfViewInDegrees(VERTICAL)`，按 `hypot(spanX, spanZ)` 计算旋转外接宽并将竖屏悬浮占比调至高 `≤ 46%`、宽 `≤ 66%`，彻底消除溢出。
+  - **人台与衣物回退旧版根因**：重装清空远端缓存后应用回退到 `.gitignore` 内的旧版 `assets/local-demo/`（`fixture-face-03b`）。在 `android/app/build.gradle.kts` 新增 `syncLatestLocalDemoAssets` Gradle 任务，构建前自动校验并同步 `shared-models/fullbody-2dgs-v5-ecommerce-8sku/` 与 `v23-visual-fixes/` 4 件终验修复件（未拉取 LFS 实体时自动跳过）；同步更新 `GarmentUiCatalog.kt`、`GarmentThumbnail.kt` 对 `ecommerce-v2-8sku` 目录版本的识别，并在 `MainActivity.kt` 防止旧缓存反向覆盖新版 8-SKU 资产。
+- 验证范围：
+  - Android 全量单测与构建：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache` 全绿通过（**33 suites / 175 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
+  - 模拟器实机视觉验证（`Pixel_10_Pro_XL` API 37 宿主 GPU RTX 5060）：冷启动 V5 协调人台与浅橡木圆台正常显示，衣架态及宫格态触发 3D 悬浮细看均完整舒适居中、四周留白充裕，运行期间 `Filament / AndroidRuntime / libc` 零报错零闪退。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。

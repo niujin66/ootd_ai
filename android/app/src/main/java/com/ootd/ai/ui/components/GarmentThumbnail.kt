@@ -37,7 +37,9 @@ enum class BuiltinGarmentThumb {
 
 /** 根据目录版本或单品名称校验 outer-001 是否应展示 V5 连帽卫衣实体图，避免新旧包错位。 */
 fun isV5HoodieOuter001(catalogVersion: String, garmentLabel: String): Boolean {
-    if (catalogVersion.contains("v5", ignoreCase = true)) return true
+    if (catalogVersion.contains("v5", ignoreCase = true) ||
+        catalogVersion.contains("ecommerce", ignoreCase = true)
+    ) return true
     return garmentLabel.contains("卫衣") ||
         garmentLabel.contains("连帽") ||
         garmentLabel.contains("2DGS", ignoreCase = true)

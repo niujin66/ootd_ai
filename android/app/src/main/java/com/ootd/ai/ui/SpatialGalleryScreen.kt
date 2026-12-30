@@ -14,9 +14,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.exponentialDecay
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -102,6 +101,7 @@ import com.ootd.ai.ui.components.DiurnalTimelineGlassBar
 import com.ootd.ai.ui.components.FilamentStageMode
 import com.ootd.ai.ui.components.FilamentTryOnStage
 import com.ootd.ai.ui.components.FloatingGarmentOverlay
+import com.ootd.ai.ui.components.FloatingGarmentShadowLayer
 import com.ootd.ai.ui.components.FloatingLiveMotionState
 import com.ootd.ai.ui.components.sharePointerInputWithSiblings
 import com.ootd.ai.ui.components.GoOutWeatherGlassCard
@@ -126,6 +126,7 @@ import com.ootd.ai.ui.components.SpatialRackCatalogMapper
 import com.ootd.ai.ui.components.SpatialRackItem
 import com.ootd.ai.ui.components.TryOnStageSnapshot
 import com.ootd.ai.ui.components.WardrobeMixHeaderStrip
+import com.ootd.ai.ui.components.rememberWindowGyroParallax
 import com.ootd.ai.ui.spatial.CompareEaseMetrics
 import com.ootd.ai.ui.spatial.FloatingGarmentNarrator
 import com.ootd.ai.ui.spatial.FloatingGarmentPhase
@@ -237,10 +238,25 @@ fun SpatialGalleryScreen(
     // 首页「3D 定制人台」身材弹出层开关
     var bodySheetOpen by remember { mutableStateOf(false) }
 
-    // 「出门（Go-Out）」建筑气象态 + 昼夜温差穿脱时间轴 + 退出保留撤销栈
+    // 「出门（Go-Out）」建筑气象态（5 档晴/雨/风/雪/夜 + 600ms 灯光溶变 + 陀螺仪视差）+ 早晚温差穿脱时间轴
     var goOutActive by remember { mutableStateOf(false) }
     val goOutAnim = remember { Animatable(0f) }
     var weatherMood by remember { mutableStateOf(WeatherMood.SUNNY) }
+    var prevWeatherMoodForLight by remember { mutableStateOf<WeatherMood?>(null) }
+    val weatherLightDissolveAnim = remember { Animatable(1f) }
+    LaunchedEffect(weatherMood) {
+        val prev = prevWeatherMoodForLight
+        if (prev != null && prev != weatherMood) {
+            weatherLightDissolveAnim.snapTo(0f)
+            weatherLightDissolveAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing)
+            )
+        }
+        prevWeatherMoodForLight = weatherMood
+    }
+    val outdoorWindowActive = goOutActive && isVisibleToUser && !highContrast && spatialState.focusMode == StageFocusMode.MANNEQUIN_FRONT
+    val windowParallaxState = rememberWindowGyroParallax(enabled = outdoorWindowActive)
     var warmSensitivity by remember(warmSensitivityRaw) {
         mutableStateOf(WarmSensitivity.fromApiValue(warmSensitivityRaw))
     }
@@ -260,23 +276,21 @@ fun SpatialGalleryScreen(
     var capturingCompareSnapshot by remember { mutableStateOf(false) }
     var stageWindowRect by remember { mutableStateOf<Rect?>(null) }
     var stageRootOffset by remember { mutableStateOf(Offset.Zero) }
+    var stageLocalTopLeft by remember { mutableStateOf(Offset.Zero) }
     var myRackTabRectInStage by remember { mutableStateOf<FloatingRectPx?>(null) }
 
-    // 2D → 3D 破框悬浮成衣 + 按下抢跑预载 + 抛衣上台（零重组 GPU graphicsLayer + onFrame 驱动，第 0 帧即真 3D）
+    // 2D → 3D 破框悬浮成衣 + 真 3D 世界坐标飞行 + 指数阻尼拖转 + 抛衣上台（零重组 GPU graphicsLayer + onFrame 驱动）
     var floatingState by remember { mutableStateOf(FloatingGarmentState()) }
     var prewarmFloatingPath by remember { mutableStateOf<String?>(null) }
     var loadedFloatingModelPath by remember { mutableStateOf<String?>(null) }
     val floatingLive = remember { FloatingLiveMotionState() }
     val floatingAnim = remember { Animatable(0f) }
-    val floatingUserYaw = remember { Animatable(0f) }
-    val floatingUserPitch = remember { Animatable(0f) }
     var floatingAnimJob by remember { mutableStateOf<Job?>(null) }
-    var floatingMomentumJob by remember { mutableStateOf<Job?>(null) }
     var floatingRackItemMap by remember { mutableStateOf<Map<String, SpatialRackItem>>(emptyMap()) }
     val floatingVramLedger = remember { FloatingModelVramLedger() }
 
-    // 仅在悬浮态激活时推进呼吸时钟（仅写入 floatingLive.breathSec，严禁触发 SpatialGalleryScreen 重组）
-    LaunchedEffect(floatingState.phase) {
+    // 仅在悬浮态激活时推进呼吸时钟（纯 2D 离线降级时同步驱动指数阻尼；真 3D 态由 SceneView.onFrame 按 vsync dt 驱动阻尼）
+    LaunchedEffect(floatingState.phase, floatingState.using2dFallback) {
         if (floatingState.phase == FloatingGarmentPhase.LAUNCHING || floatingState.phase == FloatingGarmentPhase.FLOATING) {
             var lastNanos = withFrameNanos { it }
             while (true) {
@@ -284,6 +298,9 @@ fun SpatialGalleryScreen(
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
                 floatingLive.breathSec += dt
+                if (floatingState.using2dFallback) {
+                    floatingLive.stepDamping(dt)
+                }
             }
         }
     }
@@ -502,10 +519,13 @@ fun SpatialGalleryScreen(
                 val pickedInner = inners.getOrNull(cycleSeed % inners.size.coerceAtLeast(1))
                 val pickedBottom = bottoms.getOrNull(cycleSeed % bottoms.size.coerceAtLeast(1))
                 val pickedOuter = outers.getOrNull((cycleSeed + targetMood.ordinal) % outers.size.coerceAtLeast(1))
-                goOutReasonText = if (snap.shouldWearOuterwear) {
-                    "${targetMood.defaultCity} ${snap.tempC.roundToInt()}°C 有点凉，${targetPurpose}出门建议加件外套。"
-                } else {
-                    "${targetMood.defaultCity} ${snap.tempC.roundToInt()}°C 挺舒服，单穿打底加长裤正好。"
+                goOutReasonText = when {
+                    targetMood == WeatherMood.SNOWY && snap.shouldWearOuterwear ->
+                        "${targetMood.defaultCity} ${snap.tempC.roundToInt()}°C 下雪偏冷，${targetPurpose}出门建议穿厚外套保暖。"
+                    snap.shouldWearOuterwear ->
+                        "${targetMood.defaultCity} ${snap.tempC.roundToInt()}°C 有点凉，${targetPurpose}出门建议加件外套。"
+                    else ->
+                        "${targetMood.defaultCity} ${snap.tempC.roundToInt()}°C 挺舒服，单穿打底加长裤正好。"
                 }
                 listOfNotNull(pickedInner, pickedBottom, pickedOuter)
             }
@@ -1007,14 +1027,35 @@ fun SpatialGalleryScreen(
     val isNightGoOut = goOutAnim.value > 0.35f && weatherMood == WeatherMood.NIGHT
     val isDarkStage = lightPreset.isDark || darkTheme || highContrast || isNightGoOut
 
-    val goOutLightOverride = remember(goOutAnim.value, weatherMood, weatherTimelineProgress, lightPreset.isDark, darkTheme) {
+    val goOutLightOverride = remember(
+        goOutAnim.value,
+        weatherMood,
+        prevWeatherMoodForLight,
+        weatherLightDissolveAnim.value,
+        weatherTimelineProgress,
+        lightPreset.isDark,
+        darkTheme
+    ) {
         if (goOutAnim.value > 0.005f) {
-            GoOutWeatherEngine.resolveFilamentLight(
+            val darkIndoor = lightPreset.isDark || darkTheme
+            val targetLight = GoOutWeatherEngine.resolveFilamentLight(
                 goOutProgress = goOutAnim.value,
                 mood = weatherMood,
                 timelineProgress = weatherTimelineProgress,
-                isDarkIndoor = lightPreset.isDark || darkTheme
+                isDarkIndoor = darkIndoor
             )
+            val prev = prevWeatherMoodForLight
+            if (prev != null && prev != weatherMood && weatherLightDissolveAnim.value < 0.999f) {
+                val prevLight = GoOutWeatherEngine.resolveFilamentLight(
+                    goOutProgress = goOutAnim.value,
+                    mood = prev,
+                    timelineProgress = weatherTimelineProgress,
+                    isDarkIndoor = darkIndoor
+                )
+                GoOutWeatherEngine.lerpFilamentLight(prevLight, targetLight, weatherLightDissolveAnim.value)
+            } else {
+                targetLight
+            }
         } else null
     }
 
@@ -1070,7 +1111,8 @@ fun SpatialGalleryScreen(
         ) return
         val title = cur.target?.title.orEmpty()
         val origin = cur.target?.sourceOrigin ?: FloatingSourceOrigin.MY_WARDROBE_GRID
-        floatingMomentumJob?.cancel()
+        floatingLive.isUserDragging = false
+        floatingLive.yawInertiaVelDegPerSec = 0f
         floatingState = FloatingGarmentReducer.requestReturn(cur)
         onVibrateBlindCue(HapticCue.TAP)
         runFloatingPhaseAnimation(FloatingGarmentPhase.RETURNING, FloatingGarmentPhysics.RETURN_DURATION_MS) {
@@ -1092,10 +1134,6 @@ fun SpatialGalleryScreen(
 
     fun startFloatingBreakoutAnimation(target: FloatingGarmentTarget) {
         floatingLive.resetAngles()
-        scope.launch {
-            floatingUserYaw.snapTo(0f)
-            floatingUserPitch.snapTo(0f)
-        }
         target.glbPath?.let { floatingVramLedger.onModelLoaded(it) }
         onSpeakBlindCue(FloatingGarmentNarrator.announceDetached(target.title, target.sourceOrigin))
         runFloatingPhaseAnimation(FloatingGarmentPhase.LAUNCHING, FloatingGarmentPhysics.LAUNCH_DURATION_MS) {
@@ -1133,12 +1171,20 @@ fun SpatialGalleryScreen(
             sourceOrigin = sourceOrigin
         )
         floatingRackItemMap = floatingRackItemMap + (item.id to item)
-        floatingMomentumJob?.cancel()
+        floatingLive.resetAngles()
+
+        // 换算为 FilamentTryOnStage 容器自身本地像素坐标，确保卡片中心与 3D 起飞点严丝合缝
+        val localOriginRect = FloatingRectPx(
+            left = stageOriginRect.left - stageLocalTopLeft.x,
+            top = stageOriginRect.top - stageLocalTopLeft.y,
+            right = stageOriginRect.right - stageLocalTopLeft.x,
+            bottom = stageOriginRect.bottom - stageLocalTopLeft.y
+        )
 
         val next = FloatingGarmentReducer.launch(
             state = floatingState,
             target = target,
-            originRect = stageOriginRect,
+            originRect = localOriginRect,
             hasValidGlb = hasValidGlb,
             isGlbAlreadyReady = alreadyReady
         )
@@ -1156,8 +1202,17 @@ fun SpatialGalleryScreen(
         val cur = floatingState
         val target = cur.target ?: return
         if (cur.phase == FloatingGarmentPhase.HANGING_TO_RACK || cur.phase == FloatingGarmentPhase.TOSSING_TO_MANNEQUIN) return
-        floatingMomentumJob?.cancel()
-        floatingState = FloatingGarmentReducer.requestHangToRack(cur, myRackTabRectInStage)
+        floatingLive.isUserDragging = false
+        floatingLive.yawInertiaVelDegPerSec = 0f
+        val localRackTabRect = myRackTabRectInStage?.let { r ->
+            FloatingRectPx(
+                left = r.left - stageLocalTopLeft.x,
+                top = r.top - stageLocalTopLeft.y,
+                right = r.right - stageLocalTopLeft.x,
+                bottom = r.bottom - stageLocalTopLeft.y
+            )
+        }
+        floatingState = FloatingGarmentReducer.requestHangToRack(cur, localRackTabRect)
         onVibrateBlindCue(HapticCue.SUCCESS)
         onSpeakBlindCue(FloatingGarmentNarrator.announceHungToRack(target.title))
 
@@ -1177,7 +1232,8 @@ fun SpatialGalleryScreen(
         val cur = floatingState
         val target = cur.target ?: return
         if (cur.phase == FloatingGarmentPhase.TOSSING_TO_MANNEQUIN || cur.phase == FloatingGarmentPhase.HANGING_TO_RACK) return
-        floatingMomentumJob?.cancel()
+        floatingLive.isUserDragging = false
+        floatingLive.yawInertiaVelDegPerSec = 0f
         floatingState = FloatingGarmentReducer.requestTossToMannequin(cur)
         onVibrateBlindCue(HapticCue.SUCCESS)
         onSpeakBlindCue(FloatingGarmentNarrator.announceTossedToMannequin(target.title))
@@ -1217,24 +1273,40 @@ fun SpatialGalleryScreen(
             (if (blindModeEnabled) 58.dp else 0.dp) +
             (if (isLargeFontStage) 48.dp else 0.dp)
         val stageBottomPad = bottomDockInset + 18.dp
+        val stageBottomPadPx = with(density) { stageBottomPad.toPx() }
         val hudVisible = !capturingCompareSnapshot
-        val floatingHitBox = remember(stageW, stageH) {
-            FloatingGarmentPhysics.computeInspectHitBox(stageW, stageH)
+        val effectiveStageVpW = if (floatingLive.stageViewportW > 32f) floatingLive.stageViewportW else stageW
+        val effectiveStageVpH = if (floatingLive.stageViewportH > 32f) {
+            floatingLive.stageViewportH
+        } else {
+            (stageH - stageBottomPadPx).coerceAtLeast(360f)
+        }
+        val floatingHitBox = remember(effectiveStageVpW, effectiveStageVpH) {
+            FloatingGarmentPhysics.computeInspectHitBox(effectiveStageVpW, effectiveStageVpH)
         }
         val computeLiveFloatingPose: () -> com.ootd.ai.ui.spatial.FloatingGarmentPose = remember(
             floatingState,
             stageW,
-            stageH
+            stageH,
+            stageBottomPadPx
         ) {
             {
+                val vpW = if (floatingLive.stageViewportW > 32f) floatingLive.stageViewportW else stageW
+                val vpH = if (floatingLive.stageViewportH > 32f) {
+                    floatingLive.stageViewportH
+                } else {
+                    (stageH - stageBottomPadPx).coerceAtLeast(360f)
+                }
                 FloatingGarmentPhysics.computePose(
                     state = floatingState.copy(progress = floatingLive.progress),
-                    stageW = stageW,
-                    stageH = stageH,
+                    stageW = vpW,
+                    stageH = vpH,
                     breathTimeSec = floatingLive.breathSec,
-                    userYawDeg = floatingLive.userYawDeg,
-                    userPitchDeg = floatingLive.userPitchDeg,
-                    reducedMotion = false
+                    userYawDeg = floatingLive.displayUserYawDeg,
+                    userPitchDeg = floatingLive.displayUserPitchDeg,
+                    reducedMotion = false,
+                    garmentAspectRatio = floatingLive.garmentAspectRatio,
+                    verticalFovRad = floatingLive.stageVerticalFovRad
                 )
             }
         }
@@ -1611,7 +1683,7 @@ fun SpatialGalleryScreen(
                                                         toastMessage = "已切换光线：${viewModel.lightPreset.label}"
                                                     }
                                                 }
-                                                .semantics { contentDescription = if (goOutActive) "切换晴雨冷夜建筑气象光影" else "切换室内影棚光影" },
+                                                .semantics { contentDescription = if (goOutActive) "切换晴天、下雨、大风、下雪、夜晚天气" else "切换室内影棚光影" },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             OotdSunIcon(tint = tint, modifier = Modifier.size(19.dp))
@@ -1819,36 +1891,12 @@ fun SpatialGalleryScreen(
                                 bottomPadding = bottomDockInset + OotdSpacing.Space100,
                                 horizontalMargin = layoutMetrics.screenMargin,
                                 renderVisualScrim = false,
+                                onDragStart = { floatingLive.onDragStart() },
                                 onDragRotate = { dYaw, dPitch ->
-                                    floatingMomentumJob?.cancel()
-                                    val nextYaw = floatingLive.userYawDeg + dYaw
-                                    val nextPitch = (floatingLive.userPitchDeg + dPitch).coerceIn(-34f, 34f)
-                                    floatingLive.userYawDeg = nextYaw
-                                    floatingLive.userPitchDeg = nextPitch
-                                    scope.launch {
-                                        floatingUserYaw.snapTo(nextYaw)
-                                        floatingUserPitch.snapTo(nextPitch)
-                                    }
+                                    floatingLive.addDragDelta(dYaw, dPitch)
                                 },
                                 onDragMomentumRelease = { velYaw ->
-                                    floatingMomentumJob?.cancel()
-                                    floatingMomentumJob = scope.launch {
-                                        val clampedVel = velYaw.coerceIn(-260f, 260f)
-                                        if (kotlin.math.abs(clampedVel) > 18f) {
-                                            floatingUserYaw.animateDecay(
-                                                initialVelocity = clampedVel,
-                                                animationSpec = exponentialDecay(frictionMultiplier = 3.2f)
-                                            ) {
-                                                floatingLive.userYawDeg = value
-                                            }
-                                        }
-                                        floatingUserPitch.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 170f)
-                                        ) {
-                                            floatingLive.userPitchDeg = value
-                                        }
-                                    }
+                                    floatingLive.onDragRelease(velYaw)
                                 },
                                 onTossToMannequin = ::triggerTossToMannequin,
                                 onHangToRack = ::triggerHangToRack,
@@ -1960,7 +2008,7 @@ fun SpatialGalleryScreen(
                 }
             }
         ) {
-            // ==================== LAYER 0: 同房北欧白大理石 × 淡黄折页 / 四档落地窗气象背景 ====================
+            // ==================== LAYER 0: 同房北欧白大理石 × 淡黄折页 / 五档落地窗气象背景（含 AGSL 雨珠与陀螺仪视差） ====================
             NordicGalleryStageBackdrop(
                 variant = NordicStageVariant.GALLERY_STAGE,
                 lightPreset = lightPreset,
@@ -1968,6 +2016,8 @@ fun SpatialGalleryScreen(
                 pleatRetractProgress = goOutAnim.value,
                 weatherMood = weatherMood,
                 weatherTimelineProgress = weatherTimelineProgress,
+                windowParallaxState = windowParallaxState,
+                animateOutdoorWeather = outdoorWindowActive,
                 cameraPitchNormalized = cameraPitchNormalized,
                 cameraZoom = cameraVisualZoom,
                 highContrast = highContrast,
@@ -1994,9 +2044,18 @@ fun SpatialGalleryScreen(
                         }
                         .background(Color.Black)
                 )
+
+                // LAYER 14.5: 悬浮成衣正下方「随呼吸反向缩放悬空柔影」（位于 44% 黑幕之上、真 3D 成衣之下）
+                FloatingGarmentShadowLayer(
+                    hitBox = floatingHitBox,
+                    poseProvider = computeLiveFloatingPose,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(14.5f)
+                )
             }
 
-            // ==================== LAYER 1 / 3A / 15: 唯一 Filament 3D 引擎双态复用（固定尺寸防 TextureView 重建，零重组 GPU 驱动） ====================
+            // ==================== LAYER 1 / 3A / 15: 唯一 Filament 3D 引擎双态复用（悬浮态容器 100% 静止，由真 3D 世界坐标飞行） ====================
             val manPose = orbitFrame.mannequin
             val manBlurPx = with(density) { manPose.blurDp.dp.toPx() }
             val stageZ = if (activeFloating3d) 15f else manPose.zIndex
@@ -2007,27 +2066,31 @@ fun SpatialGalleryScreen(
                     .zIndex(stageZ)
                     .padding(bottom = stageBottomPad)
                     .onGloballyPositioned { coords ->
-                        if (!activeFloating3d) {
-                            val b = coords.boundsInWindow()
-                            val r = Rect(
-                                b.left.roundToInt(),
-                                b.top.roundToInt(),
-                                b.right.roundToInt(),
-                                b.bottom.roundToInt()
+                        val b = coords.boundsInWindow()
+                        val r = Rect(
+                            b.left.roundToInt(),
+                            b.top.roundToInt(),
+                            b.right.roundToInt(),
+                            b.bottom.roundToInt()
+                        )
+                        if (r.width() > 32 && r.height() > 32) {
+                            stageLocalTopLeft = Offset(
+                                b.left - stageRootOffset.x,
+                                b.top - stageRootOffset.y
                             )
-                            if (r.width() > 32 && r.height() > 32) {
+                            if (!activeFloating3d) {
                                 stageWindowRect = r
                             }
                         }
                     }
                     .graphicsLayer {
                         if (activeFloating3d) {
+                            // 悬浮态彻底停止平移外层 TextureView：完全保持容器静止，由 3D 相机空间世界坐标与 Z 弧线驱动成衣飞行
                             val livePose = computeLiveFloatingPose()
-                            translationX = livePose.translationX
-                            translationY = livePose.translationY - stageH * 0.04f
+                            translationX = 0f
+                            translationY = 0f
                             scaleX = 1f
                             scaleY = 1f
-                            // 第 0 帧即真 3D 清晰破框（无 2D 纸片半空跳变）
                             alpha = livePose.alpha
                             renderEffect = null
                         } else {
@@ -2059,6 +2122,7 @@ fun SpatialGalleryScreen(
                         touchPassThrough = activeFloating3d || !isVisibleToUser,
                         floatingGarmentPath = if (activeFloating3d) floatingState.target?.glbPath else null,
                         prewarmFloatingGarmentPath = prewarmFloatingPath,
+                        floatingLiveMotion = floatingLive,
                         floatingPoseProvider = computeLiveFloatingPose,
                         onFloatingModelStateChanged = { readyPath, failedPath ->
                             if (readyPath != null) {

@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.filament.Camera as FilamentCamera
+import com.google.android.filament.LightManager
 import com.google.android.filament.gltfio.FilamentAsset
 import com.ootd.ai.BuildConfig
 import com.ootd.ai.data.ActiveAssets
@@ -59,6 +61,7 @@ import com.ootd.ai.ui.StageBounds
 import com.ootd.ai.ui.StudioLightPreset
 import com.ootd.ai.ui.TurntableCameraManipulator
 import com.ootd.ai.ui.spatial.FilamentLightTarget
+import com.ootd.ai.ui.spatial.FloatingGarmentPhysics
 import com.ootd.ai.ui.spatial.FloatingGarmentPose
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
@@ -67,12 +70,16 @@ import com.ootd.ai.ui.theme.OotdInkMuted
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdStudioColors
 import dev.romainguy.kotlin.math.Float3
+import dev.romainguy.kotlin.math.Float4
+import dev.romainguy.kotlin.math.Mat4
+import dev.romainguy.kotlin.math.lookAt
 import io.github.sceneview.ModelLoadState
 import io.github.sceneview.SceneView
 import io.github.sceneview.SurfaceType
 import io.github.sceneview.loaders.ModelLoadProgress
 import io.github.sceneview.loaders.ModelLoader
 import io.github.sceneview.model.model
+import io.github.sceneview.node.LightNode
 import io.github.sceneview.node.ModelNode
 import io.github.sceneview.node.Node
 import io.github.sceneview.rememberCameraNode
@@ -80,12 +87,28 @@ import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberFillLightNode
 import io.github.sceneview.rememberMainLightNode
 import io.github.sceneview.rememberModelLoader
+import kotlin.math.atan
+import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+
+/** 悬浮 3D 成衣独立平视影棚相机变换：eye=(0,0,5.2)、target=(0,0,0)、up=(0,1,0)，零俯角零偏航零拉远错位。 */
+private val FLOATING_STUDIO_CAMERA_TRANSFORM: Mat4 = lookAt(
+    eye = Float3(0f, 0f, FloatingGarmentPhysics.FLOATING_CAMERA_Z),
+    target = Float3(0f, 0f, 0f),
+    up = Float3(0f, 1f, 0f)
+)
+
+/** 挂载前从 `FilamentAsset.boundingBox` 同步预计算的归零中心、单位高度缩放与宽高比（根治第 0 帧跳变）。 */
+private data class FloatingModelBoundsNorm(
+    val centerOffset: Float3,
+    val unitScale: Float,
+    val aspectRatio: Float
+)
 
 private val DEFAULT_PERSON_STAGE_BOUNDS = StageBounds(
     minX = -0.325f,
@@ -211,6 +234,7 @@ fun FilamentTryOnStage(
     touchPassThrough: Boolean = stageMode == FilamentStageMode.FLOATING_GARMENT,
     floatingGarmentPath: String? = null,
     prewarmFloatingGarmentPath: String? = null,
+    floatingLiveMotion: FloatingLiveMotionState? = null,
     floatingPoseProvider: (() -> FloatingGarmentPose)? = null,
     floatingYawDeg: Float = 0f,
     floatingPitchDeg: Float = 0f,
@@ -242,6 +266,7 @@ fun FilamentTryOnStage(
     val modelLoadMutex = remember(modelLoader) { Mutex() }
     val cameraNode = rememberCameraNode(engine)
     val hostComposeView = LocalView.current
+    val latestFloatingMotion by rememberUpdatedState(floatingLiveMotion)
     val latestFloatingPoseProvider by rememberUpdatedState(floatingPoseProvider)
     val latestStageMode by rememberUpdatedState(stageMode)
 
@@ -291,11 +316,34 @@ fun FilamentTryOnStage(
         intensity = 11_200f
         lightDirection = Float3(-0.54f, -0.22f, 0.81f)
     }
+    // 悬浮成衣专用背面棚拍轮廓光（仅 FLOATING_GARMENT 激活，MANNEQUIN_STAGE 恒为 0f 绝不干扰人台既定光影）
+    var rimLightNode by remember { mutableStateOf<LightNode?>(null) }
 
-    LaunchedEffect(lightPreset, isDarkStage, lightOverride) {
+    LaunchedEffect(lightPreset, isDarkStage, lightOverride, stageMode, rimLightNode) {
         val lm = engine.lightManager
         val mainInst = lm.getInstance(mainLightNode.entity)
         val fillInst = lm.getInstance(fillLightNode.entity)
+        val rimNode = rimLightNode
+        val rimInst = rimNode?.let { lm.getInstance(it.entity) } ?: 0
+
+        if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
+            // 悬浮三点棚拍照明：提亮主补光对比度 + 后上方冷白轮廓光，让深色外套与卫衣在 44% 黑幕前勾勒锐利立体亮边
+            mainLightNode.intensity = 22_500f
+            mainLightNode.lightDirection = Float3(-0.42f, -0.52f, -0.74f)
+            fillLightNode.intensity = 10_400f
+            fillLightNode.lightDirection = Float3(0.60f, -0.18f, -0.78f)
+            if (mainInst != 0) lm.setColor(mainInst, 1.00f, 0.985f, 0.96f)
+            if (fillInst != 0) lm.setColor(fillInst, 0.86f, 0.93f, 1.00f)
+
+            rimNode?.intensity = 20_000f
+            rimNode?.lightDirection = Float3(0.28f, -0.36f, 0.89f)
+            if (rimInst != 0) lm.setColor(rimInst, 1.00f, 1.00f, 1.00f)
+            return@LaunchedEffect
+        }
+
+        // MANNEQUIN_STAGE：严格关闭悬浮背光轮廓灯，100% 保持室内/出门人台既有灯光
+        rimNode?.intensity = 0f
+
         if (lightOverride != null) {
             mainLightNode.intensity = lightOverride.mainIntensity
             mainLightNode.lightDirection = Float3(
@@ -346,8 +394,39 @@ fun FilamentTryOnStage(
     var mannequinStageRootNode by remember { mutableStateOf<Node?>(null) }
     var rotatingGroupNode by remember { mutableStateOf<Node?>(null) }
     var floatingGroupNode by remember { mutableStateOf<Node?>(null) }
-    var floatingCenterOffset by remember(floatingGarmentPath) { mutableStateOf(Float3(0f, 0.96f, 0f)) }
-    var floatingAutoScale by remember(floatingGarmentPath) { mutableStateOf(1.18f) }
+    var latestFloatingBoundsNormRef by remember { mutableStateOf<FloatingModelBoundsNorm?>(null) }
+
+    // 同步写入悬浮平视相机覆写，确保 SceneView 在 onBeforeRender（renderer.render 之前）第 0 帧起即采用 z=5.2 悬浮相机，
+    // 绝不被 3.16m 人台相机覆盖导致悬浮成衣放大溢出屏幕。
+    turntableManipulator.floatingCameraOverride = if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
+        FLOATING_STUDIO_CAMERA_TRANSFORM
+    } else {
+        null
+    }
+    turntableManipulator.floatingAnimationActive = (stageMode == FilamentStageMode.FLOATING_GARMENT)
+
+    fun applyFloatingFrameTransform(dtSec: Float) {
+        if (latestStageMode != FilamentStageMode.FLOATING_GARMENT) return
+        if (dtSec > 0f) {
+            latestFloatingMotion?.stepDamping(dtSec)
+        }
+        val fovDeg = runCatching {
+            cameraNode.camera.getFieldOfViewInDegrees(FilamentCamera.Fov.VERTICAL)
+        }.getOrDefault(0f)
+        if (fovDeg in 10f..140f) {
+            latestFloatingMotion?.stageVerticalFovRad = Math.toRadians(fovDeg.toDouble())
+        }
+        floatingGroupNode?.let { fn ->
+            val livePose = latestFloatingPoseProvider?.invoke()
+            val unitScale = latestFloatingBoundsNormRef?.unitScale ?: 1f
+            if (livePose != null) {
+                fn.position = Float3(livePose.worldX, livePose.worldY, livePose.worldZ)
+                fn.rotation = Float3(livePose.pitchDeg, livePose.yawDeg, livePose.rollDeg)
+                val s = (livePose.worldScale * unitScale).coerceIn(0.05f, 8.0f)
+                fn.scale = Float3(s, s, s)
+            }
+        }
+    }
 
     LaunchedEffect(turntableManipulator) {
         onBindResetView { turntableManipulator.resetViewSmooth() }
@@ -360,26 +439,29 @@ fun FilamentTryOnStage(
     LaunchedEffect(interactionLocked, stageMode) {
         turntableManipulator.interactionLocked = interactionLocked || stageMode == FilamentStageMode.FLOATING_GARMENT
         turntableManipulator.floatingAnimationActive = stageMode == FilamentStageMode.FLOATING_GARMENT
+        turntableManipulator.floatingCameraOverride = if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
+            FLOATING_STUDIO_CAMERA_TRANSFORM
+        } else {
+            null
+        }
         // 永不卸载人台与圆台节点：仅通过 isVisible 毫秒级切换显示，杜绝切回后人台消失（卡没）
         mannequinStageRootNode?.isVisible = (stageMode == FilamentStageMode.MANNEQUIN_STAGE)
     }
 
-    // 外部空间环绕偏航与拉远倍率注入：不篡改用户自身旋转角与双指缩放，同时主动唤醒 SceneView OnDemand 渲染帧
+    // 外部空间环绕偏航与拉远倍率注入：悬浮态彻底切换为独立平视影棚相机，不再受 RACK_FRONT 1.18× 拉远与 5.5° 俯角影响
     LaunchedEffect(orbitalYawOffsetDeg, orbitalDistanceMultiplier, stageMode, floatingYawDeg, floatingPitchDeg, floatingRollDeg, floatingScaleFactor) {
         turntableManipulator.orbitalYawOffsetDeg = if (stageMode == FilamentStageMode.FLOATING_GARMENT) 0f else orbitalYawOffsetDeg
-        turntableManipulator.orbitalDistanceMultiplier = if (stageMode == FilamentStageMode.FLOATING_GARMENT) 0.86f else orbitalDistanceMultiplier
+        turntableManipulator.orbitalDistanceMultiplier = if (stageMode == FilamentStageMode.FLOATING_GARMENT) 1.0f else orbitalDistanceMultiplier
+        turntableManipulator.floatingCameraOverride = if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
+            FLOATING_STUDIO_CAMERA_TRANSFORM
+        } else {
+            null
+        }
         cameraNode.transform = turntableManipulator.getTransform()
         rotatingGroupNode?.rotation = Float3(0f, turntableManipulator.effectiveYawDeg, 0f)
         mannequinStageRootNode?.isVisible = (stageMode == FilamentStageMode.MANNEQUIN_STAGE)
-        floatingGroupNode?.let { fn ->
-            val livePose = latestFloatingPoseProvider?.invoke()
-            val yaw = livePose?.yawDeg ?: floatingYawDeg
-            val pitch = livePose?.pitchDeg ?: floatingPitchDeg
-            val roll = livePose?.rollDeg ?: floatingRollDeg
-            val scaleF = livePose?.scale ?: floatingScaleFactor
-            fn.rotation = Float3(pitch, yaw, roll)
-            val s = (floatingAutoScale * scaleF).coerceIn(0.20f, 3.2f)
-            fn.scale = Float3(s, s, s)
+        if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
+            applyFloatingFrameTransform(0f)
         }
     }
 
@@ -390,6 +472,9 @@ fun FilamentTryOnStage(
         }
         turntableManipulator.onCameraParallaxChanged = { pitchNorm, visualZoom ->
             onCameraParallaxChanged(pitchNorm, visualZoom)
+        }
+        turntableManipulator.onBeforeRenderFloatingFrame = { dtSec ->
+            applyFloatingFrameTransform(dtSec)
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -404,6 +489,8 @@ fun FilamentTryOnStage(
             turntableManipulator.pauseAutoMotion()
             turntableManipulator.onYawApplied = null
             turntableManipulator.onCameraParallaxChanged = null
+            turntableManipulator.onBeforeRenderFloatingFrame = null
+            turntableManipulator.floatingCameraOverride = null
         }
     }
 
@@ -450,6 +537,20 @@ fun FilamentTryOnStage(
 
         LaunchedEffect(personBounds, stageSizePx, turntableReady) {
             if (stageSizePx.width <= 0 || stageSizePx.height <= 0) return@LaunchedEffect
+            val fovDeg = runCatching {
+                cameraNode.camera.getFieldOfViewInDegrees(FilamentCamera.Fov.VERTICAL)
+            }.getOrDefault(0f)
+            val fovV = if (fovDeg in 10f..140f) {
+                Math.toRadians(fovDeg.toDouble())
+            } else {
+                val focal = cameraNode.focalLength
+                if (focal > 1.0) 2.0 * atan(12.0 / focal) else FloatingGarmentPhysics.DEFAULT_VERTICAL_FOV_RAD
+            }
+            latestFloatingMotion?.updateStageMetrics(
+                viewportW = stageSizePx.width.toFloat(),
+                viewportH = stageSizePx.height.toFloat(),
+                verticalFovRad = fovV
+            )
             val bounds = personBounds ?: DEFAULT_PERSON_STAGE_BOUNDS
             val res = turntableManipulator.updateFraming(
                 personBounds = bounds,
@@ -458,7 +559,9 @@ fun FilamentTryOnStage(
                 includeTurntable = turntableReady
             )
             framingPivot = res.pivot
-            cameraNode.transform = turntableManipulator.getTransform()
+            if (latestStageMode != FilamentStageMode.FLOATING_GARMENT) {
+                cameraNode.transform = turntableManipulator.getTransform()
+            }
             if (BuildConfig.DEBUG) {
                 Log.d(
                     "TryOnStage",
@@ -514,6 +617,31 @@ fun FilamentTryOnStage(
             initialDelayMs = 0L,
             onModelDestroyed = onFloatingModelDestroyed
         )
+
+        // 挂载前同步读取 FilamentAsset.boundingBox 预归一化（按 3D 旋转外接宽 hypot(spanX, spanZ) 防宽袖/360° 旋出屏外）
+        val readyFloatingModel = floatingModelState as? ModelLoadState.Ready
+        val floatingBoundsNorm = remember(readyFloatingModel) {
+            val box = readyFloatingModel?.instance?.asset?.boundingBox
+            if (box != null) {
+                val c = box.center
+                val h = box.halfExtent
+                val spanX = (h[0] * 2f).coerceAtLeast(0.10f)
+                val spanY = (h[1] * 2f).coerceAtLeast(0.20f)
+                val spanZ = (h[2] * 2f).coerceAtLeast(0.06f)
+                val rotFootprintX = hypot(spanX, spanZ)
+                FloatingModelBoundsNorm(
+                    centerOffset = Float3(-c[0], -c[1], -c[2]),
+                    unitScale = 1.0f / spanY,
+                    aspectRatio = (rotFootprintX / spanY).coerceIn(0.42f, 1.85f)
+                )
+            } else {
+                null
+            }
+        }
+        latestFloatingBoundsNormRef = floatingBoundsNorm
+        if (floatingBoundsNorm != null) {
+            latestFloatingMotion?.garmentAspectRatio = floatingBoundsNorm.aspectRatio
+        }
 
         LaunchedEffect(effectiveFloatingPath, floatingModelState) {
             if (effectiveFloatingPath.isNullOrBlank()) {
@@ -644,7 +772,25 @@ fun FilamentTryOnStage(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .onSizeChanged { stageSizePx = it }
+                .onSizeChanged { sz ->
+                    stageSizePx = sz
+                    if (sz.width > 0 && sz.height > 0) {
+                        val fovDeg = runCatching {
+                            cameraNode.camera.getFieldOfViewInDegrees(FilamentCamera.Fov.VERTICAL)
+                        }.getOrDefault(0f)
+                        val fovV = if (fovDeg in 10f..140f) {
+                            Math.toRadians(fovDeg.toDouble())
+                        } else {
+                            val focal = cameraNode.focalLength
+                            if (focal > 1.0) 2.0 * atan(12.0 / focal) else FloatingGarmentPhysics.DEFAULT_VERTICAL_FOV_RAD
+                        }
+                        latestFloatingMotion?.updateStageMetrics(
+                            viewportW = sz.width.toFloat(),
+                            viewportH = sz.height.toFloat(),
+                            verticalFovRad = fovV
+                        )
+                    }
+                }
         ) {
             SceneView(
                 modifier = Modifier.fillMaxSize(),
@@ -660,23 +806,21 @@ fun FilamentTryOnStage(
                 contentPadding = PaddingValues(0.dp),
                 mainLightNode = mainLightNode,
                 fillLightNode = fillLightNode,
-                onFrame = {
-                    cameraNode.transform = turntableManipulator.getTransform()
-                    rotatingGroupNode?.rotation = Float3(0f, turntableManipulator.effectiveYawDeg, 0f)
-                    if (latestStageMode == FilamentStageMode.FLOATING_GARMENT) {
-                        floatingGroupNode?.let { fn ->
-                            val livePose = latestFloatingPoseProvider?.invoke()
-                            val yaw = livePose?.yawDeg ?: floatingYawDeg
-                            val pitch = livePose?.pitchDeg ?: floatingPitchDeg
-                            val roll = livePose?.rollDeg ?: floatingRollDeg
-                            val scaleF = livePose?.scale ?: floatingScaleFactor
-                            fn.rotation = Float3(pitch, yaw, roll)
-                            val s = (floatingAutoScale * scaleF).coerceIn(0.20f, 3.2f)
-                            fn.scale = Float3(s, s, s)
-                        }
+                onFrame = { _ ->
+                    if (latestStageMode != FilamentStageMode.FLOATING_GARMENT) {
+                        rotatingGroupNode?.rotation = Float3(0f, turntableManipulator.effectiveYawDeg, 0f)
                     }
                 }
             ) {
+                // 0. 悬浮专用冷白背光轮廓灯（仅 FLOATING_GARMENT 亮起，MANNEQUIN_STAGE 强度 0f 零干扰）
+                LightNode(
+                    type = LightManager.Type.DIRECTIONAL,
+                    intensity = if (stageMode == FilamentStageMode.FLOATING_GARMENT) 20_000f else 0f,
+                    direction = Float3(0.28f, -0.36f, 0.89f),
+                    color = Float4(1.0f, 1.0f, 1.0f, 1.0f),
+                    nodeApply = { rimLightNode = this }
+                )
+
                 // 1. 常驻人台与浅橡木圆台根节点：严禁随模式切换卸载，仅通过 isVisible 切换显隐，彻底根治人台“卡没”
                 Node(
                     apply = {
@@ -746,46 +890,29 @@ fun FilamentTryOnStage(
                     }
                 }
 
-                // 2. 临时悬浮成衣节点：仅在 FLOATING_GARMENT 态加载与挂载，退出立即销毁资产释放显存
-                if (stageMode == FilamentStageMode.FLOATING_GARMENT) {
-                    (floatingModelState as? ModelLoadState.Ready)?.let { fReady ->
-                        val initPose = latestFloatingPoseProvider?.invoke()
-                        val s = (floatingAutoScale * (initPose?.scale ?: floatingScaleFactor)).coerceIn(0.20f, 3.2f)
-                        Node(
-                            position = Float3(framingPivot.x, framingPivot.y + 0.94f, framingPivot.z),
-                            rotation = Float3(
-                                initPose?.pitchDeg ?: floatingPitchDeg,
-                                initPose?.yawDeg ?: floatingYawDeg,
-                                initPose?.rollDeg ?: floatingRollDeg
-                            ),
-                            scale = Float3(s, s, s),
-                            apply = {
-                                floatingGroupNode = this
-                            }
-                        ) {
-                            Node(
-                                position = Float3(
-                                    -floatingCenterOffset.x,
-                                    -floatingCenterOffset.y,
-                                    -floatingCenterOffset.z
-                                )
-                            ) {
-                                ModelNode(
-                                    modelInstance = fReady.instance,
-                                    apply = {
-                                        val box = boundingBox
-                                        val c = box.center
-                                        val h = box.halfExtent
-                                        val maxSpan = maxOf(h[0] * 2f, h[1] * 2f, h[2] * 2f).coerceAtLeast(0.25f)
-                                        val targetScale = (1.16f / maxSpan).coerceIn(0.65f, 2.4f)
-                                        val nextCenter = Float3(c[0], c[1], c[2])
-                                        if (nextCenter != floatingCenterOffset) floatingCenterOffset = nextCenter
-                                        if (kotlin.math.abs(targetScale - floatingAutoScale) > 0.02f) {
-                                            floatingAutoScale = targetScale
-                                        }
-                                    }
-                                )
-                            }
+                // 2. 临时悬浮成衣节点：挂载前已同步完成 boundingBox 单位高度归一化，第 0 帧即精准对齐卡片坐标与真 3D 尺寸
+                if (stageMode == FilamentStageMode.FLOATING_GARMENT && readyFloatingModel != null && floatingBoundsNorm != null) {
+                    val initPose = latestFloatingPoseProvider?.invoke()
+                    val initPos = if (initPose != null) {
+                        Float3(initPose.worldX, initPose.worldY, initPose.worldZ)
+                    } else {
+                        Float3(0f, 0f, FloatingGarmentPhysics.TARGET_WORLD_Z)
+                    }
+                    val initScale = ((initPose?.worldScale ?: 1.2f) * floatingBoundsNorm.unitScale).coerceIn(0.05f, 8.0f)
+                    Node(
+                        position = initPos,
+                        rotation = Float3(
+                            initPose?.pitchDeg ?: floatingPitchDeg,
+                            initPose?.yawDeg ?: floatingYawDeg,
+                            initPose?.rollDeg ?: floatingRollDeg
+                        ),
+                        scale = Float3(initScale, initScale, initScale),
+                        apply = {
+                            floatingGroupNode = this
+                        }
+                    ) {
+                        Node(position = floatingBoundsNorm.centerOffset) {
+                            ModelNode(modelInstance = readyFloatingModel.instance)
                         }
                     }
                 }

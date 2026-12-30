@@ -2,6 +2,7 @@ package com.ootd.ai.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -34,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ootd.ai.data.RackBitmapLoader
 import com.ootd.ai.ui.GarmentVisualMeta
+import com.ootd.ai.ui.spatial.FloatingDragDamping
+import com.ootd.ai.ui.spatial.FloatingDragDampingState
 import com.ootd.ai.ui.spatial.FloatingGarmentPhase
 import com.ootd.ai.ui.spatial.FloatingGarmentPhysics
 import com.ootd.ai.ui.spatial.FloatingGarmentPose
@@ -75,20 +81,139 @@ import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlin.math.roundToInt
 
 /**
- * 零重组高频悬浮运动状态载体：
- * 严禁在 Composable 函数体顶层读取其字段；仅在 `Modifier.graphicsLayer { ... }`（Draw 阶段）
- * 与 `SceneView.onFrame { ... }` 中读取，实现破框、呼吸、360° 拖转、收回与抛衣全程 **0 Compose 重组、0 重新布局**。
+ * 零重组高频悬浮运动状态载体（含指数阻尼拖拽追随 + 真实 3D 视口与同步归一化宽高比）：
+ * - 严禁在 Composable 函数体顶层读取其状态字段；仅在 `Modifier.graphicsLayer { ... }`（Draw 阶段）
+ *   与 `SceneView.onFrame { ... }` 中读取，实现全程 **0 Compose 重组、0 重新布局**；
+ * - 拖拽时仅更新 `targetUserYawDeg / targetUserPitchDeg`，由 `stepDamping(dt)` 按 `1 - exp(-dt * 12)` 丝滑追随，
+ *   松手后水平角平滑惯性衰减、俯仰角按 `1 - exp(-dt * 4.8)` 温柔回正至 `0°`。
  */
 @Stable
 class FloatingLiveMotionState {
     var progress by mutableFloatStateOf(0f)
     var breathSec by mutableFloatStateOf(0f)
-    var userYawDeg by mutableFloatStateOf(0f)
-    var userPitchDeg by mutableFloatStateOf(0f)
+
+    // 拖拽目标角与指数阻尼实际渲染角
+    var isUserDragging: Boolean = false
+    var targetUserYawDeg: Float = 0f
+    var targetUserPitchDeg: Float = 0f
+    var displayUserYawDeg by mutableFloatStateOf(0f)
+    var displayUserPitchDeg by mutableFloatStateOf(0f)
+    var yawInertiaVelDegPerSec: Float = 0f
+
+    // 3D 舞台实测视口像素尺寸、垂直视场角与当前成衣同步预归一化宽高比
+    var stageViewportW: Float = 0f
+    var stageViewportH: Float = 0f
+    var stageVerticalFovRad: Double = FloatingGarmentPhysics.DEFAULT_VERTICAL_FOV_RAD
+    var garmentAspectRatio: Float = 0.72f
+
+    fun updateStageMetrics(viewportW: Float, viewportH: Float, verticalFovRad: Double) {
+        if (viewportW > 32f && viewportH > 32f) {
+            stageViewportW = viewportW
+            stageViewportH = viewportH
+        }
+        if (verticalFovRad in 0.25..2.2) {
+            stageVerticalFovRad = verticalFovRad
+        }
+    }
+
+    fun onDragStart() {
+        isUserDragging = true
+        yawInertiaVelDegPerSec = 0f
+    }
+
+    fun addDragDelta(deltaYawDeg: Float, deltaPitchDeg: Float) {
+        targetUserYawDeg += deltaYawDeg
+        targetUserPitchDeg = (targetUserPitchDeg + deltaPitchDeg)
+            .coerceIn(-FloatingDragDamping.MAX_PITCH_DEG, FloatingDragDamping.MAX_PITCH_DEG)
+    }
+
+    fun onDragRelease(velocityYawDegPerSec: Float) {
+        isUserDragging = false
+        yawInertiaVelDegPerSec = velocityYawDegPerSec.coerceIn(
+            -FloatingDragDamping.MAX_INERTIA_VEL_DEG_S,
+            FloatingDragDamping.MAX_INERTIA_VEL_DEG_S
+        )
+    }
+
+    fun stepDamping(dtSec: Float) {
+        val next = FloatingDragDamping.step(
+            state = FloatingDragDampingState(
+                targetYawDeg = targetUserYawDeg,
+                targetPitchDeg = targetUserPitchDeg,
+                displayYawDeg = displayUserYawDeg,
+                displayPitchDeg = displayUserPitchDeg,
+                yawInertiaVelDegPerSec = yawInertiaVelDegPerSec,
+                isDragging = isUserDragging
+            ),
+            dtSecRaw = dtSec
+        )
+        targetUserYawDeg = next.targetYawDeg
+        targetUserPitchDeg = next.targetPitchDeg
+        displayUserYawDeg = next.displayYawDeg
+        displayUserPitchDeg = next.displayPitchDeg
+        yawInertiaVelDegPerSec = next.yawInertiaVelDegPerSec
+    }
 
     fun resetAngles() {
-        userYawDeg = 0f
-        userPitchDeg = 0f
+        isUserDragging = false
+        targetUserYawDeg = 0f
+        targetUserPitchDeg = 0f
+        displayUserYawDeg = 0f
+        displayUserPitchDeg = 0f
+        yawInertiaVelDegPerSec = 0f
+    }
+}
+
+/**
+ * 悬浮 3D 成衣正下方的「随呼吸反向缩放悬空椭圆柔影」（位于 44% 黑幕之上、3D 成衣之下）：
+ * - 零 Blur 滤波器，纯径向渐变椭圆 + GPU `graphicsLayer` 驱动；
+ * - 弹出 `u ∈ [0.30, 1.0]` 柔和淡入，收回/抛衣时淡出；
+ * - 停稳悬浮后随 `breathBobNorm` 反向缩放与明暗微调（衣浮高时影微缩变淡，衣下沉时影微扩加深），复刻实体悬空重量感。
+ */
+@Composable
+fun FloatingGarmentShadowLayer(
+    hitBox: FloatingRectPx,
+    poseProvider: () -> FloatingGarmentPose,
+    modifier: Modifier = Modifier
+) {
+    val highContrast = LocalOotdHighContrast.current
+    if (highContrast) return
+
+    val density = LocalDensity.current
+    val shadowW = (hitBox.width * 0.88f).coerceAtLeast(160f)
+    val shadowH = (shadowW * 0.28f).coerceAtLeast(46f)
+    val shadowWDp = with(density) { shadowW.toDp() }
+    val shadowHDp = with(density) { shadowH.toDp() }
+    val leftPx = (hitBox.centerX - shadowW * 0.5f).roundToInt()
+    val topPx = (hitBox.bottom - shadowH * 0.12f).roundToInt()
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .offset { IntOffset(leftPx, topPx) }
+                .size(width = shadowWDp, height = shadowHDp)
+                .graphicsLayer {
+                    val pose = poseProvider()
+                    scaleX = pose.shadowScale
+                    scaleY = pose.shadowScale
+                    alpha = pose.shadowAlpha
+                }
+        ) {
+            val rx = size.width * 0.5f
+            val ry = size.height * 0.5f
+            drawOval(
+                brush = Brush.radialGradient(
+                    0.00f to Color(0xFF060A12).copy(alpha = 0.44f),
+                    0.42f to Color(0xFF080D18).copy(alpha = 0.22f),
+                    0.76f to Color(0xFF0A101E).copy(alpha = 0.06f),
+                    1.00f to Color.Transparent,
+                    center = Offset(rx, ry),
+                    radius = rx
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, size.height)
+            )
+        }
     }
 }
 
@@ -144,6 +269,7 @@ fun FloatingGarmentOverlay(
     bottomPadding: Dp,
     horizontalMargin: Dp,
     renderVisualScrim: Boolean = false,
+    onDragStart: () -> Unit = {},
     onDragRotate: (deltaYawDeg: Float, deltaPitchDeg: Float) -> Unit,
     onDragMomentumRelease: (velocityYawDegPerSec: Float) -> Unit,
     onTossToMannequin: () -> Unit,
@@ -239,6 +365,7 @@ fun FloatingGarmentOverlay(
                                     onDragStart = {
                                         velocityTracker = VelocityTracker()
                                         totalDeltaY = 0f
+                                        onDragStart()
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()

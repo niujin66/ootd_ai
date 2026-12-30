@@ -7,8 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.exponentialDecay
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -97,6 +95,7 @@ import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.ui.components.FilamentStageMode
 import com.ootd.ai.ui.components.FilamentTryOnStage
 import com.ootd.ai.ui.components.FloatingGarmentOverlay
+import com.ootd.ai.ui.components.FloatingGarmentShadowLayer
 import com.ootd.ai.ui.components.FloatingLiveMotionState
 import com.ootd.ai.ui.components.GarmentThumbnailWell
 import com.ootd.ai.ui.components.IvoryLeatherSurface
@@ -218,10 +217,7 @@ fun WardrobeScreen(
     val floatingLive = remember { FloatingLiveMotionState() }
     var floatingGarmentMap by remember { mutableStateOf<Map<String, GarmentOption>>(emptyMap()) }
     val floatingAnim = remember { Animatable(0f) }
-    val floatingYaw = remember { Animatable(0f) }
-    val floatingPitch = remember { Animatable(0f) }
     var floatingAnimJob by remember { mutableStateOf<Job?>(null) }
-    var floatingMomentumJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(assets?.garments) {
         val paths = assets?.garments.orEmpty()
@@ -233,13 +229,17 @@ fun WardrobeScreen(
         }
     }
 
-    LaunchedEffect(floatingState.phase) {
+    LaunchedEffect(floatingState.phase, floatingState.using2dFallback) {
         if (floatingState.phase == FloatingGarmentPhase.LAUNCHING || floatingState.phase == FloatingGarmentPhase.FLOATING) {
             var lastNanos = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
-                floatingLive.breathSec += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
+                floatingLive.breathSec += dt
+                if (floatingState.using2dFallback) {
+                    floatingLive.stepDamping(dt)
+                }
             }
         }
     }
@@ -263,10 +263,6 @@ fun WardrobeScreen(
 
     fun startWardrobeBreakoutAnimation() {
         floatingLive.resetAngles()
-        floatScope.launch {
-            floatingYaw.snapTo(0f)
-            floatingPitch.snapTo(0f)
-        }
         runWardrobeFloatingAnim(FloatingGarmentPhysics.LAUNCH_DURATION_MS) {
             floatingState = FloatingGarmentReducer.onLaunchCompleted(floatingState)
         }
@@ -281,7 +277,8 @@ fun WardrobeScreen(
             return
         }
         if (!cur.isActive || cur.phase == FloatingGarmentPhase.RETURNING || cur.phase == FloatingGarmentPhase.TOSSING_TO_MANNEQUIN) return
-        floatingMomentumJob?.cancel()
+        floatingLive.isUserDragging = false
+        floatingLive.yawInertiaVelDegPerSec = 0f
         floatingState = FloatingGarmentReducer.requestReturn(cur)
         runWardrobeFloatingAnim(FloatingGarmentPhysics.RETURN_DURATION_MS) {
             floatingState = FloatingGarmentReducer.onReturnCompleted(floatingState)
@@ -321,7 +318,7 @@ fun WardrobeScreen(
             sourceOrigin = FloatingSourceOrigin.MY_WARDROBE_GRID
         )
         floatingGarmentMap = floatingGarmentMap + (target.id to garment)
-        floatingMomentumJob?.cancel()
+        floatingLive.resetAngles()
         val next = FloatingGarmentReducer.launch(
             state = floatingState,
             target = target,
@@ -339,7 +336,8 @@ fun WardrobeScreen(
         val cur = floatingState
         val target = cur.target ?: return
         if (cur.phase == FloatingGarmentPhase.TOSSING_TO_MANNEQUIN) return
-        floatingMomentumJob?.cancel()
+        floatingLive.isUserDragging = false
+        floatingLive.yawInertiaVelDegPerSec = 0f
         floatingState = FloatingGarmentReducer.requestTossToMannequin(cur)
         runWardrobeFloatingAnim(FloatingGarmentPhysics.TOSS_DURATION_MS) {
             val done = FloatingGarmentReducer.onTossCompleted(floatingState)
@@ -401,13 +399,17 @@ fun WardrobeScreen(
             stageH
         ) {
             {
+                val vpW = if (floatingLive.stageViewportW > 32f) floatingLive.stageViewportW else stageW
+                val vpH = if (floatingLive.stageViewportH > 32f) floatingLive.stageViewportH else stageH
                 FloatingGarmentPhysics.computePose(
                     state = floatingState.copy(progress = floatingLive.progress),
-                    stageW = stageW,
-                    stageH = stageH,
+                    stageW = vpW,
+                    stageH = vpH,
                     breathTimeSec = floatingLive.breathSec,
-                    userYawDeg = floatingLive.userYawDeg,
-                    userPitchDeg = floatingLive.userPitchDeg
+                    userYawDeg = floatingLive.displayUserYawDeg,
+                    userPitchDeg = floatingLive.displayUserPitchDeg,
+                    garmentAspectRatio = floatingLive.garmentAspectRatio,
+                    verticalFovRad = floatingLive.stageVerticalFovRad
                 )
             }
         }
@@ -430,36 +432,12 @@ fun WardrobeScreen(
                         bottomPadding = bottomDockInset + OotdSpacing.Space150,
                         horizontalMargin = horizontalPad,
                         renderVisualScrim = false,
+                        onDragStart = { floatingLive.onDragStart() },
                         onDragRotate = { dYaw, dPitch ->
-                            floatingMomentumJob?.cancel()
-                            val nextYaw = floatingLive.userYawDeg + dYaw
-                            val nextPitch = (floatingLive.userPitchDeg + dPitch).coerceIn(-34f, 34f)
-                            floatingLive.userYawDeg = nextYaw
-                            floatingLive.userPitchDeg = nextPitch
-                            floatScope.launch {
-                                floatingYaw.snapTo(nextYaw)
-                                floatingPitch.snapTo(nextPitch)
-                            }
+                            floatingLive.addDragDelta(dYaw, dPitch)
                         },
                         onDragMomentumRelease = { velYaw ->
-                            floatingMomentumJob?.cancel()
-                            floatingMomentumJob = floatScope.launch {
-                                val clampedVel = velYaw.coerceIn(-260f, 260f)
-                                if (kotlin.math.abs(clampedVel) > 18f) {
-                                    floatingYaw.animateDecay(
-                                        initialVelocity = clampedVel,
-                                        animationSpec = exponentialDecay(frictionMultiplier = 3.2f)
-                                    ) {
-                                        floatingLive.userYawDeg = value
-                                    }
-                                }
-                                floatingPitch.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 170f)
-                                ) {
-                                    floatingLive.userPitchDeg = value
-                                }
-                            }
+                            floatingLive.onDragRelease(velYaw)
                         },
                         onTossToMannequin = ::tossWardrobeFloatingToTryOn,
                         onDismissByScrimTap = ::dismissWardrobeFloating,
@@ -822,7 +800,7 @@ fun WardrobeScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // 44% 半透明黑幕（纯 GPU alpha 驱动，0 重组）
+        // 44% 半透明黑幕 + 悬浮成衣正下方「随呼吸反向缩放悬空柔影」（纯 GPU 驱动，0 重组）
         if (floatingState.isActive) {
             Box(
                 modifier = Modifier
@@ -836,9 +814,16 @@ fun WardrobeScreen(
                     }
                     .background(Color.Black)
             )
+            FloatingGarmentShadowLayer(
+                hitBox = floatingHitBox,
+                poseProvider = computeLiveFloatingPose,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(14.5f)
+            )
         }
 
-        // 按需单引擎悬浮 3D 检视层（支持按下抢跑与蓄力完成后第 0 帧真 3D 破框；收回即销毁并调用 destroyModel）
+        // 按需单引擎悬浮 3D 检视层（外层容器 100% 静止，由真 3D 世界坐标与迎面 Z 弧线驱动；收回即销毁并调用 destroyModel）
         val needFloatingEngine = !prewarmFloatingPath.isNullOrBlank() ||
             (floatingState.isActive && !floatingState.using2dFallback) ||
             floatingState.isPreparing
@@ -850,14 +835,11 @@ fun WardrobeScreen(
                     .fillMaxSize()
                     .zIndex(if (active3d) 15f else -1f)
                     .graphicsLayer {
-                        if (active3d) {
-                            val livePose = computeLiveFloatingPose()
-                            translationX = livePose.translationX
-                            translationY = livePose.translationY - stageH * 0.04f
-                            alpha = livePose.alpha
-                        } else {
-                            alpha = 0f
-                        }
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = if (active3d) computeLiveFloatingPose().alpha else 0f
                     }
             ) {
                 FilamentTryOnStage(
@@ -871,6 +853,7 @@ fun WardrobeScreen(
                     touchPassThrough = true,
                     floatingGarmentPath = if (active3d) floatingState.target?.glbPath else null,
                     prewarmFloatingGarmentPath = prewarmFloatingPath,
+                    floatingLiveMotion = floatingLive,
                     floatingPoseProvider = computeLiveFloatingPose,
                     onFloatingModelStateChanged = { readyPath, failedPath ->
                         if (readyPath != null) {

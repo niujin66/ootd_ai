@@ -75,8 +75,8 @@ import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlin.math.roundToInt
 
 /**
- * 「出门（Go-Out）」左侧 50% 液态玻璃气象穿搭卡（替换室内 FIT · 适中 卡位）：
- * - 点击顶部天气符号支持离线/答辩演示一键轮切「晴 / 雨 / 冷 / 夜」四档天色；
+ * 「出门（Go-Out）」左侧 60% 液态玻璃气象穿搭卡（替换室内 FIT 卡位）：
+ * - 点击顶部天气符号支持离线/答辩演示一键轮切「晴天 / 下雨 / 大风 / 下雪 / 夜晚」五档天气；
  * - 体感三态胶囊（怕冷 | 正常 | 怕热）直连 `server/weather.py` 阈值并触发重推；
  * - 展示 AI 简短推荐理由、「换一套」按钮与 4 颗出门目的芯片（通勤 / 约会 / 逛街 / 校园）；
  * - 盲人高对比模式自动降级为 100% 不透明纯黑×亮黄实体卡，兼容 1.5×–2.0× 大字号无裁切。
@@ -130,7 +130,7 @@ fun GoOutWeatherGlassCard(
                     .clickable(role = Role.Button, onClick = onCycleWeatherMood)
                     .padding(vertical = 2.dp)
                     .semantics {
-                        contentDescription = "${mood.defaultCity}，${timeline.tempC.roundToInt()}度，${mood.displayName}，点按切换晴雨冷夜演示天色"
+                        contentDescription = "${mood.defaultCity}，${timeline.tempC.roundToInt()}度，${mood.displayName}，点按切换晴天、下雨、大风、下雪、夜晚"
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)

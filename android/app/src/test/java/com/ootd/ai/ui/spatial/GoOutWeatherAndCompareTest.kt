@@ -30,6 +30,12 @@ class GoOutWeatherAndCompareTest {
 
         // 阴雨态 19.5°C（正常体感）：考虑雨湿偏凉，阈值宽容 +2.5°C 仍建议穿外套
         assertTrue(GoOutWeatherEngine.shouldWearOuterwear(19.5f, WarmSensitivity.NORMAL, WeatherMood.RAINY))
+
+        // 雪天（SNOWY）：自带冷偏置（+6°C），即使怕热或临近温和气温仍强建议穿厚外套
+        assertTrue(GoOutWeatherEngine.shouldWearOuterwear(-4f, WarmSensitivity.HOT, WeatherMood.SNOWY))
+        assertTrue(GoOutWeatherEngine.shouldWearOuterwear(19.5f, WarmSensitivity.HOT, WeatherMood.SNOWY))
+        assertTrue(GoOutWeatherEngine.shouldWearOuterwear(23.5f, WarmSensitivity.NORMAL, WeatherMood.SNOWY))
+        assertFalse(GoOutWeatherEngine.shouldWearOuterwear(26.0f, WarmSensitivity.NORMAL, WeatherMood.SNOWY))
     }
 
     @Test
@@ -52,11 +58,27 @@ class GoOutWeatherAndCompareTest {
     }
 
     @Test
-    fun `weather mood cycles cleanly for offline defense demo and interpolates filament lighting`() {
+    fun `weather mood cycles cleanly through all 5 moods including snowy and interpolates filament lighting`() {
         assertEquals(WeatherMood.RAINY, WeatherMood.SUNNY.next())
         assertEquals(WeatherMood.COLD_WIND, WeatherMood.RAINY.next())
-        assertEquals(WeatherMood.NIGHT, WeatherMood.COLD_WIND.next())
+        assertEquals(WeatherMood.SNOWY, WeatherMood.COLD_WIND.next())
+        assertEquals(WeatherMood.NIGHT, WeatherMood.SNOWY.next())
         assertEquals(WeatherMood.SUNNY, WeatherMood.NIGHT.next())
+
+        // 验证 5 档自然口语化称呼与雪天规格字段
+        assertEquals(
+            listOf("晴天", "下雨", "大风", "下雪", "夜晚"),
+            WeatherMood.entries.map { it.displayName }
+        )
+        assertEquals("雪", WeatherMood.SNOWY.shortLabel)
+        assertEquals("❄", WeatherMood.SNOWY.symbol)
+        assertEquals(6800, WeatherMood.SNOWY.kelvin)
+        assertEquals("哈尔滨", WeatherMood.SNOWY.defaultCity)
+        assertEquals(-6f, WeatherMood.SNOWY.minTempC, 1e-4f)
+        assertEquals(1f, WeatherMood.SNOWY.maxTempC, 1e-4f)
+        assertEquals(-4f, WeatherMood.SNOWY.eveningTempC, 1e-4f)
+        assertEquals(0.65f, WeatherMood.SNOWY.rainProb, 1e-4f)
+        assertEquals("小到中雪", WeatherMood.SNOWY.conditionText)
 
         val nightLight = GoOutWeatherEngine.resolveFilamentLight(
             goOutProgress = 1f,
@@ -73,6 +95,28 @@ class GoOutWeatherAndCompareTest {
         )
         assertTrue("寒风 7000K 主光偏清冷 (B > R)", coldWindLight.mainB > coldWindLight.mainR)
         assertTrue("寒风右侧轮廓补光应偏淡暖 (R > B)", coldWindLight.fillR > coldWindLight.fillB)
+
+        val snowMorningLight = GoOutWeatherEngine.resolveFilamentLight(
+            goOutProgress = 1f,
+            mood = WeatherMood.SNOWY,
+            timelineProgress = 0.0f
+        )
+        val snowNoonLight = GoOutWeatherEngine.resolveFilamentLight(
+            goOutProgress = 1f,
+            mood = WeatherMood.SNOWY,
+            timelineProgress = 0.5f
+        )
+        assertTrue("雪天 6800K 主光应偏清冷 (B > R)", snowNoonLight.mainB > snowNoonLight.mainR)
+        assertTrue("雪天补光应自下而上（雪地反光 fillDirY > 0）", snowNoonLight.fillDirY > 0.25f)
+        assertTrue("雪天补光呈冷白柔和反光 (B >= R)", snowNoonLight.fillB >= snowNoonLight.fillR)
+        assertTrue("午间雪天亮度应高于清晨", snowNoonLight.mainIntensity > snowMorningLight.mainIntensity)
+
+        val midDissolve = GoOutWeatherEngine.lerpFilamentLight(snowNoonLight, nightLight, 0.5f)
+        assertEquals(
+            (snowNoonLight.mainIntensity + nightLight.mainIntensity) * 0.5f,
+            midDissolve.mainIntensity,
+            1e-2f
+        )
     }
 
     @Test
@@ -165,5 +209,88 @@ class GoOutWeatherAndCompareTest {
 
         val fitTightCue = SpatialAccessibilityNarrator.announceFitEase("偏紧", 0.2, 0.8, 1.5, hasOuterwear = true)
         assertTrue(fitTightCue.contains("偏紧") && fitTightCue.contains("换大一码") && fitTightCue.contains("外套"))
+
+        val snapSnow = GoOutWeatherEngine.evaluateTimeline(0.0f, WeatherMood.SNOWY, WarmSensitivity.NORMAL)
+        val snowCue = SpatialAccessibilityNarrator.announceGoOutEntered(
+            mood = WeatherMood.SNOWY,
+            snapshot = snapSnow,
+            sensitivity = WarmSensitivity.NORMAL,
+            outfitSummary = "深灰夹克、针织打底、长裤"
+        )
+        assertTrue(snowCue.contains("哈尔滨") && snowCue.contains("下雪") && snowCue.contains("厚外套"))
+    }
+
+    @Test
+    fun `gyro window parallax filter locks natural baseline, low-pass smooths, clamps, and scales 3 layers`() {
+        val filter = WindowGyroParallaxFilter(smoothingAlpha = 0.25f, maxTiltRad = 0.30f, deadzoneRad = 0.005f)
+
+        // 首次采样记录自然握持姿态（如竖屏倾斜 55° ≈ 0.96 rad）并保持零点，避免初始跳动
+        val init = filter.updateFromAbsoluteOrientation(rollRad = 0.02f, pitchRad = 0.96f)
+        assertEquals(0f, init.tiltX, 1e-5f)
+        assertEquals(0f, init.tiltY, 1e-5f)
+
+        // 死区内微小抖动不触发视差
+        val jitter = filter.updateFromAbsoluteOrientation(rollRad = 0.022f, pitchRad = 0.962f)
+        assertEquals(0f, jitter.tiltX, 1e-5f)
+        assertEquals(0f, jitter.tiltY, 1e-5f)
+
+        // 极端大幅倾斜必须严格限幅在 [-1, 1] 内并单调平滑逼近
+        var prevX = 0f
+        var out = WindowParallaxOffset()
+        repeat(24) {
+            out = filter.updateFromAbsoluteOrientation(rollRad = 0.02f + 1.2f, pitchRad = 0.96f - 1.2f)
+            assertTrue("低通滤波应单调向正限幅逼近", out.tiltX >= prevX)
+            assertTrue(out.tiltX in -1f..1f)
+            assertTrue(out.tiltY in -1f..1f)
+            prevX = out.tiltX
+        }
+        assertTrue("连续倾斜后应平滑收敛接近 +1", out.tiltX > 0.95f)
+        assertTrue("连续反倾后应平滑收敛接近 -1", out.tiltY < -0.95f)
+
+        // 三层建筑视差位移倍率：窗框 ±3dp、中景 ±8dp、远景 ±14dp
+        val fullRight = WindowParallaxOffset(tiltX = 1f, tiltY = -0.5f)
+        assertEquals(3f, fullRight.shiftDpX(WindowParallaxLayer.FRAME), 1e-4f)
+        assertEquals(8f, fullRight.shiftDpX(WindowParallaxLayer.MIDGROUND), 1e-4f)
+        assertEquals(14f, fullRight.shiftDpX(WindowParallaxLayer.BACKGROUND), 1e-4f)
+        assertEquals(-7f, fullRight.shiftDpY(WindowParallaxLayer.BACKGROUND), 1e-4f)
+
+        // 离场归零衰减
+        repeat(45) { out = filter.decayTowardZero(0.20f) }
+        assertEquals(0f, out.tiltX, 1e-4f)
+        assertEquals(0f, out.tiltY, 1e-4f)
+    }
+
+    @Test
+    fun `raindrop surface tension simulation runs stick-slip-merge-pause cycle with zero invalid values`() {
+        val sim = RaindropFieldSimulation()
+        assertEquals(18, RaindropFieldSimulation.TOTAL_DROPS)
+        assertEquals(7, RaindropFieldSimulation.RUNNER_COUNT)
+        assertEquals(11, RaindropFieldSimulation.STATIC_COUNT)
+        assertEquals(18 * 4, sim.dropsUniformBuffer.size)
+        assertEquals(7 * 4, sim.trailsUniformBuffer.size)
+
+        val seenPhases = mutableSetOf<Int>()
+        var sawMovingTrail = false
+
+        // 模拟 20 秒 60fps（1200 帧），验证蓄力停顿 -> 加速滑落 -> 融合微珠 -> 短暂停顿完整周期
+        repeat(1200) {
+            sim.step(1f / 60f)
+            for (i in 0 until RaindropFieldSimulation.RUNNER_COUNT) {
+                seenPhases.add(sim.dropPhase[i])
+                if (sim.dropPhase[i] == RaindropFieldSimulation.PHASE_SLIP && sim.trailAlpha[i] > 0.25f) {
+                    sawMovingTrail = true
+                }
+                assertFalse("雨珠 X 不应出现 NaN", sim.dropX[i].isNaN())
+                assertFalse("雨珠 Y 不应出现 NaN", sim.dropY[i].isNaN())
+                assertTrue("雨珠半径保持合理正值", sim.dropRadius[i] in 0.01f..0.08f)
+                assertTrue("雨珠纵向水滴拉伸比合理", sim.dropStretch[i] in 1.0f..1.65f)
+            }
+        }
+
+        assertTrue("应经历蓄力停顿 PHASE_STICK", seenPhases.contains(RaindropFieldSimulation.PHASE_STICK))
+        assertTrue("应经历加速滑落 PHASE_SLIP", seenPhases.contains(RaindropFieldSimulation.PHASE_SLIP))
+        assertTrue("应经历短暂停顿 PHASE_PAUSE", seenPhases.contains(RaindropFieldSimulation.PHASE_PAUSE))
+        assertTrue("滑落时应生成湿润折射水痕", sawMovingTrail)
+        assertTrue("滑落雨珠应至少触发 1 次融合微珠微涨事件", sim.mergeEventsCount > 0)
     }
 }

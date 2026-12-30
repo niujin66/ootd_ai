@@ -1,6 +1,9 @@
 package com.ootd.ai.ui.spatial
 
 import com.ootd.ai.data.GlbByteLruBuffer
+import com.ootd.ai.ui.TurntableCameraManipulator
+import dev.romainguy.kotlin.math.Float3
+import dev.romainguy.kotlin.math.lookAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -331,5 +334,161 @@ class FloatingGarmentEngineTest {
         assertEquals(0, ledger.activeCount)
         assertEquals(10, ledger.destroyedCount)
         assertEquals(10, destroyedLog.distinct().size)
+    }
+
+    @Test
+    fun `originRect unprojects accurately to 3D world coordinates with parabolic arcZ toward camera and inverse breathing shadow`() {
+        val vpW = 1080f
+        val vpH = 2000f
+        val topLeftCard = FloatingRectPx(left = 60f, top = 260f, right = 480f, bottom = 760f)
+        val bottomRightCard = FloatingRectPx(left = 600f, top = 1240f, right = 1020f, bottom = 1740f)
+        val visH0 = FloatingGarmentPhysics.visibleHeightAtZ(0f)
+
+        // 1. 卡片精确反投影到 z=0 平面：左上卡片 worldX < 0, worldY > 0；右下卡片 worldX > 0, worldY < 0
+        val startTL = FloatingGarmentPhysics.unprojectRectToWorld(topLeftCard, vpW, vpH)
+        val startBR = FloatingGarmentPhysics.unprojectRectToWorld(bottomRightCard, vpW, vpH)
+        assertTrue("左上卡片反投影 X 应为负值", startTL.x < -0.25f)
+        assertTrue("左上卡片反投影 Y 应为正值", startTL.y > 0.50f)
+        assertEquals(0f, startTL.z, 1e-4f)
+        assertEquals((topLeftCard.height / vpH) * visH0, startTL.scale, 1e-4f)
+        assertTrue("右下卡片反投影 X 应为正值", startBR.x > 0.25f)
+        assertTrue("右下卡片反投影 Y 应为负值", startBR.y < -0.50f)
+
+        // 2. 第 0 帧起点与卡片反投影完全像素级对齐；终点位于 targetZ=0.42、居中偏上、体量落在 58%–64%（宽衣安全限幅）
+        val launchState = FloatingGarmentState(
+            phase = FloatingGarmentPhase.LAUNCHING,
+            target = sampleTarget(1),
+            originRect = topLeftCard,
+            progress = 0f,
+            model3dReady = true
+        )
+        val pose0 = FloatingGarmentPhysics.computePose(launchState, vpW, vpH, 0f, garmentAspectRatio = 0.65f)
+        assertEquals(startTL.x, pose0.worldX, 1e-4f)
+        assertEquals(startTL.y, pose0.worldY, 1e-4f)
+        assertEquals(0f, pose0.worldZ, 1e-4f)
+        assertEquals(startTL.scale, pose0.worldScale, 1e-4f)
+        assertEquals(0f, pose0.shadowAlpha, 1e-4f)
+
+        val targetWorld = FloatingGarmentPhysics.computeFloatingTargetWorld(vpW, vpH, garmentAspectRatio = 0.65f)
+        val planeHTarget = FloatingGarmentPhysics.visibleHeightAtZ(FloatingGarmentPhysics.TARGET_WORLD_Z)
+        val planeWTarget = planeHTarget * (vpW / vpH)
+        assertEquals(0f, targetWorld.x, 1e-4f)
+        assertTrue("悬浮终点 Y 应略居中偏上避让底部按钮条", targetWorld.y > 0f)
+        assertEquals(FloatingGarmentPhysics.TARGET_WORLD_Z, targetWorld.z, 1e-4f)
+        val heightFrac = targetWorld.scale / planeHTarget
+        val widthFrac = (targetWorld.scale * 0.65f) / planeWTarget
+        assertTrue("竖屏悬浮高度应舒适落在 40%–48% 视口高度内不顶边，实际=$heightFrac", heightFrac in 0.40f..0.48f)
+        assertTrue("竖屏悬浮宽度应严格 <= 68% 视口宽度防止左右出界，实际=$widthFrac", widthFrac <= 0.68f)
+
+        val wideTarget = FloatingGarmentPhysics.computeFloatingTargetWorld(vpW, vpH, garmentAspectRatio = 1.25f)
+        val wideWidthFrac = (wideTarget.scale * 1.25f) / planeWTarget
+        assertTrue("宽廓形外套应受宽高比安全限幅防止左右裁切", wideTarget.scale < targetWorld.scale)
+        assertTrue("宽廓形外套水平占比仍应 <= 68%，实际=$wideWidthFrac", wideWidthFrac <= 0.68f)
+
+        // 3. 弹出中段（p=0.5）具备显著真 3D 迎面 Z 弧突（arcZ > 0）与向上抛物线抬升（arcY > 0）
+        val poseMid = FloatingGarmentPhysics.computePose(
+            launchState.copy(progress = 0.5f),
+            vpW,
+            vpH,
+            0f,
+            garmentAspectRatio = 0.65f
+        )
+        val eMid = FloatingGarmentPhysics.easeOutWeighted(0.5f)
+        val linearZMid = FloatingGarmentPhysics.TARGET_WORLD_Z * eMid
+        val linearYMid = startTL.y + (targetWorld.y - startTL.y) * eMid
+        assertTrue("弹出中段应有迎面 Z 弧突 (arcZ ≈ 0.22)", poseMid.worldZ > linearZMid + 0.19f)
+        assertTrue("弹出中段应有向上 3D 抛物线抬升", poseMid.worldY > linearYMid + visH0 * 0.075f)
+        assertTrue("弹出过 0.30 后底部柔影应柔和淡入", poseMid.shadowAlpha > 0.10f)
+
+        // 4. 悬浮停稳后，椭圆柔影随呼吸反向缩放与明暗微调（衣浮高 -> 影微缩变淡；衣下沉 -> 影微扩加深）
+        val floatState = launchState.copy(phase = FloatingGarmentPhase.FLOATING, progress = 1f)
+        val poseHigh = FloatingGarmentPhysics.computePose(floatState, vpW, vpH, breathTimeSec = 1.35f, garmentAspectRatio = 0.65f)
+        val poseLow = FloatingGarmentPhysics.computePose(floatState, vpW, vpH, breathTimeSec = 4.60f, garmentAspectRatio = 0.65f)
+        assertTrue("采样应覆盖一高一低呼吸相位", poseHigh.breathBobNorm > 0.25f && poseLow.breathBobNorm < -0.25f)
+        assertTrue("衣服浮高时影子应比下沉时更小", poseHigh.shadowScale < poseLow.shadowScale)
+        assertTrue("衣服浮高时影子应比下沉时更淡", poseHigh.shadowAlpha < poseLow.shadowAlpha)
+
+        // 5. 收回终点影子完全淡出且回到卡片 3D 世界坐标
+        val poseRetEnd = FloatingGarmentPhysics.computePose(
+            floatState.copy(phase = FloatingGarmentPhase.RETURNING, progress = 1f),
+            vpW,
+            vpH,
+            0f,
+            garmentAspectRatio = 0.65f
+        )
+        assertEquals(startTL.x, poseRetEnd.worldX, 1e-4f)
+        assertEquals(startTL.y, poseRetEnd.worldY, 1e-4f)
+        assertEquals(0f, poseRetEnd.worldZ, 1e-4f)
+        assertEquals(0f, poseRetEnd.shadowAlpha, 1e-4f)
+    }
+
+    @Test
+    fun `exponential drag damping smoothly follows target angles and relaxes pitch to zero with yaw inertia on release`() {
+        // 拖动阶段：仅更新目标角，display 角按 1 - exp(-dt * 12) 平滑追随，绝不生硬跳变
+        var st = FloatingDragDampingState(
+            targetYawDeg = 90f,
+            targetPitchDeg = 22f,
+            displayYawDeg = 0f,
+            displayPitchDeg = 0f,
+            isDragging = true
+        )
+        val firstStep = FloatingDragDamping.step(st, dtSecRaw = 1f / 60f)
+        assertTrue("单帧指数追随应只推进约 15%–22%，避免生硬跟手，实际=${firstStep.displayYawDeg}", firstStep.displayYawDeg in 13f..20f)
+        assertTrue(firstStep.displayPitchDeg in 3f..5f)
+
+        st = firstStep
+        var prevYaw = st.displayYawDeg
+        repeat(60) {
+            st = FloatingDragDamping.step(st, dtSecRaw = 1f / 60f)
+            assertTrue("指数阻尼追随应单调收敛不震荡", st.displayYawDeg >= prevYaw - 1e-4f)
+            prevYaw = st.displayYawDeg
+        }
+        assertEquals(90f, st.displayYawDeg, 0.25f)
+        assertEquals(22f, st.displayPitchDeg, 0.25f)
+
+        // 松手阶段：水平角带平滑惯性继续滑行并指数衰减，俯仰角按 1 - exp(-dt * 4.8) 温柔回正至 0°
+        val yawAtRelease = st.displayYawDeg
+        st = st.copy(isDragging = false, yawInertiaVelDegPerSec = 180f)
+        repeat(120) {
+            st = FloatingDragDamping.step(st, dtSecRaw = 1f / 60f)
+        }
+        assertTrue("松手后水平角应沿惯性方向继续平滑滑行一段", st.displayYawDeg > yawAtRelease + 30f)
+        assertTrue("2 秒后水平惯性速度应自然衰减殆尽", kotlin.math.abs(st.yawInertiaVelDegPerSec) < 1.0f)
+        assertEquals("松手后俯仰角应温柔回正至 0°", 0f, st.displayPitchDeg, 0.35f)
+    }
+
+    @Test
+    fun `turntable manipulator honors floatingCameraOverride and invokes onBeforeRenderFloatingFrame even when interactionLocked`() {
+        val manipulator = TurntableCameraManipulator()
+        val floatingCam = lookAt(
+            eye = Float3(0f, 0f, FloatingGarmentPhysics.FLOATING_CAMERA_Z),
+            target = Float3(0f, 0f, 0f),
+            up = Float3(0f, 1f, 0f)
+        )
+        val turntableCam = manipulator.getTransform()
+        assertFalse("默认人台相机与悬浮 z=5.2 相机矩阵必须区分", turntableCam == floatingCam)
+
+        manipulator.interactionLocked = true
+        manipulator.floatingAnimationActive = true
+        manipulator.floatingCameraOverride = floatingCam
+        assertEquals(
+            "SceneView onBeforeRender 调用 getTransform() 时必须返回悬浮平视相机而非被 3.16m 人台相机覆盖",
+            floatingCam,
+            manipulator.getTransform()
+        )
+
+        var beforeRenderCalls = 0
+        var lastDt = 0f
+        manipulator.onBeforeRenderFloatingFrame = { dt ->
+            beforeRenderCalls++
+            lastDt = dt
+        }
+        manipulator.update(1f / 60f)
+        assertEquals("即使 interactionLocked=true，悬浮渲染前回调也必须在 renderFrame 前执行", 1, beforeRenderCalls)
+        assertEquals(1f / 60f, lastDt, 1e-5f)
+
+        manipulator.floatingCameraOverride = null
+        manipulator.floatingAnimationActive = false
+        assertEquals("退出悬浮态后应立即恢复人台相机矩阵", turntableCam, manipulator.getTransform())
     }
 }

@@ -317,8 +317,19 @@ private fun OotdAppContent(
                 else remoteRepo.restoreLast()
             }.getOrNull()
             val effectivePid = targetPersonId ?: restored?.catalog?.personId ?: selectedPersonId
-            val base = restored?.toActiveAssets()
-                ?: if (effectivePid == "person-001") runCatching { localRepo.loadActiveAssets() }.getOrNull() else null
+            val localFallback = if (effectivePid == "person-001") {
+                runCatching { localRepo.loadActiveAssets() }.getOrNull()
+            } else null
+            val restoredAssets = restored?.toActiveAssets()
+            val base = when {
+                restoredAssets == null -> localFallback
+                localFallback != null &&
+                    restoredAssets.personId == localFallback.personId &&
+                    (restoredAssets.catalogVersion.contains("fixture", ignoreCase = true) ||
+                        (localFallback.catalogVersion.contains("ecommerce", ignoreCase = true) &&
+                            restoredAssets.garments.size < localFallback.garments.size)) -> localFallback
+                else -> restoredAssets
+            }
             if (base != null) {
                 selectedPersonId = base.personId.ifBlank { effectivePid }
                 activeAssets = customStore.mergeInto(base)

@@ -1,11 +1,5 @@
 package com.ootd.ai.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -52,7 +46,6 @@ import androidx.compose.ui.unit.sp
 import com.ootd.ai.R
 import com.ootd.ai.ui.GarmentVisualMeta
 import com.ootd.ai.ui.StudioLightPreset
-import com.ootd.ai.ui.spatial.GoOutWeatherEngine
 import com.ootd.ai.ui.spatial.WeatherMood
 import com.ootd.ai.ui.theme.LocalOotdDarkTheme
 import com.ootd.ai.ui.theme.LocalOotdHighContrast
@@ -100,6 +93,8 @@ fun NordicGalleryStageBackdrop(
     pleatRetractProgress: Float = 0f,
     weatherMood: WeatherMood = WeatherMood.SUNNY,
     weatherTimelineProgress: Float = 0.25f,
+    windowParallaxState: WindowParallaxState? = null,
+    animateOutdoorWeather: Boolean = true,
     cameraPitchNormalized: Float = 0f,
     cameraZoom: Float = 1f,
     highContrast: Boolean = LocalOotdHighContrast.current,
@@ -118,25 +113,14 @@ fun NordicGalleryStageBackdrop(
     val zoom = cameraZoom.coerceIn(0.65f, 1.65f)
     val zoomScale = 1f + (zoom - 1f) * 0.20f
 
-    // 仅在「出门」态开窗且非高对比时运行极轻缓的自然光影/远景雨痕相位（低功耗、零密集粒子）
-    val ambientPhase = if (!highContrast && retract > 0.02f) {
-        val infinite = rememberInfiniteTransition(label = "goOutAmbientMotion")
-        val p = infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "goOutPhase"
-        )
-        p.value
-    } else {
-        0f
-    }
+    // 共享单份 600ms 切天气交叉溶变 + 60fps 零重组气象时钟（仅出门开窗、前台可见且非盲人高对比时运转）
+    val weatherAtmosphere = rememberOutdoorWeatherAtmosphereState(
+        weatherMood = weatherMood,
+        retractProgress = retract,
+        animateClock = !highContrast && animateOutdoorWeather
+    )
 
     val mistBlue = OotdMistBlue
-    val paleSky = OotdPaleSkyBlue
     val oakLight = OotdOakLight
     val oakMid = OotdOakMid
     val oakDeep = OotdOakDeep
@@ -156,12 +140,11 @@ fun NordicGalleryStageBackdrop(
             }
 
             isDarkStage -> {
-                // 暗夜 / OBSIDIAN 影棚模式：宏阔深曜石展厅 + 可视差/可折叠暗调折页屏风 + 透视地平延伸线
+                // 暗夜 / OBSIDIAN 影棚底墙与透视大理石地面
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
                     val wallShiftX = -parallax * w * 0.085f
-                    val pleatShiftX = -parallax * w * 0.115f
                     val horizonY = h * (0.658f + pitch * 0.042f)
 
                     drawRect(
@@ -169,50 +152,6 @@ fun NordicGalleryStageBackdrop(
                             colors = listOf(OotdStudioColors.ObsidianTop, OotdStudioColors.ObsidianBottom)
                         )
                     )
-
-                    // 落地窗夜空微光（仅在 pleatRetractProgress > 0 时露出）
-                    if (retract > 0.01f) {
-                        val winLeft = (w * 0.56f + wallShiftX).coerceIn(w * 0.42f, w * 0.96f)
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF15253A),
-                                    Color(0xFF1E324B),
-                                    Color(0xFF283A52)
-                                ),
-                                startY = 0f,
-                                endY = horizonY
-                            ),
-                            topLeft = Offset(winLeft, 0f),
-                            size = Size((w - winLeft).coerceAtLeast(0f), horizonY)
-                        )
-                    }
-
-                    // 右侧暗调手风琴折页屏风（支持 pleatRetractProgress 向右收拢）
-                    val expandedLeft = w * 0.55f + pleatShiftX
-                    val retractedLeft = w * 0.93f
-                    val screenLeft = expandedLeft + (retractedLeft - expandedLeft) * retract
-                    val screenWidth = (w * 1.12f - screenLeft).coerceAtLeast(12.dp.toPx())
-                    val flutes = 11
-                    val fluteW = screenWidth / flutes
-                    for (i in 0 until flutes) {
-                        val x0 = screenLeft + i * fluteW
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFF2C313B),
-                                    Color(0xFF1A1D25),
-                                    Color(0xFF323743)
-                                ),
-                                startX = x0,
-                                endX = x0 + fluteW
-                            ),
-                            topLeft = Offset(x0, 0f),
-                            size = Size(fluteW + 0.6f, horizonY)
-                        )
-                    }
-
-                    // 暗调大理石地面 + 随 roomParallaxOffset 同步偏移的透视地砖线
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color(0xFF1E222B), Color(0xFF101217)),
@@ -238,6 +177,62 @@ fun NordicGalleryStageBackdrop(
                         )
                     }
                 }
+
+                // 暗调影棚同样支持「出门」三层景深落地窗与 5 档天气（位于暗调折页屏风之后）
+                if (retract > 0.01f) {
+                    OutdoorWeatherWindowStage(
+                        atmosphere = weatherAtmosphere,
+                        timelineProgress = timelineP,
+                        retractProgress = retract,
+                        roomParallaxOffset = parallax,
+                        cameraPitchNormalized = pitch,
+                        parallaxState = windowParallaxState,
+                        isDarkStage = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // 右侧暗调手风琴折页屏风（可向右边缘平滑收拢露出落地窗）
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val pleatShiftX = -parallax * w * 0.115f
+                    val horizonY = h * (0.658f + pitch * 0.042f)
+                    val expandedLeft = w * 0.55f + pleatShiftX
+                    val retractedLeft = w * 0.94f
+                    val screenLeft = expandedLeft + (retractedLeft - expandedLeft) * retract
+                    val screenWidth = (w * 1.12f - screenLeft).coerceAtLeast(12.dp.toPx())
+                    val flutes = 11
+                    val fluteW = screenWidth / flutes
+                    for (i in 0 until flutes) {
+                        val x0 = screenLeft + i * fluteW
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF2C313B),
+                                    Color(0xFF1A1D25),
+                                    Color(0xFF323743)
+                                ),
+                                startX = x0,
+                                endX = x0 + fluteW
+                            ),
+                            topLeft = Offset(x0, 0f),
+                            size = Size(fluteW + 0.6f, horizonY)
+                        )
+                    }
+                }
+
+                if (retract > 0.01f) {
+                    OutdoorWeatherIndoorAtmosphere(
+                        atmosphere = weatherAtmosphere,
+                        timelineProgress = timelineP,
+                        retractProgress = retract,
+                        roomParallaxOffset = parallax,
+                        cameraPitchNormalized = pitch,
+                        isDarkStage = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             else -> {
@@ -261,262 +256,36 @@ fun NordicGalleryStageBackdrop(
                         }
                 )
 
-                // 中层：右侧建筑落地窗（供第 4 步出门模式露出）+ 动态 3D 受光淡黄手风琴折页屏风
+                // 中层后置：「出门」三层景深建筑落地窗（5 档 60fps 天气演示 + API 33+ AGSL 液态玻璃雨珠 + 陀螺仪视差），
+                // 严密裁切在玻璃窗框内且位于淡黄折页屏风之后，拉开屏风时真实展露窗景
+                if (retract > 0.01f) {
+                    OutdoorWeatherWindowStage(
+                        atmosphere = weatherAtmosphere,
+                        timelineProgress = timelineP,
+                        retractProgress = retract,
+                        roomParallaxOffset = parallax,
+                        cameraPitchNormalized = pitch,
+                        parallaxState = windowParallaxState,
+                        isDarkStage = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // 中层前置：右侧纵向起伏的「淡黄手风琴折页屏风」（独立 1.35× 视差 + 可向右边缘平滑折叠）
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
-                    val wallShiftX = -parallax * w * 0.085f
                     val pleatShiftX = -parallax * w * 0.115f
-                    // 与 bg_nordic_gallery_stage.jpg 墙地接缝透视精确同步
                     val horizonY = h * (0.658f + pitch * 0.042f)
                     val isBokeh = variant == NordicStageVariant.RACK_BOKEH
 
-                    // 1. 「出门」极简落地玻璃窗与四档高定建筑气象景深（折页收拢时露出，严禁卡通贴图/密集雨滴）
-                    if (retract > 0.01f) {
-                        val winLeft = (w * 0.54f + wallShiftX).coerceIn(w * 0.42f, w * 0.94f)
-                        val winW = (w - winLeft).coerceAtLeast(0f)
-                        val winAlpha = (retract * 1.20f).coerceIn(0f, 1f)
-                        val sunAngleDeg = GoOutWeatherEngine.sunBeamAngleDeg(timelineP)
-                        val swayPx = sin(ambientPhase * 2.0 * PI).toFloat() * 6.dp.toPx()
-
-                        when (weatherMood) {
-                            WeatherMood.SUNNY -> {
-                                // 5200K 晴日通透浅粉蓝至暖白晨光天景（随时间轴晨->午->暮微调暖度）
-                                val eveningWarmth = ((timelineP - 0.65f) / 0.35f).coerceIn(0f, 1f)
-                                val topSky = Color(
-                                    red = 0.82f + eveningWarmth * 0.14f,
-                                    green = 0.92f - eveningWarmth * 0.06f,
-                                    blue = 0.99f - eveningWarmth * 0.16f,
-                                    alpha = 0.92f * winAlpha
-                                )
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to topSky,
-                                        0.56f to Color(0xFFF6FBFF).copy(alpha = 0.94f * winAlpha),
-                                        1.00f to Color(0xFFFFFBF1).copy(alpha = 0.96f * winAlpha),
-                                        startY = 0f,
-                                        endY = horizonY
-                                    ),
-                                    topLeft = Offset(winLeft, 0f),
-                                    size = Size(winW, horizonY)
-                                )
-                            }
-
-                            WeatherMood.RAINY -> {
-                                // 6600K 清冷柔和漫射天光 + 远景玻璃克制雾化水汽
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to Color(0xFFBAC8D8).copy(alpha = 0.94f * winAlpha),
-                                        0.52f to Color(0xFFD5DFE9).copy(alpha = 0.92f * winAlpha),
-                                        1.00f to Color(0xFFE7EDF2).copy(alpha = 0.94f * winAlpha),
-                                        startY = 0f,
-                                        endY = horizonY
-                                    ),
-                                    topLeft = Offset(winLeft, 0f),
-                                    size = Size(winW, horizonY)
-                                )
-                                // 克制远景玻璃轻雾化水汽层
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.14f * winAlpha),
-                                            Color(0xFFE3ECF5).copy(alpha = 0.28f * winAlpha)
-                                        ),
-                                        startY = 0f,
-                                        endY = horizonY
-                                    ),
-                                    topLeft = Offset(winLeft, 0f),
-                                    size = Size(winW, horizonY)
-                                )
-                                // 仅 6 条极克制、缓慢滑落的远景玻璃反光雨痕（绝无密集下落雨滴粒子）
-                                val streakFracs = listOf(0.14f, 0.31f, 0.47f, 0.64f, 0.78f, 0.90f)
-                                streakFracs.forEachIndexed { idx, xFrac ->
-                                    val sx = winLeft + winW * xFrac
-                                    val travel = ((ambientPhase + idx * 0.17f) % 1f)
-                                    val sy = travel * (horizonY * 0.88f)
-                                    val streakLen = (26.dp + (idx % 3 * 10).dp).toPx()
-                                    drawLine(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color.White.copy(alpha = 0.34f * winAlpha),
-                                                Color(0xFFEAF4FF).copy(alpha = 0.50f * winAlpha)
-                                            ),
-                                            startY = sy,
-                                            endY = (sy + streakLen).coerceAtMost(horizonY)
-                                        ),
-                                        start = Offset(sx, sy),
-                                        end = Offset(sx, (sy + streakLen).coerceAtMost(horizonY)),
-                                        strokeWidth = 1.2.dp.toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-                            }
-
-                            WeatherMood.COLD_WIND -> {
-                                // 7000K 寒风多云高海拔冷蓝天幕 + 右侧极细淡暖轮廓边光
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to Color(0xFFB3C7DC).copy(alpha = 0.95f * winAlpha),
-                                        0.55f to Color(0xFFDCE7F2).copy(alpha = 0.92f * winAlpha),
-                                        1.00f to Color(0xFFEDF2F7).copy(alpha = 0.94f * winAlpha),
-                                        startY = 0f,
-                                        endY = horizonY
-                                    ),
-                                    topLeft = Offset(winLeft, 0f),
-                                    size = Size(winW, horizonY)
-                                )
-                                // 右侧极克制淡暖廓形边光，与 Filament 寒风右侧暖轮廓补光呼应
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color(0xFFFFE5C2).copy(alpha = 0.24f * winAlpha)
-                                        ),
-                                        startX = w - winW * 0.45f,
-                                        endX = w
-                                    ),
-                                    topLeft = Offset(w - winW * 0.45f, 0f),
-                                    size = Size(winW * 0.45f, horizonY)
-                                )
-                            }
-
-                            WeatherMood.NIGHT -> {
-                                // 夜间深靛蓝远景天幕 + 极克制虚化城市微光斑 Bokeh（仅在远景落地玻璃后）
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to Color(0xFF10192D).copy(alpha = 0.96f * winAlpha),
-                                        0.58f to Color(0xFF1B2B49).copy(alpha = 0.94f * winAlpha),
-                                        1.00f to Color(0xFF283A5C).copy(alpha = 0.92f * winAlpha),
-                                        startY = 0f,
-                                        endY = horizonY
-                                    ),
-                                    topLeft = Offset(winLeft, 0f),
-                                    size = Size(winW, horizonY)
-                                )
-                                // 柔和虚化城市微光斑 Bokeh（暖香槟与雾蓝交替）
-                                val bokehSpecs = listOf(
-                                    Triple(0.22f, 0.66f, 22f),
-                                    Triple(0.46f, 0.54f, 16f),
-                                    Triple(0.68f, 0.72f, 28f),
-                                    Triple(0.82f, 0.48f, 14f),
-                                    Triple(0.36f, 0.80f, 18f),
-                                    Triple(0.58f, 0.62f, 12f)
-                                )
-                                bokehSpecs.forEachIndexed { idx, (bx, by, radDp) ->
-                                    val cx = winLeft + winW * bx
-                                    val cy = horizonY * by
-                                    val rPx = radDp.dp.toPx()
-                                    val pulse = 0.82f + 0.18f * sin((ambientPhase + idx * 0.21f) * 2.0 * PI).toFloat()
-                                    val bokehCol = if (idx % 2 == 0) Color(0xFFFFD699) else Color(0xFF9ACCF2)
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                bokehCol.copy(alpha = 0.34f * pulse * winAlpha),
-                                                bokehCol.copy(alpha = 0.10f * pulse * winAlpha),
-                                                Color.Transparent
-                                            ),
-                                            center = Offset(cx, cy),
-                                            radius = rPx
-                                        ),
-                                        radius = rPx,
-                                        center = Offset(cx, cy)
-                                    )
-                                }
-                            }
-                        }
-
-                        // 极简建筑落地玻璃窗框与细横棂
-                        val frameColor = if (weatherMood == WeatherMood.NIGHT) {
-                            Color(0xFF3E4859).copy(alpha = 0.90f * winAlpha)
-                        } else {
-                            Color(0xFFE7E4DC).copy(alpha = 0.94f * winAlpha)
-                        }
-                        drawRect(
-                            color = frameColor,
-                            topLeft = Offset(winLeft, 0f),
-                            size = Size(4.dp.toPx(), horizonY)
-                        )
-                        drawLine(
-                            color = frameColor,
-                            start = Offset(winLeft, horizonY * 0.46f),
-                            end = Offset(w, horizonY * 0.46f),
-                            strokeWidth = 2.5.dp.toPx()
-                        )
-
-                        // 全房建筑光影氛围层（投射到白大理石墙地上的窗格日光、树影或夜间 3600K 暖廊光晕）
-                        when (weatherMood) {
-                            WeatherMood.SUNNY -> {
-                                // 左上 35° 斜切暖白日光 + 随时间轴偏转的柔和窗格与微晃树影
-                                val slantShift = ((sunAngleDeg - 35f) / 18f) * w * 0.14f
-                                val beamPath = Path().apply {
-                                    moveTo(0f, h * 0.05f)
-                                    lineTo(w * 0.46f + slantShift, 0f)
-                                    lineTo(w * 0.92f + slantShift, h * 0.78f)
-                                    lineTo(w * 0.14f + slantShift * 0.4f, h * 0.90f)
-                                    close()
-                                }
-                                drawPath(
-                                    path = beamPath,
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color(0xFFFFFBF0).copy(alpha = 0.30f * winAlpha),
-                                            Color(0xFFFFF7E3).copy(alpha = 0.14f * winAlpha),
-                                            Color.Transparent
-                                        ),
-                                        start = Offset(0f, h * 0.06f),
-                                        end = Offset(w * 0.85f, h * 0.84f)
-                                    )
-                                )
-                                // 柔和微晃的斜向窗格横影与斑驳树影（高定建筑光影，绝不杂乱）
-                                for (barIdx in 0..2) {
-                                    val yStart = h * (0.14f + barIdx * 0.19f) + swayPx * (0.5f + barIdx * 0.2f)
-                                    drawLine(
-                                        color = Color(0xFFB5A68E).copy(alpha = 0.09f * winAlpha),
-                                        start = Offset(0f, yStart),
-                                        end = Offset(w * 0.68f + slantShift, yStart + h * 0.22f),
-                                        strokeWidth = (14.dp + (barIdx * 4).dp).toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-                            }
-
-                            WeatherMood.RAINY -> {
-                                // 清冷 6600K 柔和漫射室内降温薄纱
-                                drawRect(Color(0xFFDDE7F2).copy(alpha = 0.26f * winAlpha))
-                            }
-
-                            WeatherMood.COLD_WIND -> {
-                                // 7000K 寒风冷冽天光微纱
-                                drawRect(Color(0xFFD7E5F4).copy(alpha = 0.22f * winAlpha))
-                            }
-
-                            WeatherMood.NIGHT -> {
-                                // 夜间室内整体暗化 + 3600K 暖廊顶光落于白大理石地面
-                                drawRect(Color(0xFF121A2B).copy(alpha = 0.56f * winAlpha))
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            Color(0xFFFFD8A3).copy(alpha = 0.28f * winAlpha),
-                                            Color(0xFFFFC884).copy(alpha = 0.10f * winAlpha),
-                                            Color.Transparent
-                                        ),
-                                        center = Offset(w * 0.46f, h * 0.18f),
-                                        radius = maxOf(w, h) * 0.72f
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    // 2. 右侧纵向起伏的「淡黄手风琴折页屏风」（独立 1.35× 视差 + 可向右边缘平滑折叠）
                     val expandedLeft = w * 0.545f + pleatShiftX
-                    val retractedLeft = w * 0.935f
+                    val retractedLeft = w * 0.945f
                     val screenLeft = expandedLeft + (retractedLeft - expandedLeft) * retract
                     val screenRight = w * 1.12f
                     val screenWidth = (screenRight - screenLeft).coerceAtLeast(18.dp.toPx())
 
-                    // 屏风左侧投向卡拉拉白大理石墙面的柔和自然阴影
+                    // 屏风左侧投向卡拉拉白大理石墙面 / 落地玻璃的柔和自然阴影
                     val wallShadowW = (if (isBokeh) 24.dp else 15.dp).toPx()
                     drawRect(
                         brush = Brush.horizontalGradient(
@@ -583,10 +352,23 @@ fun NordicGalleryStageBackdrop(
                         strokeWidth = 1.dp.toPx()
                     )
 
-                    // 3. 雾面冷灰预设叠加克制冷调画廊薄纱
+                    // 雾面冷灰预设叠加克制冷调画廊薄纱
                     if (lightPreset == StudioLightPreset.MIST) {
                         drawRect(Color(0xFFEAF0F6).copy(alpha = 0.42f))
                     }
+                }
+
+                // 室内五档建筑光影联动（位于折页屏风之前，让整间画廊与收折屏风同步沐浴在丁达尔光柱/树影/雨雾/雪反光/夜灯中）
+                if (retract > 0.01f) {
+                    OutdoorWeatherIndoorAtmosphere(
+                        atmosphere = weatherAtmosphere,
+                        timelineProgress = timelineP,
+                        retractProgress = retract,
+                        roomParallaxOffset = parallax,
+                        cameraPitchNormalized = pitch,
+                        isDarkStage = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }
@@ -597,13 +379,14 @@ fun NordicGalleryStageBackdrop(
                 val w = size.width
                 val h = size.height
 
-                // 左上斜向电影级暖白窗光衰减（与 Filament mainLightNode 光向严格统一）
-                if (!isDarkStage) {
+                // 左上斜向电影级暖白窗光衰减（夜晚出门态自动淡出以免冲淡 3600K 暖廊夜光）
+                val indoorWarmBeamScale = (1f - weatherAtmosphere.weightOf(WeatherMood.NIGHT) * retract).coerceIn(0f, 1f)
+                if (!isDarkStage && indoorWarmBeamScale > 0.02f) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFFFFEF9).copy(alpha = 0.32f + retract * 0.08f),
-                                Color(0xFFFFFBF0).copy(alpha = 0.10f),
+                                Color(0xFFFFFEF9).copy(alpha = (0.32f + retract * 0.06f) * indoorWarmBeamScale),
+                                Color(0xFFFFFBF0).copy(alpha = 0.10f * indoorWarmBeamScale),
                                 Color.Transparent
                             ),
                             center = Offset(w * (0.12f - parallax * 0.04f), h * 0.08f),
@@ -622,8 +405,8 @@ fun NordicGalleryStageBackdrop(
                         path = sunBeam,
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFFFFFDF7).copy(alpha = 0.14f),
-                                Color(0xFFFFFDF7).copy(alpha = 0.04f),
+                                Color(0xFFFFFDF7).copy(alpha = 0.14f * indoorWarmBeamScale),
+                                Color(0xFFFFFDF7).copy(alpha = 0.04f * indoorWarmBeamScale),
                                 Color.Transparent
                             ),
                             start = Offset(0f, h * 0.08f),
