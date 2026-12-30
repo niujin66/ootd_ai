@@ -1115,7 +1115,7 @@ document.getElementById("closeUploadX")!.addEventListener("click", () => void cl
 document.getElementById("uploadJumpScanTabBtn")!.addEventListener("click", () => {
   void closeTopLayer(uploadDialog);
   switchSidebarTab("merchant");
-  document.getElementById("merchantScanCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  merchantWorkbench.switchSubtab("scan");
 });
 
 document.querySelectorAll<HTMLButtonElement>("[data-upload-tab]").forEach((btn) => {
@@ -1384,6 +1384,10 @@ const merchantWorkbench = createMerchantWorkbenchController({
     kpiDraftOffline: document.getElementById("kpiDraftOffline")!,
     kpiTryons: document.getElementById("kpiTryons")!,
     kpiPendingJobs: document.getElementById("kpiPendingJobs")!,
+    subtabBtns: document.querySelectorAll<HTMLButtonElement>("[data-merchant-subtab]"),
+    productsCard: document.getElementById("merchantProductsCard")!,
+    scanCard: document.getElementById("merchantScanCard")!,
+    quickNewBtn: document.getElementById("merchantQuickNewBtn") as HTMLButtonElement,
     formCard: document.getElementById("merchantFormCard")!,
     formTitle: document.getElementById("merchantFormTitle")!,
     productIdInput: document.getElementById("merchantProductIdInput") as HTMLInputElement,
@@ -1394,6 +1398,7 @@ const merchantWorkbench = createMerchantWorkbenchController({
     careTipInput: document.getElementById("merchantCareTipInput") as HTMLInputElement,
     styleTipInput: document.getElementById("merchantStyleTipInput") as HTMLInputElement,
     sizePresetBtns: document.querySelectorAll<HTMLButtonElement>("[data-size-preset]"),
+    sizeTableWrap: document.getElementById("merchantSizeTableWrap")!,
     sizeChartInput: document.getElementById("merchantSizeChartInput") as HTMLTextAreaElement,
     formError: document.getElementById("merchantFormErr")!,
     saveDraftBtn: document.getElementById("merchantSaveDraftBtn") as HTMLButtonElement,
