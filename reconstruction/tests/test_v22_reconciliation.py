@@ -299,6 +299,49 @@ class TestV22Reconciliation(unittest.TestCase):
         self.assertEqual({r["inner"] for r in sample}, {"top-001", "top-002", "top-003"})
         self.assertEqual({r["outer"] for r in sample}, {"outer-001", "outer-002"})
 
+    def test_normal_audit_sampler_with_synthetic_fixture(self):
+        """Runs in clean CI without outputs/: verifies forced IDs & strata coverage."""
+        presets = ("preset-s", "preset-m", "preset-l")
+        inners = ("top-001", "top-002", "top-003")
+        outers = ("outer-001", "outer-002")
+        sizes = ("S", "M", "L", "XL")
+        rows = []
+        idx = 1
+        for p in presets:
+            for inn in inners:
+                for outg in outers:
+                    for isz in sizes:
+                        for osz in sizes:
+                            cid = f"M{idx:03d}"
+                            idx += 1
+                            is_normal = (cid in FORCED_NORMAL_IDS) or (idx % 3 == 0)
+                            rows.append({
+                                "case_id": cid,
+                                "preset": p,
+                                "inner": inn,
+                                "inner_size": isz,
+                                "outer": outg,
+                                "outer_size": osz,
+                                "layer_conflict_level": "none" if is_normal else "warning",
+                                "geom": {
+                                    "ext_inner_outside_outer_rate": 0.01 + (idx % 7) * 0.002,
+                                    "ext_outer_vs_inner_clip_rate": 0.005,
+                                    "outer_vs_body_clip_rate": 0.001,
+                                },
+                            })
+        with tempfile.TemporaryDirectory(prefix="ootd_sampler_fix_") as tmp:
+            fpath = Path(tmp) / "results.jsonl"
+            fpath.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+            sample, total = select_normal_audit_sample(fpath, sample_size=12)
+            self.assertGreaterEqual(total, 12)
+            self.assertEqual(len(sample), 12)
+            ids = {r["case_id"] for r in sample}
+            for fid in FORCED_NORMAL_IDS:
+                self.assertIn(fid, ids)
+            self.assertEqual({r["preset"] for r in sample}, set(presets))
+            self.assertEqual({r["inner"] for r in sample}, set(inners))
+            self.assertEqual({r["outer"] for r in sample}, set(outers))
+
     def test_http_mode_requires_explicit_server_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.run(
