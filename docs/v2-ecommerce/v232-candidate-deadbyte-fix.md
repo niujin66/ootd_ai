@@ -67,8 +67,17 @@
 
 | 文件 | 变化 | 几何影响 |
 |---|---|---|
-| `bottom-003.glb` | 剥死字节 | 顶点/面/属性/包围盒完全不变 |
-| `top-003.glb` | 腰段外扩 16 mm | 腰段及以下位移 ≤16 mm，`y>1.18` 不变，贴图字节不变 |
-| `outer-002.glb` | 腰段外扩 8 mm | 腰段及以下位移 ≤8 mm，`y>1.20` 不变，贴图字节不变 |
+| `bottom-003.glb` | 剥死字节（**保留**） | 顶点/面/属性/包围盒完全不变 |
+| `top-003.glb` | 曾做腰段外扩 16 mm（**2026-12-28 已回退**） | 恢复为 `5127a007...` 外扩前稳定版 |
+| `outer-002.glb` | 曾做腰段外扩 8 mm（**2026-12-28 已回退**） | 恢复为 `392d2e63...` 外扩前稳定版 |
 
-manifest 保留 `candidate_sha256_before_deadbyte_strip` / `candidate_sha256_before_layering`，便于回溯。
+## 九、2026-12-28 主线回归修复说明
+
+> PR #84（`bdbf156`）合入 `main @ bbf76b2` 后触发 GitHub Actions Run #81 `Server Unit Tests & AI Eval Smoke` 失败（Case 07 `preset-m top-002 M + outer-002 M` 的 `ext_inner_outside_outer_rate` 升至 `3.15% > 2.5%`，判定由 `none` 退化为 `warning`）。同时 20 组联合实验证实 `top-003` 永久外扩 `16 mm` 使 `top-003 + outer-001` 48 组叠穿中有 11 组由 `warning` 恶化为 `incompatible`，且 `edit_glb_positions.py` 未按 `|x|` 排除袖口区域导致同步膨胀 `16 mm`。
+>
+> **当前默认候选状态**：
+> - **保留** `bottom-003.glb` 死字节清理成果（`979d3e534ab39b31d31fe59e2dcee5e3c08e8b7092d1d3b8b5713c529aeffa11`，`-1,415,484 B`，`unused_bv=0`）；
+> - **保留** `reconstruction/edit_glb_positions.py` 工具与以上历史实验记录供后续参考；
+> - **已停止将 `top-003.glb`（`d7ba87f4...`）与 `outer-002.glb`（`0b93259b...`）腰段永久外扩作为默认候选**，已精确回退为 `5127a00726a964e3d025a6647ac0a1fa0af0578376742730c934af3931712e90` 与 `392d2e6374d1aca3f805da90b045edfba2c6c434dcf6eb32240d05f767904290`。
+
+manifest 保留 `candidate_sha256_before_deadbyte_strip` / `candidate_sha256_before_layering` / `reverted_layering_sha256`，便于完整回溯。

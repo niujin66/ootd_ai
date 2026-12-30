@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #H（轻奢真丝）",
+  "simulation_basis": "轻奢真丝：客单高（600–1200）、上新慢、退货率低但单件损失大（6%–12%）",
+  "channel": "天猫轻奢",
+  "category": "真丝衬衫 / 连衣裙",
+  "avg_price_cny": 899,
+  "monthly_new_skus": 2,
+  "new_sku_cost": {
+    "hours": 8.0,
+    "cny": 1500,
+    "note": "专业摄影+模特+后期，周期一周"
+  },
+  "return_rate_pct": 9,
+  "return_reasons": [
+    "色差",
+    "面料手感不符",
+    "尺码不合身"
+  ],
+  "demo_feedback": {
+    "praise": "能提前看垂坠感会更敢下单",
+    "blocker": "光泽和质感完全做不出来就不如不拍"
+  },
+  "pricing_tier": "B",
+  "pricing_note": "单件 10 元以内可接受，退货一单就回本",
+  "metrics_interest": [
+    "客单价",
+    "退货损失"
+  ],
+  "willing_to_pilot": false,
+  "verbatim": "我们一单退货的物流和折旧，够付你们一年。"
+}

@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #C（大码女装）",
+  "simulation_basis": "大码女装：尺码焦虑最重、退货率常高于均值（25%–40%）、客单 120–220",
+  "channel": "淘宝大码女装",
+  "category": "大码连衣裙 / 阔腿裤",
+  "avg_price_cny": 169,
+  "monthly_new_skus": 8,
+  "new_sku_cost": {
+    "hours": 3.5,
+    "cny": 320,
+    "note": "大码模特难找，拍摄周期长"
+  },
+  "return_rate_pct": 32,
+  "return_reasons": [
+    "尺码不合身",
+    "版型显胖",
+    "面料厚薄不符"
+  ],
+  "demo_feedback": {
+    "praise": "能看到 160 斤穿上的效果会很有说服力",
+    "blocker": "体型不真实的话，退货更多"
+  },
+  "pricing_tier": "C",
+  "pricing_note": "按件 3 元左右，量大再谈",
+  "metrics_interest": [
+    "退货率",
+    "客服咨询量"
+  ],
+  "willing_to_pilot": true,
+  "verbatim": "大码买家最怕穿上显胖，图片根本看不出来。"
+}

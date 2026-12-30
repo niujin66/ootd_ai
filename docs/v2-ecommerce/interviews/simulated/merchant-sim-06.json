@@ -1,0 +1,34 @@
+{
+  "simulated": true,
+  "date": "2026-12-29",
+  "consent": "simulated_no_consent_needed",
+  "shop_code": "模拟店 #F（JK / 汉服）",
+  "simulation_basis": "小众制服/汉服：客单高（300–600）、版型要求严、退货率 15%–25% 且多为版型争议",
+  "channel": "淘宝小众设计",
+  "category": "JK 制服 / 改良汉服",
+  "avg_price_cny": 459,
+  "monthly_new_skus": 3,
+  "new_sku_cost": {
+    "hours": 6.0,
+    "cny": 900,
+    "note": "外景+细节特写，一套图成本最高"
+  },
+  "return_rate_pct": 18,
+  "return_reasons": [
+    "版型与预期不符",
+    "尺码不合身",
+    "细节做工"
+  ],
+  "demo_feedback": {
+    "praise": "能看裙长和腰线的相对位置",
+    "blocker": "形制细节经不起放大看"
+  },
+  "pricing_tier": "A",
+  "pricing_note": "单件 10 元以上也能接受，一年只上几次新",
+  "metrics_interest": [
+    "收藏量",
+    "转化率"
+  ],
+  "willing_to_pilot": false,
+  "verbatim": "我们卖的是形制，图不精细客户一眼就看出来。"
+}
