@@ -17,6 +17,7 @@ import numpy as np
 from .collision import (
     CollisionMetrics,
     _NearestNeighborIndex,
+    _smooth_displacement_field,
     detect_and_resolve_collisions,
     extract_exterior_surface,
     measure_layered_interference,
@@ -37,7 +38,7 @@ from .smoothing import (
     pack_seam_index,
 )
 
-ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.2"
+ADAPTATION_ALGO_VERSION = "garment-adapt-v2.3.3"
 METRIC_VERSION = "metric-v2.2"
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = b"JSON"
@@ -437,6 +438,7 @@ def adapt_garment_glb(
             iters_run = 0
         else:
             # Stage-1 collision resolution (cap displacement on physically incompatible fits — never inflate wildly)
+            is_bottom_slot = (slot or "").strip().lower() == "bottom"
             total_cap = 0.016 if (plan.fit_category == "incompatible" or layer_physically_incompatible) else 0.024
             resolved, col_before, col_after_initial, iters_run = detect_and_resolve_collisions(
                 deformed,
@@ -451,22 +453,27 @@ def adapt_garment_glb(
                 inner_ext_pts=None if layer_physically_incompatible else inner_ext_pts,
                 inner_ext_nrm=None if layer_physically_incompatible else inner_ext_nrm,
                 inner_tree=None if layer_physically_incompatible else inner_tree,
+                faces=faces_all if is_bottom_slot else None,
+                use_leg_axes=is_bottom_slot,
+                seam_index=seam_index if (is_bottom_slot and mode == "E") else None,
             )
             if mode == "E" and seam_index is not None:
                 resolved = enforce_seam_continuity(resolved, seam_index)
 
-            # V2.3.1: Prevent baked body legs/calves from poking outside bottom shells
-            if (slot or "").strip().lower() == "bottom" and mode == "E":
+            # V2.3.3: Exterior-only, leg-axis-aware, displacement-smoothed leg protrusion fix
+            if is_bottom_slot and mode == "E":
                 pre_bnrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
                 resolved, _ = resolve_bottom_body_protrusion(
                     resolved,
                     pre_bnrm,
                     body_pts,
-                    clearance_m=0.008,
-                    max_total_disp_m=0.042,
+                    clearance_m=0.006,
+                    max_total_disp_m=0.028,
                     max_iters=4,
                     ankle_preserve_margin_m=0.030,
-                    slice_height_m=0.060,
+                    slice_height_m=0.050,
+                    faces=faces_all,
+                    seam_index=seam_index,
                 )
                 if seam_index is not None:
                     resolved = enforce_seam_continuity(resolved, seam_index)
@@ -482,19 +489,35 @@ def adapt_garment_glb(
                 col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
                 final_pts = smoothed
             else:
-                # Mode E (full V2.2): shrinkage-resistant Taubin tangential smoothing + seam sync + stage-2 polish
-                cur_nrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
-                smoothed = constrained_taubin_tangential_smooth(
-                    resolved,
-                    faces_all,
-                    cur_nrm,
-                    iterations=2,
-                    lam=0.28,
-                    mu=-0.29,
-                    tangent_weight=0.75,
-                    anchor_mask=anchor_mask,
-                    weld_groups=seam_index,
-                )
+                # Mode E (full V2.2/V2.3.3):
+                # For bottom multi-island meshes (e.g., bottom-001 with 0.93mm short edges),
+                # smooth the relative displacement field instead of absolute coordinates so
+                # UV island seams never shrink inward and flip back during seam welding.
+                if is_bottom_slot:
+                    disp_smooth = _smooth_displacement_field(
+                        resolved - deformed,
+                        faces_all,
+                        iterations=3,
+                        alpha=0.45,
+                        max_outlier_diff_m=0.004,
+                        seam_index=seam_index,
+                    )
+                    smoothed = deformed + disp_smooth
+                    if seam_index is not None:
+                        smoothed = enforce_seam_continuity(smoothed, seam_index)
+                else:
+                    cur_nrm = compute_welded_normals(resolved, faces_all).astype(np.float64)
+                    smoothed = constrained_taubin_tangential_smooth(
+                        resolved,
+                        faces_all,
+                        cur_nrm,
+                        iterations=2,
+                        lam=0.28,
+                        mu=-0.29,
+                        tangent_weight=0.75,
+                        anchor_mask=anchor_mask,
+                        weld_groups=seam_index,
+                    )
                 snrm = compute_welded_normals(smoothed, faces_all).astype(np.float64)
                 col_after_smoothing = measure_signed_distance_metrics(smoothed, snrm, body_pts, body_nrm, body_center_xz=body_center_xz, ref_tree=body_tree)
 
@@ -512,6 +535,9 @@ def adapt_garment_glb(
                     inner_ext_pts=None if layer_physically_incompatible else inner_ext_pts,
                     inner_ext_nrm=None if layer_physically_incompatible else inner_ext_nrm,
                     inner_tree=None if layer_physically_incompatible else inner_tree,
+                    faces=faces_all if is_bottom_slot else None,
+                    use_leg_axes=is_bottom_slot,
+                    seam_index=seam_index if (is_bottom_slot and mode == "E") else None,
                 )
                 if seam_index is not None:
                     polished = enforce_seam_continuity(polished, seam_index)
