@@ -1,56 +1,60 @@
 # 衣序 OOTD AI V2.3.4 — 三维视觉回归与三大遗留缺陷独立实验报告
 
-> 验收日期：`2026-12-30`｜脚本：`outputs/v234-release-readiness/run_visual_8view_and_experiments.py`（耗时 `395.3s`，退出码 `0`）
-> **只读红线**：本轮未修改任何 `shared-models/` 正式 8-SKU 或候选 4 件 GLB 模型；所有实验 GLB 与对比图仅保存在 `outputs/v234-release-readiness/` 下。
-> 总体状态：几何防回归与无遮脸 **`PASS`** ｜ 三大历史视觉缺陷诊断 **`PASS`**（**已定位根因与候选参数，尚未修改正式资产**）
+> 更新日期：`2026-12-30`｜**只读红线**：本轮未修改任何 `shared-models/` 正式 8-SKU 或候选 4 件 GLB 模型；所有实验 GLB、对比图与联合回归输出仅保存在 `outputs/` 下。
+> 总体状态：联合分支全量回归与无遮脸 **`PASS`** ｜ 三大历史视觉缺陷独立实验诊断 **`PASS`**（归档为 V2.4 候选/诊断依据，**均不进入 V2.3.4 生产资产**）
 
 ---
 
-## 一、几何算法与资产零变动声明
+## 一、联合分支（PR #94 + PR #95 @ `8dae410`）本轮实际重跑结果
 
-经执行 `git diff --name-only origin/main..HEAD -- reconstruction/ server/ shared-models/`，输出为 **空（`ZERO_CHANGES`）**。因此：
-- **本轮实测**：12 组原版/候选 HTTP 双跑（`12/12 MATCH`、`mismatch=0`、`errors=0`，鉴权 `401/401/200`）、S/M/L 24 份 GLB 真实性审计、10 组 × 8 视角离线光栅（80 帧）与三大遗留问题独立实验；
-- **引用同算法同资产 V2.3.3 基线**（`d2568a8` / `52e509c`，归档位于 `outputs/v233-main-recovery/regression-96-24-288/`）：Case 07 `1.88% none`、Case 08 `5.97% incompatible`、96 组单件均值 `1.07%`、24 组均值 `0.63%`、288 组叠穿 `110 / 89 / 89`、19 组光栅 `0.02%`。（本轮未重复耗时全矩阵重跑，由 Ubuntu CI 同步核验关键门禁。）
+本轮在临时本地联合验证分支 `verify/v2.3.4-joint-pr94-pr95 @ 8dae410`（`C:\ootd_v234_joint_verify`）上**全部实际重新执行**（输出目录：`outputs/v234-joint-regression/`，**绝非引用 V2.3.3 历史数据**）：
+
+### 1.1 GLB 完整性、SHA、manifest 与零死字节门禁（`PASS`）
+- `check_glb_lfs_assets.py`：`[GLB-PREFLIGHT-OK] checked=19 errors=0`（exit `0`）
+- `export_glb_guard.py`：8-SKU **`9/9 clean`**、body-presets **`3/3 clean`**、candidates **`4/4 clean`**
+- `validate_asset_package.py --expected-garments 8`：通过（exit `0`）
+- 候选 4 件 SHA + manifest + `bottom-003.glb` 死字节检查：**`CANDIDATE_MANIFEST_SHA_DEADBYTE_OK (4/4)`**
+
+### 1.2 12 组原版 & 候选严格 HTTP 双跑（`PASS`）
+- 鉴权检查：`{'missing_token': 401, 'invalid_token': 401, 'valid_token': 200}`
+- `orig`：**`12/12 MATCH`**（`mismatch=0, errors=0`，`http-orig-12.log`）
+- `cand`：**`12/12 MATCH`**（`mismatch=0, errors=0`，`http-cand-12.log`）
+
+### 1.3 96 组单件适配 + 24 组尺码推荐（`--reparse-glb`，原版 8-SKU，`PASS`）
+- 工具：`reconstruction/tools/benchmark_garment_adaptation.py`（耗时 `2m 12s`，exit `0`）
+| 矩阵 | 用例数 | 外表面穿模均值 | 中位 / P95 / 最大 | `>5%` / `>10%` | `non_finite` / `seam_exceed` | 报告与重解析最大差 | 耗时 P50 / P95 / Max (ms) | 置信度 (`H/M/L`) |
+| --- | ---: | ---: | --- | :---: | :---: | ---: | --- | :---: |
+| **`MATRIX-96`** | `96` | **`1.15%`** | `0.57% / 4.12% / 14.19%` | `4 / 1` | `0 / 0` | **`0.0%`** | `616.3 / 2130.5 / 2201.1` | `52 / 23 / 21` |
+| **`RECOMMENDED-24`** | `24` | **`0.72%`** | `0.58% / 1.61% / 2.36%` | **`0 / 0`** | `0 / 0` | **`0.0%`** | `506.6 / 1586.7 / 1713.4` | `14 / 10 / 0` |
+> 说明：唯一 `>10%` 为 `top-002` 在 `preset-l` 强穿偏紧 `S` 码（`14.19%`, `low` 置信度）；所有 24 组自然推荐尺码均 `≤ 2.36%`、`low = 0`。
+
+### 1.4 288 组叠穿双跑 + Case 07/08 + 19 组八视角光栅验证（`PASS`）
+- 工具：`outputs/v234-joint-regression/run_joint_288_and_19rasters.py`（执行时间 `2026-12-30T11:44:23Z`，耗时 `1204.8s`，exit `0`）
+| 指标 | 原版 288 组 (`189.07s`) | 候选 288 组 (`169.83s`) |
+| --- | :---: | :---: |
+| 分级 (`none / warning / incompatible`) | `105 / 97 / 86` | **`110 / 89 / 89`** |
+| `mean_ext_io_pct` / `max_ext_io_pct` | `9.44% / 96.48%` | **`9.18% / 83.03%`** |
+| `mean_ext_oi_pct` / `mean_obody_pct` | `7.44% / 0.18%` | **`7.23% / 0.14%`** |
+| 失败数 | `0` | **`0`** |
+- **分级变更（共 `36` 组）**：`warning→none: 18`、`none→warning: 13`、`warning→incompatible: 4`、`incompatible→warning: 1`。
+- **Case 07（`preset-m + top-002 M + outer-002 M`）**：原版 `1.12% none` → 候选 **`1.88% none`**。
+- **Case 08（`preset-m + top-002 XL + outer-002 M`）**：候选 **`5.97% incompatible`**。
+- **19 组八视角光栅验证（18 组 `warning→none` + Case 07）**：**19/19 全部 `worst_inner_saer ≤ 0.00020`（`0.02%`）**（16 组 `0.00000`，仅 `M118 / M178 / M150` 为 `0.00020`）。
 
 ---
 
-## 二、10 组关键组合 × 8 视角离线光栅验收（诚实口径：几何对象 ID 光栅，非 PBR 截图）
+## 二、10 组关键组合 × 8 视角离线光栅（PR #94 专项视觉基线）
 
-产物目录：`outputs/v234-release-readiness/visual_8view/`（每组 8 方位角 `0°/45°/90°/135°/180°/225°/270°/315°`）：
-
-| 编号 | 组合 | 体型 | 实测穿模率 (`outer_surface_visible_clip_rate`) | 层级决策 | 8 视角目视观察 |
-| --- | --- | --- | --- | :---: | --- |
-| 01 | `top-002` M | `preset-m` | `0.42%` | `none` | 8 视角无遮脸，背部/下侧零星微点透出 |
-| 02 | `top-003` L | `preset-l` | `0.69%` | `none` | 8 视角无遮脸 |
-| 03 | `outer-001` M | `preset-m` | `0.00%` | `none` | 8 视角无遮脸，轮廓完整 |
-| 04 | `outer-002` M | `preset-m` | `0.08%` | `none` | 无遮脸，但边缘与下摆可见历史已知重建凹凸毛边 |
-| 05 | `bottom-001` L | `preset-l` | `1.61%` | `none` | **裤腿 8 视角彻底无网格尖刺**（`05_bottom-001_L_L.png`） |
-| 06 | `bottom-002` L | `preset-l` | `1.40%` | `none` | 裤腿平滑无尖刺 |
-| 07 | `bottom-003` L | `preset-l` | `0.09%` | `none` | 整体平滑 |
-| 08 | `top-003` M + `bottom-003` M | `preset-m` | 内搭 `0.79%` / 下装 `0.18%` | `none` | **确认缺陷**：`bottom-003` 深灰腰带整圈穿透 `top-003` 下摆（`08_top-003_bottom-003_M_M.png`） |
-| 09 | `top-002` M + `outer-002` M | `preset-m` | 内搭 `0.42%` / 外套 `0.13%` | `none` | 无遮脸，领口仅极细微 `25 px` 内搭露出（`09_top-002_outer-002_M_M.png`） |
-| 10 | `top-002` S + `outer-001` S | `preset-s` | 内搭 `1.39%` / 外套 `0.02%` | `none` | **S 码极干净**，正面内搭仅 `6 px`，零袖片穿出（`10_top-002_outer-001_S_S.png`） |
+产物目录：`outputs/v234-release-readiness/visual_8view/`（几何对象 ID 光栅，非 PBR 截图，8 方位角 `0°–315°`）：
+- 80 帧全部无遮脸；`bottom-001 L/L`（`1.61%`）与 `bottom-002 L/L`（`1.40%`）裤腿彻底无网格尖刺；`top-002 S + outer-001 S` 正面内搭露出仅 `6 px`（`outer-001 clip=0.02%`）。
+- 确认遗留缺陷：`top-003 M + bottom-003 M` 腰带穿透下摆、`outer-002 M` 重建凹凸毛边。
 
 ---
 
-## 三、三大历史遗留视觉缺陷独立实验结论
+## 三、三大历史遗留视觉缺陷独立实验（**均不进入 V2.3.4 生产资产**）
 
-### 实验 A：`bottom-003` 裤腰收紧（`0 / -6 / -10 / -14 mm`）
-- 对比图：`outputs/v234-release-readiness/experiments/bottom003_waist/compare_bottom003_waist_pull.png`
-| 收腰量 (mm) | 腰带异常露出像素 | 露出占比 | 下装穿模率 | 接缝最大间隙 (mm) |
-| ---: | ---: | ---: | ---: | ---: |
-| `0.0` | `1,411` | `34.93%` | `0.18%` | `0.0` |
-| `6.0` | `574` | `14.24%` | `0.09%` | `0.0` |
-| **`10.0`（推荐候选）** | **`313`** | **`7.78%`** | **`0.06%`** | **`0.0`** |
-| `14.0` | `200` | `4.99%` | `0.14%`（轻微反弹） | `0.0` |
-- **结论**：**`-10 mm`** 为最佳候选参数——露出面积减少 **78%**，同时下装穿模率反而降至 `0.06%`，接缝保持 `0.0 mm`。建议 V2.4 立项制作新候选版本并在 WebGL/Android 真机复验后切换。
-
-### 实验 B：`top-002` XL 腋下黑边诊断
-- 诊断图：`outputs/v234-release-readiness/experiments/top002_armpit/diag_top002_xl_body_vs_garment.png`
-- 实测数据：`top002_outer_clip_pct = 0.98%`；正面躯干框内 `body` 异常露出像素 **`1,715 px`** vs `inner` **`14,540 px`**。
-- **结论**：对照 WebGL 真实分享截图 `15_share02_1440.png` 与纯几何对象 ID 图 `diag_top002_xl_body_vs_garment.png`，已实锤左右腋下对称黑块正是 **`preset-m` 人体模型在袖口下缘与胸侧之间的真实几何穿模缺口（叠加上原人体暗色贴图）**。
-- 注：本地 `server\.venv` 未安装 PIL/cv2，未对人体内嵌 PNG/JPEG 做亮度直方图统计（已在 JSON 中如实标注 `cv2/PIL not installed`）。
-
-### 实验 C：`outer-002` 局部拉普拉斯平滑（`lambda=0.35, 3 iters`，保护 `10,604` 边界顶点）
-- 实测数据：表面粗糙度 **`6.346 mm → 3.339 mm`（降幅 47.4%）**，平均位移 **`2.924 mm`**，Case 07 冲突率由 `1.88% none` 进一步改善至 **`1.59% none`**。
-- **风险警示（严禁盲目覆盖）**：**`max_disp_mm = 143.937 mm`**，表明局部存在极端异常长边/离群顶点拉扯。因此**暂不将实验 GLB 合入候选资产**，V2.4 需先增加单步位移限幅与离群顶点保护后再验证 PBR 表面观感。
+| 实验对象 | 核心数据 | 归档处置 |
+| --- | --- | --- |
+| **`bottom-003` 局部收裤腰** | `0 / -6 / -10 / -14 mm`：腰带外露 `34.93% → 14.24% → 7.78% → 4.99%`；`-10 mm` 时穿模率由 `0.18%` 降至 **`0.06%`**，接缝 `0.0 mm` | **归档为 V2.4 优先候选**（未修改正式资产） |
+| **`top-002` XL 腋下黑边** | `clip=0.98%`，正面躯干框内 `body` 露出 `1,715 px` vs `inner` `14,540 px`；对照 WebGL `15_share02_1440.png` 实锤为 `preset-m` 人体几何穿出 + 暗色贴图 | 保留诊断证据，待 V2.4 局部几何修复 |
+| **`outer-002` 局部平滑** | 粗糙度 `6.346 → 3.339 mm`（`-47.4%`）、Case 07 `1.88% → 1.59% none`，**但 `max_disp_mm = 143.937 mm`** | **严禁进入正式模型**（需先限幅防拉扯） |

@@ -22,7 +22,7 @@
 
 ## 二、发现的文档过时 / 需限定口径表述清单
 
-1. **`docs/v2-ecommerce/body-generation-fit-report.md` 第 99 行**（需修正）：仍写着「当前 Web/Android 只有"换人台"逻辑、没有"换衣物"逻辑」。**实测已过时**：当前双端已接入 `/v1/garments/adapt` 真实逐顶点自适应。
+1. **`docs/v2-ecommerce/body-generation-fit-report.md` 第 99 行**（**已于本轮修正**）：原过时表述「当前 Web/Android 只有"换人台"逻辑、没有"换衣物"逻辑」已更新为当前双端真实接入 `/v1/garments/adapt` + `cache-v2.3.3` 隔离缓存的实现说明（同时保留 `ecommerce-8sku-fitted-SML.zip` 未入仓事实）。
 2. **S/M/L 预计算包口径**（需限定）：`ecommerce-8sku-fitted-SML.zip` **不在**仓库或 LFS 中，答辩时统一说明「采用实时服务端自适应 + `cache-v2.3.3` 隔离缓存」。
 3. **服装视觉遗留缺陷口径**（需诚实保留）：不可宣称所有 8 件 SKU 均达到商拍级完美效果——必须如实说明 `top-002` XL 腋下黑边（人体模型穿出+暗贴图）、`bottom-003` 腰带偏松、`outer-002` 表面斜纹噪声为当前已知遗留项。
 4. **认证与隐私系统口径**（需限定）：当前 `main` 及 V2.3.4 封板版仍为令牌/RBAC 开发隔离模式；完整账户体系（`feat/v2-auth-privacy-system`）因范围混杂与 3 项安全阻塞项暂缓至 V2.4 合入。

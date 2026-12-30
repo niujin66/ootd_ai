@@ -52,6 +52,7 @@
 
 ---
 
-## 五、旧文档过时表述提示
+## 五、旧文档过时表述已修正
 
-- 经核查，`docs/v2-ecommerce/body-generation-fit-report.md` 第 99 行仍保留早期表述「当前 Web/Android 只有"换人台"逻辑、没有"换衣物"逻辑」。**该表述已过时**——实际双端均已接入 `/v1/garments/adapt` 动态重拟合与实时 GLB 替换链路。建议后续统一修订文档口径（本报告与 `V234_COMPETITION_EVIDENCE.md` 已同步标注）。
+- 经核查，`docs/v2-ecommerce/body-generation-fit-report.md` 第 99 行原保留早期表述「当前 Web/Android 只有"换人台"逻辑、没有"换衣物"逻辑」。**已于本轮修正**为当前双端已接入 `/v1/garments/adapt` 动态重拟合 + `cache-v2.3.3` 隔离缓存的实现说明，并保留 `ecommerce-8sku-fitted-SML.zip` 未入仓事实。
+- Codex 独立复算 24 份导出 GLB 确认 20 组对比均保持三角面索引一致，平均顶点位移 `15.84–84.57 mm`、最大约 `96 mm`。

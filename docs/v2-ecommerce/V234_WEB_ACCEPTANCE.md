@@ -6,16 +6,30 @@
 
 ---
 
-## 一、PR #91 集成与尺码表可靠性加固改动
+## 一、PR #91 集成、尺码表可靠性加固与 Node 20 CI 接线
 
-1. **Commit 1 (`5cdaae2`)**：从 PR #91 (`feat/v2-web-ui-polish @ 6160a59`) cherry-pick 核心提交 `00894e1`（保留 `Journey668` 作者信息，6 个文件 `+410/-96`）。
-2. **Commit 2（尺码表加固与缺陷修复）**：
-   - 新增 `web/src/sizeChartEditor.ts`：纯 TS 无 DOM 逻辑，彻底消除 `Number("") === 0` 静默零值污染；基于真实 8-SKU 商品目录定义合理维度边界（`chest 60–180`、`shoulder 30–70`、`waist 50–150`、`hip 60–160`、`length 35–160`、`sleeve 10–95`）；空值删除可选字段不写 `0`；拒绝 `0`/负数/非数字/超范围；`0.1 cm` 精度规整；异构字段无损保留；`safeParseSizeChartJson` + 快照恢复。
-   - 新增 `web/tests/sizeChartEditor.test.ts`：**`node --test` 6/6 PASS**（Node v24.15.0）。
-   - 修改 `web/src/merchantWorkbench.ts`：接入 `sizeChartEditor.ts`（`input`+`change` 双向校验、红框与错误汇总拦截保存、非法 JSON 一键恢复、`formDirty` 切换/新建/套模板/切店铺确认防覆盖、清理 `sku-xxx` 与 `asset_id` 内部标识提示、删除未使用的旧 `parseSizeChartInput` 与重复常量 `SIZE_FIELD_LABELS`）。
-   - 修改 `web/src/styles.css`：新增 `.size-cell-input.is-invalid`、`.merchant-size-error`、`.merchant-size-hint-row`；将 `.gesture-hint { display: none; }` 由 `max-width: 840px` 提前至 `max-width: 1120px` 修复 `1024×768` 重叠。
-3. **构建与单测验证**：`npx tsc --noEmit` 退出码 `0`、`npm run build` 退出码 `0`（`836ms`）、`node --test tests/sizeChartEditor.test.ts` **`6/6 PASS`**。
-   > 注：`.github/workflows/ci.yml` 的 `web-build` 使用 Node 20，本轮未将裸 `.ts` 单测直接塞入 Node 20 CI，避免兼容性风险。
+1. **Commit 1 (`5cdaae2`)**：从 PR #91 (`feat/v2-web-ui-polish @ 6160a59`) cherry-pick 核心提交 `00894e1`（保留 `Journey668` 作者，Web 文件内容与 PR #91 完全一致，无需重复合并）。
+2. **Commit 2 (`047a83c`)**：新增 `sizeChartEditor.ts` + 初版单测，加固 `merchantWorkbench.ts` 与 `styles.css`（消除 `Number("")===0`、修复清空高级 JSON 后恢复为空 `{}`、修复 `1024×768` 右下角提示胶囊重叠）。
+3. **Commit A (`8d436dc`，响应 Codex 独立复核)**：
+   - `web/src/sizeChartEditor.ts`：改为严格类型白名单（`number` / `string` / `null` / `undefined`）+ 严格十进制正则 `/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/`，**明确拒绝 `[108]` 数组、嵌套对象、布尔值、symbol、科学计数法、十六进制、带单位字符串与非有限值**，绝不依赖 JS 隐式 `String()` 转换；
+   - `web/src/merchantWorkbench.ts`：统一 `input.step = "0.1"` 与 `0.1 cm` 精度；补齐原生 `number input` 的 `validity.badInput` 保护（绝不当成空值删字段）；`assetSelect` 切换保护（同品类保留手动尺码 / 跨品类弹窗取消还原原模型与尺码 / 存在错误弹窗确认）；`onAssetPublished` 未保存表单保护；重复点击编辑当前商品防丢失；
+   - `web/tests/sizeChartEditor.test.ts`：扩充至 **7 项用例**（含 `[108]` 数组、嵌套对象、布尔、科学计数法、带单位、空值 vs 非法、动态表头增删列、0.1 cm 精度与 diff）；
+   - 新增 `web/scripts/run-unit-tests.mjs`（基于既有 `esbuild`，零新增依赖，目标 `node20`），`web/package.json` 新增 `test:unit`，并接入 **`.github/workflows/ci.yml` 的 `web-build` job**（Node 20 CI 真实执行）。
+4. **构建与单测验证**：`npm run test:unit` **`7/7 PASS`**、`npx tsc --noEmit` 退出码 `0`、`npm run build` 退出码 `0`（`832ms`）。
+
+## 一之二、Codex 复核专项浏览器回归结果（`1440×900`，`PASS`）
+
+| 专项验证项 | 结果 | 实测现象与证据 |
+| --- | :---: | --- |
+| `step="0.1"` 与 `109.4` 精度保留 | `PASS` | `input.step === "0.1"`，输入 `109.4` 失焦后无报错保留 |
+| 跨品类切换 `assetSelect` 点取消 | `PASS` | 触发确认框后取消，模型恢复 `outer-001`，`S` 胸围仍为 `109.4`（`r1_cross_slot_cancel.png`） |
+| 同品类切换 `assetSelect` 保留手动尺码 | `PASS` | `outer-001 → outer-002` 无 confirm，`S` 胸围保留 `109.4` 并弹保留 Toast |
+| `{"M":{"chest_cm":[108]}}` 拦截与恢复 | `PASS` | 红字明确拒绝数组并阻断保存（`r2_array_json_rejected.png`）；点击恢复后表格还原含 `S: 109.4` 的 4 行数据 |
+| 动态表头列（`sleeve_cm` 增删） | `PASS` | JSON 增 `sleeve_cm: 61.5` 后出现「袖长」列，JSON 删除后列消失（微瑕：单元格清空失焦时 JSON 已删字段，表头待下次重绘消失） |
+| 重复点击编辑当前商品点取消 + `reload()` 持久化 | `PASS` | 改价 `388` 后重复点编辑并取消，售价保持 `388`；`reload()` 后草稿 `¥299` 与 `S: 109.4` 仍完整保留 |
+| Console JS Error / 4xx-5xx | `PASS` | `0` JS Error、`0` 4xx/5xx（50 条网络请求全部 `<400`） |
+
+> 截图诚实说明：专项回归新增 4 张 PNG（归档 `outputs/v234-release-readiness/web_screenshots/`，总计 22 张）；其中 `r1_cross_slot_cancel.png` 与 `r2_array_json_rejected.png` 肉眼确认完全对应，`r3_recovered_109_4.png` 与 `r4_repeat_edit_kept.png` 因捕获时机略早停留在上一状态，未夸大截图内容。
 
 ---
 
