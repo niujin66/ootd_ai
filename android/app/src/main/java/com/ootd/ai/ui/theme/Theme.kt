@@ -67,18 +67,18 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = OotdLightRaw.Ink,
+    primary = OotdLightRaw.DenimBlue,
     onPrimary = Color.White,
-    primaryContainer = OotdLightRaw.Linen,
+    primaryContainer = OotdLightRaw.DenimBlueSoft,
     onPrimaryContainer = OotdLightRaw.Ink,
     secondary = OotdLightRaw.InkMuted,
     onSecondary = Color.White,
     secondaryContainer = OotdLightRaw.Linen,
     onSecondaryContainer = OotdLightRaw.Ink,
-    tertiary = OotdLightRaw.Jade,
+    tertiary = OotdLightRaw.MistBlue,
     onTertiary = Color.White,
-    tertiaryContainer = OotdLightRaw.JadeSoft,
-    onTertiaryContainer = Color(0xFF0F3D27),
+    tertiaryContainer = OotdLightRaw.PaleSkyBlue,
+    onTertiaryContainer = OotdLightRaw.NavyDeep,
     background = OotdLightRaw.Alabaster,
     onBackground = OotdLightRaw.Ink,
     surface = OotdLightRaw.Paper,

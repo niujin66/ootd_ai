@@ -71,10 +71,10 @@ object RackShowroomCatalog {
             )
         ),
         RackGarmentSpec(
-            id = "2dgs-sculpt-hoodie",
+            id = "sculpted-archive-hoodie",
             skuCode = "OA-02",
-            title = "2DGS SCULPTED HOODIE",
-            subtitle = "4K 实拍重建重磅连帽卫衣",
+            title = "SCULPTED ARCHIVE HOODIE",
+            subtitle = "实拍精纺重磅连帽卫衣",
             category = "OUTERWEAR",
             price = "¥ 620",
             linkedAssetId = "outer-001",
@@ -82,7 +82,7 @@ object RackShowroomCatalog {
             details = listOf(
                 "460g 重磅毛圈纯棉，立体双层帽型与金属收口抽绳",
                 "背面 ARCHIVE 02 / OOTD 极简印字，真实 3D Y 轴翻面检视",
-                "对应衣序 2DGS 实拍三维重建主推资产（outer-001）",
+                "对应衣序实拍三维建模主推连帽卫衣，支持一键上台试穿",
                 "提供深海军蓝 / 石英灰 / 松苔绿三款垂吊色卡切换"
             ),
             colorways = listOf(
@@ -144,7 +144,7 @@ object RackShowroomCatalog {
             details = listOf(
                 "重磅水洗卡其斜纹棉，双省腰褶勾勒利落垂坠裤线",
                 "风琴立体侧袋 + 金属夹裤衣架精准垂挂展示",
-                "一对一联动 3D 试衣间米白工装裤资产（bottom-001）",
+                "一对一联动 3D 试衣间米白工装裤，即点即穿",
                 "提供燕麦卡其与炭黑双色挂签快速对比下装搭配"
             ),
             colorways = listOf(
@@ -164,7 +164,7 @@ object RackShowroomCatalog {
             details = listOf(
                 "13.5oz 原色竹节靛蓝丹宁，经典赭石明缝与哑光铜铆钉",
                 "干脆直筒廓形，百搭卫衣、衬衫与立领夹克",
-                "直接联动 3D 试衣间靛蓝牛仔资产（bottom-002）"
+                "直接联动 3D 试衣间靛蓝直筒牛仔裤"
             ),
             colorways = listOf(
                 RackColorwaySpec("indigo", "RAW INDIGO", "INDIGO", 0xFF273752, 0xFFEBD2A7, "rack_showroom/denim_indigo_front.png", "rack_showroom/denim_indigo_back.png", "rack_showroom/denim_indigo_side.png")

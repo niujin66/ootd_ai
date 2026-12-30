@@ -142,10 +142,10 @@ export const OCCASION_CARDS: OccasionCard[] = [
   },
   {
     id: "occ-date",
-    title: "质感约会",
-    subtitle: "藏青开襟 · 呼吸感前襟",
+    title: "朋友约会",
+    subtitle: "藏青外套 · 直筒牛仔",
     scene: "约会",
-    preference: "层次叠穿",
+    preference: "休闲利落",
     garmentIds: ["top-002", "bottom-002", "outer-001"],
   },
 ];
@@ -153,11 +153,11 @@ export const OCCASION_CARDS: OccasionCard[] = [
 export const BUILTIN_LOOKS: SavedLook[] = [
   {
     id: "builtin-navy-layered",
-    title: "通勤叠穿 · 藏青层次",
+    title: "通勤叠穿 · 藏青外套",
     scene: "上班",
     preference: "优先浅色",
     garmentIds: ["top-002", "bottom-001", "outer-001"],
-    reason: "藏青立领开襟外套叠穿浅灰印花短袖与米白工装裤，领口与前襟保留通透呼吸感。",
+    reason: "藏青外套配白 T 和米白工装裤，深浅分明，上班穿舒服又利落。",
     isBuiltIn: true,
   },
   {

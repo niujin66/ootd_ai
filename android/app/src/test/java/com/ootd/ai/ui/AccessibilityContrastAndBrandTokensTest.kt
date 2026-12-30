@@ -1,9 +1,12 @@
 package com.ootd.ai.ui
 
 import androidx.compose.ui.graphics.Color
+import com.ootd.ai.ui.theme.DarkOotdPalette
 import com.ootd.ai.ui.theme.HighContrastBlindOotdPalette
+import com.ootd.ai.ui.theme.LightOotdPalette
 import com.ootd.ai.ui.theme.OotdLightRaw
 import com.ootd.ai.ui.theme.OotdStudioColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -55,6 +58,19 @@ class AccessibilityContrastAndBrandTokensTest {
 
         assertAa("Blind ink on alabaster (AAA)", HighContrastBlindOotdPalette.ink, HighContrastBlindOotdPalette.alabaster, minRatio = 7.0)
         assertAa("Blind accent on paper (AAA)", HighContrastBlindOotdPalette.accentIndigo, HighContrastBlindOotdPalette.paper, minRatio = 7.0)
+        assertAa("Dark ink on dark alabaster", DarkOotdPalette.ink, DarkOotdPalette.alabaster)
+        assertAa("Dark muted on dark paper", DarkOotdPalette.inkMuted, DarkOotdPalette.paper)
+        assertAa("Dark accent on dark paper", DarkOotdPalette.accentIndigo, DarkOotdPalette.paper)
+
+        assertEquals(Color(0xFFFDFCFB), LightOotdPalette.alabaster)
+        assertEquals(Color(0xFFFFFFFF), LightOotdPalette.paper)
+        assertEquals(Color(0xFFF6F5F2), LightOotdPalette.linen)
+        assertEquals(Color(0xFFECEAE4), LightOotdPalette.hairline)
+        assertEquals(Color(0xFF2F5D8A), LightOotdPalette.accentIndigo)
+        assertEquals(Color(0xFF7FB8D9), LightOotdPalette.mistBlue)
+        assertEquals(Color(0xFFCFEFFF), LightOotdPalette.paleSkyBlue)
+        assertEquals(Color(0xFFF6D8C2), LightOotdPalette.warmPeach)
+        assertEquals(Color(0xFF000000), HighContrastBlindOotdPalette.alabaster)
     }
 
     @Test

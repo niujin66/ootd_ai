@@ -96,3 +96,17 @@
   - 完善 [`reconstruction/reconstruct_garment_v9.py`](../reconstruction/reconstruct_garment_v9.py)（V9.1 遮挡保护、Lab 色彩平衡与 Open3D 射线烘焙提速）并同步修复 [`reconstruction/reconstruct_head_v9.py`](../reconstruction/reconstruct_head_v9.py) 训练/预览与扩边切片细节；
   - 更新 [`docs/first-week.md`](first-week.md) 与 [`README.md`](../README.md) 明确 11/27–12/7「拼装写实全身（V9 真人头 + 固定裤鞋 + 3 独立上衣 `fixture-face-04`）+ Demo UI 化 + 共享后端」全员分工。
 - 实测与验证范围：`top-003` V9.1 隔离实测在前腹消坑与色温一致性上显著改善（`7.91 MB`、`100,000` 面、`32.439 dB`、`export_glb_guard.py check` 通过）；V9 头部去毛衣裁剪并按 `frame-03130` 对齐 `person-001` 尺度后为 `3.36 MB`（`41,357` 面、四视角朝向准确、零禁用扩展）；代码与文档全量回归后同步推送 `origin/main`。
+
+## 2026-12-30：空间画廊重构、破框第 0 帧真 3D 悬浮、60% 液态玻璃与全端脱敏口语化（`feat/v2-auth-privacy-system`）
+
+- 任务：在扩展预研分支 `feat/v2-auth-privacy-system` 上完成 Android 端统一「空间画廊（Spatial Gallery）」交互与视觉重构、60% 雾面石英 AGSL 液态玻璃升级、Android/Web 双端「破框第 0 帧真 3D 悬浮细看」与单重缓动对齐、官网下载页 100% 脱敏重做（浅橡木双开衣柜门 + 悬空成衣 + 开发者折叠区），以及全端文案「去 AI 味、说人话」。
+- 本轮主要落地：
+  - **Android 空间画廊与单引擎 3D 管线**：将底部悬浮玻璃坞收拢为 3 入口（画廊 / 搭配集 / 我的），主屏统一至 `SpatialGalleryScreen.kt`（并拆分为 `SpatialGalleryTopBars.kt`、`SpatialGalleryBottomCards.kt`、`SpatialGarmentGrid.kt`、`SpatialBodySheet.kt`、`GoOutAndCompareOverlays.kt`、`PhysicalInertiaRack.kt`、`FloatingGarmentOverlay.kt`）；全 App 严守唯一 `FilamentTryOnStage(SurfaceType.TextureSurface)` 实例，补通 `LiquidGlassBackdropHost` 实时 AGSL 折射模糊，调优浅橡木圆台 PBR 贴图与画廊景深背景（`NordicGalleryStageBackdrop.kt`），并落地「人台 ⇄ 衣架」1350ms 柔和环绕、出门四档天气光影与早晚温差时间轴、纯净舞台 1:1 零重影尺码对比工作台。
+  - **破框第 0 帧真 3D 悬浮与单重缓动修复**：新增视口 `.glb` 原始字节 LRU 预热（`GlbByteWarmupCache.kt`）与 `awaitFirstDown` 按下抢跑；砍掉 Android 140ms 延迟与 2D 纸片半空跳变，移除 Web 假雕塑与 `createMorphGhost`；修复 Android 端外层 `Animatable` 与内层 `computePose` 双重缓动叠加问题，强制线性时间输入 `LinearEasing` 并精确对齐 `floating-garment-demo.html` 节奏（弹出 `1120ms`、`1-(1-u)^3.6`、侧身 `±62° → 0°` `1-(1-u)^3.0`、收回 `800ms` `easeInOutCubic`、双向纵深背景微退 `0.96f / 0.97` + `44%` 黑幕 + 点衣物外仅收回绝不连弹）；人台自动旋转放慢至 `22s`/圈、回正 `0.90s`。
+  - **官网下载页与全端文案重构**：彻底删除旧版暴露内部建模的 7 张 PNG，替换为 16 张脱敏 WebP 与浅橡木双开柜门，手机切图放慢至 `860ms`（6500ms 轮播）、甩卡 `760ms`；将全端导航、按钮、提示、对比与语音播报改为直白自然中文，技术介绍统一「用 [技术] + [用途]」，工程师部署项收进底部 `<details>` 折叠区；原版 `mascot_bunny.png` / `mascot-bunny.png` 零修改。
+- 验证范围：
+  - Android：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache` 全量通过（**33 suites / 170 tests / 0 failures / 0 errors**，7 项为既有需远端服务跳过用例；App Kotlin 编译 **0 警告**）；
+  - Web：`cd web && npm run build`（`tsc --noEmit && vite build`）**0 报错**（909ms）；
+  - 静态红线检查：`download/` 目录 `.glb` 数量 `0`，禁用黑话/套话全端命中 `0`，`SpatialGalleryScreen.kt` 唯一 `FilamentTryOnStage` 且 `destroyModel` 回收完整；
+  - 真机待复测项：Android 真机 60fps 环绕帧率、20 次连续切衣显存 PSS 与真机 AGSL 玻璃观感。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。

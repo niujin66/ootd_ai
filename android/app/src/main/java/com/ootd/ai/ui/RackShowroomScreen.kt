@@ -100,16 +100,28 @@ import com.ootd.ai.data.RackColorwaySpec
 import com.ootd.ai.data.RackGarmentSpec
 import com.ootd.ai.data.RackShowroomCatalog
 import com.ootd.ai.ui.components.LiquidGlassBackdropHost
+import com.ootd.ai.ui.components.IvoryLeatherBottomSheet
 import com.ootd.ai.ui.components.LiquidGlassCircleButton
 import com.ootd.ai.ui.components.LiquidGlassPillButton
 import com.ootd.ai.ui.components.LiquidGlassSurface
 import com.ootd.ai.ui.components.LiquidGlassTone
+import com.ootd.ai.ui.components.NordicGalleryStageBackdrop
+import com.ootd.ai.ui.components.NordicLightOakRail
+import com.ootd.ai.ui.components.NordicStageVariant
 import com.ootd.ai.ui.theme.LocalOotdDarkTheme
 import com.ootd.ai.ui.theme.LocalOotdHighContrast
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
+import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdHairlineStrong
+import com.ootd.ai.ui.theme.OotdInk
+import com.ootd.ai.ui.theme.OotdLinen
+import com.ootd.ai.ui.theme.OotdOnInk
+import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdSpacing
 import com.ootd.ai.ui.theme.OotdTouchTarget
+import com.ootd.ai.ui.theme.OotdWarmPeach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -317,201 +329,90 @@ fun RackShowroomScreen(
 
     val rackIsDark = LocalOotdDarkTheme.current || LocalOotdHighContrast.current
 
-    // 整个展厅外壳（最底部常驻无限滚动条永不卸载重置；挂衣区通过 LiquidGlassBackdropHost 为浮钮提供实时边缘折射）
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(RackWallTop, RackWallMid, RackWallEdge),
-                    radius = 1600f
-                )
-            )
-    ) {
+    // 整个展厅外壳：V2 浅景深虚化白色大理石 + 右侧淡黄手风琴折页画廊背景（复刻概念图 05）
+    Box(modifier = modifier.fillMaxSize()) {
+        NordicGalleryStageBackdrop(
+            variant = NordicStageVariant.RACK_BOKEH,
+            show2dOakTurntable = false,
+            showContactShadow = false,
+            showRotationArc = false,
+            modifier = Modifier.fillMaxSize()
+        )
+
         // ================================================================
-        // 主展厅空间画布（底部预留 28.dp 给常驻跑马灯）
+        // 主展厅空间画布（通过 LiquidGlassBackdropHost 为顶部轻雾化玻璃浮钮提供实时折射）
         // ================================================================
         LiquidGlassBackdropHost(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = 28.dp)
                 .navigationBarsPadding(),
             overlay = {
-                // 1. 顶部画廊悬浮光学液态玻璃栏（Overview 可见，Focus 自动淡出）
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150)
-                        .alpha(headerAlpha),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    LiquidGlassPillButton(
-                        onClick = onBack,
-                        enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                        darkSurface = rackIsDark,
-                        minHeight = OotdTouchTarget.CompactButton,
-                        elevation = 6.dp,
-                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
-                        accessibilityLabel = "返回上一页"
-                    ) {
-                        Text(
-                            text = "← 返回",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp,
-                            color = RackInk
-                        )
-                    }
-
-                    // 中央品牌徽标 + 小巧精致衣序小蓝兔吉祥物印章
+                // 1. 顶部画廊悬浮栏（复刻概念图 05：左侧轻雾玻璃返回圆钮 + 中央衬线 ON-THE-RACK + 右侧轻雾玻璃 正面 | 背面 胶囊）
+                if (!isPdp) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.mascot_bunny),
-                            contentDescription = "衣序吉祥物",
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, RackInk.copy(alpha = 0.14f), CircleShape),
-                            contentScale = ContentScale.Crop
-                        )
-                        Surface(
-                            color = RackSkyAccent,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.2.dp, RackIndigoInk)
+                        LiquidGlassCircleButton(
+                            onClick = {
+                                if (isFocus) mode = NativeRackMode.RACK_OVERVIEW else onBack()
+                            },
+                            darkSurface = rackIsDark,
+                            size = 44.dp,
+                            elevation = 6.dp,
+                            accessibilityLabel = if (isFocus) "返回衣架总览" else "返回上一页"
                         ) {
                             Text(
-                                text = "OOTD",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 2.sp,
-                                color = RackIndigoInk,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                text = "‹",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = RackInk
                             )
                         }
-                        Text(
-                            text = "ATELIER",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.2.sp,
-                            color = RackInk
-                        )
-                    }
 
-                    LiquidGlassPillButton(
-                        onClick = { showUpload2dDialog = true },
-                        enabled = mode == NativeRackMode.RACK_OVERVIEW,
-                        tone = LiquidGlassTone.SKY_TINT,
-                        darkSurface = rackIsDark,
-                        minHeight = OotdTouchTarget.CompactButton,
-                        elevation = 6.dp,
-                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
-                        accessibilityLabel = "上传 2D 衣物图挂上衣架"
-                    ) {
                         Text(
-                            text = "+ 2D 挂衣",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                            color = RackActionText
+                            text = "ON-THE-RACK",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 20.sp,
+                            letterSpacing = 1.4.sp,
+                            color = RackInk,
+                            maxLines = 1
                         )
-                    }
-                }
 
-                // 2. Focus 模式右上角极简光学液态玻璃「关闭 ×」浮钮
-                if (closeAlpha > 0.01f) {
-                    LiquidGlassPillButton(
-                        onClick = { mode = NativeRackMode.RACK_OVERVIEW },
-                        darkSurface = rackIsDark,
-                        minHeight = OotdTouchTarget.CompactButton,
-                        elevation = 8.dp,
-                        contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100),
-                        accessibilityLabel = "退出单品聚焦模式",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = OotdSpacing.Space150, end = OotdSpacing.Space200)
-                            .alpha(closeAlpha)
-                    ) {
-                        Text(
-                            text = "关闭 ×",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp,
-                            color = RackInk
+                        // 右上角轻雾玻璃「正面 | 背面」切换胶囊（概念图 05）
+                        NordicFrontBackTopPill(
+                            isBack = isBackFace,
+                            darkSurface = rackIsDark,
+                            onSelectBack = { backFlag ->
+                                if (mode == NativeRackMode.RACK_OVERVIEW) {
+                                    enterFocus(expandedIndex ?: focusedIndex)
+                                }
+                                isBackFace = backFlag
+                            }
                         )
                     }
                 }
             }
         ) {
 
-            // 3. 共享衣架横杆 + 悬挂衣物层（在 Focus 态退至后景做真实浅景深虚化 + 同步平移）
+            // 3. 共享浅橡木原木横杆 + 悬挂衣物层（在 Focus 态退至后景做真实浅景深虚化 + 同步平移）
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val railTopY = maxHeight * 0.25f
+                val railTopY = maxHeight * 0.24f
 
-                // 拉丝银圆柱形金属挂杆 + 左右墙面固定法兰
+                // 温润浅橡木水平衣杆（复刻概念图 05）
                 if (railAlpha > 0.01f) {
-                    Box(
+                    NordicLightOakRail(
+                        barHeight = 11.dp,
+                        showShadow = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
                             .offset(y = railTopY)
-                            .height(18.dp)
                             .alpha(railAlpha)
-                    ) {
-                        // 柔和墙面投影条
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp)
-                                .offset(y = 11.dp)
-                                .height(6.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Black.copy(alpha = 0.14f), Color.Transparent)
-                                    )
-                                )
-                        )
-                        // 拉丝银金属杆主体
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp)
-                                .align(Alignment.Center)
-                                .height(9.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color(0xFF888C92),
-                                            Color(0xFFF0F2F5),
-                                            Color(0xFFC2C6CC),
-                                            Color(0xFF72767D),
-                                            Color(0xFFA0A4AA)
-                                        )
-                                    )
-                                )
-                        )
-                        // 左右金属法兰座
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .size(width = 10.dp, height = 24.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF6B6F75), Color(0xFFDCE0E5), Color(0xFF5D6168))))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(width = 10.dp, height = 24.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF6B6F75), Color(0xFFDCE0E5), Color(0xFF5D6168))))
-                        )
-                    }
+                    )
                 }
 
                 // 挂衣队列（支持手指左右横扫拨开 + 点选展开 + 再次点击进入聚焦）
@@ -519,7 +420,7 @@ fun RackShowroomScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = railTopY - 6.dp)
+                        .offset(y = railTopY - 4.dp)
                         .graphicsLayer {
                             scaleX = bgRackScale
                             scaleY = bgRackScale
@@ -559,63 +460,194 @@ fun RackShowroomScreen(
                     }
                 }
 
-                // Overview 底部 70% 液态玻璃操作按钮与引导提示
+                // Overview 底部纯白圆角详情卡（概念图 05：分页点胶囊 + 标题·暖桃点 + 价格 + 版型标签 + 「加入衣橱」/「上台 3D 试穿」+ 保留 2D 挂衣入口）
                 if (mode == NativeRackMode.RACK_OVERVIEW) {
+                    val activeIdx = (expandedIndex ?: focusedIndex).coerceIn(0, items.lastIndex)
+                    val activeItem = items[activeIdx]
+                    val activeCw = activeItem.colorways[currentColorIndex(activeItem)]
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = OotdSpacing.Space250, start = OotdSpacing.Space250, end = OotdSpacing.Space250),
+                            .fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)) {
-                            LiquidGlassPillButton(
-                                onClick = {
-                                    val idx = expandedIndex ?: focusedIndex
-                                    focusedIndex = idx
-                                    val cwIdx = currentColorIndex(items[idx])
-                                    wipeBaseColorIdx = cwIdx
-                                    wipeIncomingColorIdx = null
-                                    mode = NativeRackMode.PDP_VIEW
-                                },
-                                tone = LiquidGlassTone.CLEAR,
+                        // 分页小圆点胶囊 + 轻巧「+ 2D 挂衣」入口
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LiquidGlassSurface(
                                 darkSurface = rackIsDark,
-                                minHeight = OotdTouchTarget.Min,
-                                elevation = 8.dp,
-                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
+                                elevation = 4.dp
                             ) {
-                                Text(
-                                    text = "查看详情与尺码",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    items.indices.forEach { dotIdx ->
+                                        val sel = dotIdx == activeIdx
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (sel) 7.dp else 5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (sel) OotdAccentIndigo else RackInkMuted.copy(alpha = 0.42f))
+                                                .clickable {
+                                                    expandedIndex = dotIdx
+                                                    focusedIndex = dotIdx
+                                                }
+                                        )
+                                    }
+                                }
                             }
                             LiquidGlassPillButton(
-                                onClick = {
-                                    val idx = expandedIndex ?: focusedIndex
-                                    onTryOnGarment(items[idx].linkedAssetId)
-                                },
-                                tone = LiquidGlassTone.OBSIDIAN_CTA,
+                                onClick = { showUpload2dDialog = true },
                                 darkSurface = rackIsDark,
-                                minHeight = OotdTouchTarget.Min,
-                                elevation = 10.dp,
-                                contentPadding = PaddingValues(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150)
+                                minHeight = 28.dp,
+                                elevation = 4.dp,
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                                accessibilityLabel = "上传 2D 衣物图挂上衣架"
                             ) {
                                 Text(
-                                    text = "3D 上身试穿 ↗",
-                                    fontSize = 11.5.sp,
+                                    text = "+ 2D 挂衣",
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp
+                                    color = RackInk
                                 )
                             }
                         }
-                        Text(
-                            text = "轻点拨开衣架 · 再次点击进入单品 3D 翻面与渐变试色",
-                            fontSize = 10.5.sp,
-                            letterSpacing = 0.8.sp,
-                            color = RackInkMuted
-                        )
+
+                        // 底部 V3 白色头层真皮软包单品详情卡（暖象牙白微渐变 + 26dp 柔和圆角 + 内嵌 1px 压线滚边）
+                        IvoryLeatherBottomSheet(
+                            topCornerRadius = 26.dp,
+                            pipingInset = 5.dp,
+                            elevation = 12.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // 顶栏拖拽小横条
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .width(34.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(OotdHairlineStrong)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = activeItem.title,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = OotdInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OotdWarmPeach)
+                                            )
+                                        }
+                                        Text(
+                                            text = "${selectedSize} 码 · ${activeCw.name} · ${activeItem.subtitle}",
+                                            fontSize = 12.sp,
+                                            color = RackInkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = activeItem.price,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OotdInk
+                                    )
+                                }
+
+                                // 工艺/版型轻灰标签胶囊
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("适中版型", "微挺括", "春秋适穿").forEach { tag ->
+                                        Surface(
+                                            shape = RoundedCornerShape(OotdRadius.Pill),
+                                            color = OotdLinen
+                                        ) {
+                                            Text(
+                                                text = tag,
+                                                fontSize = 11.sp,
+                                                color = RackInkMuted,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 双按钮：左描边「加入衣橱」+ 右深牛仔蓝「上台 3D 试穿」
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            focusedIndex = activeIdx
+                                            val cwIdx = currentColorIndex(activeItem)
+                                            wipeBaseColorIdx = cwIdx
+                                            wipeIncomingColorIdx = null
+                                            mode = NativeRackMode.PDP_VIEW
+                                        },
+                                        shape = RoundedCornerShape(OotdRadius.Pill),
+                                        border = BorderStroke(1.dp, OotdHairlineStrong),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                    ) {
+                                        Text(
+                                            text = "加入衣橱",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = OotdInk
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onTryOnGarment(activeItem.linkedAssetId) },
+                                        shape = RoundedCornerShape(OotdRadius.Pill),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = OotdAccentIndigo,
+                                            contentColor = OotdOnInk
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1.15f)
+                                            .height(48.dp)
+                                    ) {
+                                        Text(
+                                            text = "上台 3D 试穿",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1079,14 +1111,14 @@ fun RackShowroomScreen(
             }
         }
 
-        // ================================================================
-        // 6. 底部常驻无缝跑马灯（永不卸载重置，跨 Overview / Focus / PDP 持续流动）
-        // ================================================================
-        PersistentRackMarquee(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-        )
+        // 仅在 PDP_VIEW 保留细条品牌标记，Overview / Focus 按概念图 05 保持干净纯白底卡与画廊留白
+        if (isPdp) {
+            PersistentRackMarquee(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+            )
+        }
     }
 
     // 「+ 2D 挂衣」本地选图弹窗（支持用户用自己的 2D 衣服图直接挂上软件里的金属衣架！）
@@ -1449,6 +1481,45 @@ private fun HangingSwatchTag(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 8.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun NordicFrontBackTopPill(
+    isBack: Boolean,
+    darkSurface: Boolean,
+    onSelectBack: (Boolean) -> Unit
+) {
+    val activeBg = if (LocalOotdHighContrast.current) Color(0xFFFFD60A) else OotdAccentIndigo
+    val activeFg = if (LocalOotdHighContrast.current) Color.Black else Color.White
+    LiquidGlassSurface(
+        darkSurface = darkSurface,
+        elevation = 6.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("正面" to false, "背面" to true).forEach { (label, backFlag) ->
+                val active = isBack == backFlag
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(OotdRadius.Pill))
+                        .background(if (active) activeBg else Color.Transparent)
+                        .clickable { onSelectBack(backFlag) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) activeFg else RackInk
+                    )
+                }
+            }
         }
     }
 }

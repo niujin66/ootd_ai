@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,9 +41,11 @@ import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.SavedOutfit
 import com.ootd.ai.ui.components.GarmentThumbnailWell
+import com.ootd.ai.ui.components.NordicEditorialHeader
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.garmentWellColorFor
 import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
 import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdAlabaster
@@ -55,7 +58,10 @@ import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdNavy
 import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 
 /**
  * 搭配灵感集 Tab：
@@ -89,13 +95,21 @@ fun LookbookScreen(
         }
         val missingIds = outfit.garmentIds.filterNot { garmentsById.containsKey(it) }
         if (missingIds.isNotEmpty()) {
-            applyNotice = "当前模特（${assets.personDisplayName}）缺少 ${missingIds.joinToString("、")}，无法完整恢复该搭配"
+            val missingNames = missingIds.map { gid ->
+                GarmentUiCatalog.resolveVisualMeta(
+                    garment = GarmentOption(assetId = gid, label = "", path = ""),
+                    customMetaMap = customMetaMap,
+                    catalogVersion = catalogVersion
+                ).shortName
+            }
+            applyNotice = "当前模特（${assets.personDisplayName}）暂缺「${missingNames.joinToString("、")}」，暂无法完整恢复该搭配"
             return
         }
         applyNotice = null
         onApplyOutfit(outfit)
     }
 
+    val layoutMetrics = LocalOotdLayoutMetrics.current
     val bottomDockInset = LocalOotdBottomDockInset.current
 
     Column(
@@ -103,31 +117,33 @@ fun LookbookScreen(
             .fillMaxSize()
             .background(OotdAlabaster)
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = bottomDockInset + 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(
+                start = layoutMetrics.screenMargin,
+                end = layoutMetrics.screenMargin,
+                top = OotdSpacing.Space200,
+                bottom = bottomDockInset + OotdSpacing.Space300
+            ),
+        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "搭配灵感集",
-                style = MaterialTheme.typography.headlineMedium,
-                color = OotdInk,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = onEnterTryOn,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OotdHairlineStrong),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = OotdPaper, contentColor = OotdInk),
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
-            ) {
-                Text("+ 新建搭配", style = MaterialTheme.typography.labelLarge)
+        NordicEditorialHeader(
+            englishTitle = "搭配集",
+            subtitle = "收藏和常穿搭配",
+            showPeachDot = true,
+            trailing = {
+                Button(
+                    onClick = onEnterTryOn,
+                    shape = RoundedCornerShape(OotdRadius.Pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = OotdAccentIndigo,
+                        contentColor = OotdOnInk
+                    ),
+                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space100),
+                    modifier = Modifier.heightIn(min = OotdTouchTarget.Min)
+                ) {
+                    Text("+ 新建搭配", style = MaterialTheme.typography.labelLarge)
+                }
             }
-        }
+        )
 
         applyNotice?.let { msg ->
             Surface(
@@ -167,7 +183,7 @@ fun LookbookScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "还没有收藏的造型，在试衣间点击右上角书签即可保存。",
+                    text = "还没有收藏搭配，试衣时点右侧书签就能存下来。",
                     style = MaterialTheme.typography.bodySmall,
                     color = OotdInkMuted,
                     modifier = Modifier.padding(16.dp)
@@ -223,16 +239,16 @@ private fun OutfitLookCard(
 ) {
     var expandReason by remember { mutableStateOf(false) }
 
-    Surface(
-        color = OotdPaper,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, OotdHairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
+        Surface(
+            color = OotdPaper,
+            shape = RoundedCornerShape(OotdRadius.Medium),
+            border = BorderStroke(1.dp, OotdHairline),
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Column(
+                modifier = Modifier.padding(OotdSpacing.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,38 +44,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ootd.ai.R
 import com.ootd.ai.data.ActiveAssets
 import com.ootd.ai.data.GarmentOption
-import androidx.compose.foundation.layout.PaddingValues
 import com.ootd.ai.ui.components.GarmentThumbnailWell
-import com.ootd.ai.ui.components.LiquidGlassPillButton
+import com.ootd.ai.ui.components.IvoryLeatherSurface
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
 import com.ootd.ai.ui.components.LiquidGlassSurface
 import com.ootd.ai.ui.components.LiquidGlassTone
+import com.ootd.ai.ui.components.NordicEditorialHeader
+import com.ootd.ai.ui.components.NordicGalleryStageBackdrop
+import com.ootd.ai.ui.components.NordicLightOakRail
+import com.ootd.ai.ui.components.NordicOakHangerWell
+import com.ootd.ai.ui.components.NordicStageVariant
 import com.ootd.ai.ui.components.OotdChevronIcon
 import com.ootd.ai.ui.components.OotdGuideBookIcon
 import com.ootd.ai.ui.components.OotdScanIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
 import com.ootd.ai.ui.theme.AndroidTheme
 import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
+import com.ootd.ai.ui.theme.LocalOotdHighContrast
 import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
-import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdAlabaster
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdHairlineStrong
@@ -85,15 +90,14 @@ import com.ootd.ai.ui.theme.OotdOnInk
 import com.ootd.ai.ui.theme.OotdPaper
 import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdSpacing
-import com.ootd.ai.ui.theme.OotdStudioColors
 import com.ootd.ai.ui.theme.OotdTouchTarget
 
 /**
- * 「衣序」灵感首页：
- * 1. 页头：衣序 OOTD ATELIER + 右上 3D 采集
- * 2. 封面：真实匹配当前人物与目录的整套穿搭（点封面或主按钮穿同一套进入试衣间）
- * 3. 换个场合：2×2 轻量分隔线网格（右接「全部搭配」切换至搭配页）
- * 4. 可展开「三步学会试穿」：保留 #27 全部引导文案与可达性
+ * 「衣序」V2 灵感首页（浅暖白 × 北欧原木画廊风，严格对齐概念图 01）：
+ * 1. 浅白极简衬线页头：`OOTD` / `ATELIER •` + 右上悬浮轻雾玻璃扫描入口；
+ * 2. 高屏占比大理石 × 淡黄折页 × 浅橡木圆台 3D 展示台（左上 `LOOK 01` + 深牛仔蓝 `3D TRY-ON`，右下轻雾玻璃 `360° · S/M/L`）；
+ * 3. 紧接原木衣杆与纯白 `ON-THE-RACK` 数字衣架展厅预览卡；
+ * 4. 完整保留既有「换个场合」切换、「三步学会试穿」引导与盲人语音穿搭助手快捷入口。
  */
 @Composable
 fun HomeScreen(
@@ -134,7 +138,7 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(OotdAlabaster)
     ) {
         val layoutMetrics = LocalOotdLayoutMetrics.current
         val bottomDockInset = LocalOotdBottomDockInset.current
@@ -150,65 +154,29 @@ fun HomeScreen(
                 .verticalScroll(scrollState)
                 .padding(bottom = bottomDockInset + OotdSpacing.Space300)
         ) {
-            // 1. 画廊页头（56–60 dp）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .padding(horizontal = horizontalPad, vertical = OotdSpacing.Space075),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.mascot_bunny),
-                        contentDescription = "衣序吉祥物",
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .border(0.8.dp, OotdHairlineStrong, CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                    Spacer(Modifier.width(OotdSpacing.Space100))
-                    Text(
-                        text = "衣序",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = OotdInk,
-                        maxLines = 1
-                    )
-                    if (!isCompactWidth && fontScale < 1.35f) {
-                        Spacer(Modifier.width(OotdSpacing.Space150))
-                        Text(
-                            text = "OOTD ATELIER",
-                            style = MaterialTheme.typography.labelMedium,
-                            letterSpacing = 2.sp,
-                            color = OotdInkMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            // 1. 浅白极简衬线页头（OOTD / ATELIER • + 扫描入口）
+            NordicEditorialHeader(
+                englishTitle = "OOTD",
+                subtitle = "ATELIER",
+                showPeachDot = true,
+                modifier = Modifier.padding(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = OotdSpacing.Space150,
+                    bottom = OotdSpacing.Space100
+                ),
+                trailing = {
+                    LiquidGlassCircleButton(
+                        onClick = onEnterCaptureGuide,
+                        tone = LiquidGlassTone.CLEAR,
+                        size = OotdTouchTarget.Min,
+                        elevation = 6.dp,
+                        accessibilityLabel = "打开 3D 采集引导"
+                    ) {
+                        OotdScanIcon(tint = OotdInk, modifier = Modifier.size(20.dp))
                     }
                 }
-
-                LiquidGlassPillButton(
-                    onClick = onEnterCaptureGuide,
-                    tone = LiquidGlassTone.FROSTED,
-                    minHeight = OotdTouchTarget.Min,
-                    elevation = 6.dp,
-                    contentPadding = PaddingValues(horizontal = OotdSpacing.Space150, vertical = OotdSpacing.Space100),
-                    accessibilityLabel = "打开 3D 采集引导"
-                ) {
-                    OotdScanIcon(tint = OotdInk, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "3D 采集",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OotdInk,
-                        maxLines = 1
-                    )
-                }
-            }
+            )
 
             // 盲人模式开启时在首页顶部展示醒目超大语音穿搭台入口
             if (blindModeEnabled) {
@@ -245,7 +213,7 @@ fun HomeScreen(
                 }
             }
 
-            // 2. 封面区域（暖白自然过渡，无外层白卡）
+            // 2. 高屏占比北欧画廊 3D 展示台（白色大理石 + 淡黄折页 + 浅橡木圆台 + 雾蓝 360° 弧线）
             when {
                 featured == null && assetsLoading -> {
                     HeroSkeletonPlaceholder(horizontalPad = horizontalPad)
@@ -286,103 +254,30 @@ fun HomeScreen(
                         }
                     }
 
-                    HeroLookShowcase(
+                    NordicHeroGalleryStage(
                         featured = featured,
                         customThumbMap = customThumbMap,
                         customMetaMap = customMetaMap,
-                        stacked = stackedLayout,
-                        horizontalPad = horizontalPad,
+                        isLargeFont = isLargeFont,
                         onLaunch = launchFeatured
                     )
                 }
             }
 
-            Spacer(Modifier.height(OotdSpacing.Space200))
+            Spacer(Modifier.height(OotdSpacing.Space150))
 
-            // 2.5 On-the-Rack 数字衣架展厅入口卡（静态内容卡严格保持不透明锐利，符合分层规范并完整响应盲人高对比）
-            Surface(
-                shape = RoundedCornerShape(OotdRadius.Medium),
-                color = OotdPaper,
-                border = BorderStroke(1.dp, OotdHairlineStrong),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPad)
-                    .clip(RoundedCornerShape(OotdRadius.Medium))
-                    .clickable(onClick = onOpenRackShowroom)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OotdSpacing.Space200, vertical = OotdSpacing.Space150),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space150),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(OotdRadius.Small),
-                            color = OotdAccentIndigoSoft,
-                            border = BorderStroke(1.dp, OotdHairline),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.mascot_bunny),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space025)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space075)
-                            ) {
-                                Text(
-                                    text = "数字衣架展厅",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OotdInk
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = OotdAccentIndigoSoft
-                                ) {
-                                    Text(
-                                        text = "ON-THE-RACK",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.sp,
-                                        color = OotdAccentIndigo,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "拨开金属衣架 · 3D 正反翻面 · 羽化试色 · 支持 2D 挂衣",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OotdInkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Text(
-                        text = "进入 ›",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OotdAccentIndigo
-                    )
-                }
-            }
+            // 3. ON-THE-RACK 原木衣杆预览 + 纯白入口卡（复刻概念图 01 下半部分）
+            HomeOnTheRackPreviewSection(
+                assets = activeAssets,
+                customThumbMap = customThumbMap,
+                customMetaMap = customMetaMap,
+                horizontalPad = horizontalPad,
+                onOpenRackShowroom = onOpenRackShowroom
+            )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(OotdSpacing.Space250))
 
-            // 3. 换个场合
+            // 4. 换个场合（保留原有场合快速试穿网格）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -410,7 +305,7 @@ fun HomeScreen(
                         Text(
                             text = "全部搭配 ›",
                             style = MaterialTheme.typography.labelLarge,
-                            color = OotdInkMuted
+                            color = OotdAccentIndigo
                         )
                     }
                 }
@@ -486,7 +381,7 @@ fun HomeScreen(
                 color = OotdHairline
             )
 
-            // 4. 三步学会试穿（原地展开）
+            // 5. 三步学会试穿（保留 #27 全部引导文案与可达性）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -523,21 +418,9 @@ fun HomeScreen(
                             .padding(top = 4.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        GuideStepRow(
-                            index = 1,
-                            title = "选择场合与偏好",
-                            detail = "选上班或休闲，再挑喜欢的配色。"
-                        )
-                        GuideStepRow(
-                            index = 2,
-                            title = "查看推荐并换衣",
-                            detail = "试一整套，也可以只换一件。"
-                        )
-                        GuideStepRow(
-                            index = 3,
-                            title = "拖动查看正侧背",
-                            detail = "双指放大看细节，满意后收藏。"
-                        )
+                        GuideStepRow(1, "选择场合与偏好", "选上班或休闲，再挑喜欢的配色。")
+                        GuideStepRow(2, "查看推荐并换衣", "试一整套，也可以只换一件。")
+                        GuideStepRow(3, "拖动查看正侧背", "双指放大看细节，满意后收藏。")
                     }
                 }
             }
@@ -545,249 +428,237 @@ fun HomeScreen(
     }
 }
 
+/**
+ * 概念图 01 核心舞台：满宽白色大理石 + 右侧淡黄折页 + 浅橡木圆台 + 模特立于台面 + 左上 LOOK 01 / 3D TRY-ON + 右下轻雾玻璃 360° · S/M/L。
+ */
 @Composable
-private fun HeroLookShowcase(
+private fun NordicHeroGalleryStage(
     featured: FeaturedLookUi,
     customThumbMap: Map<String, String>,
     customMetaMap: Map<String, GarmentVisualMeta>,
-    stacked: Boolean,
-    horizontalPad: androidx.compose.ui.unit.Dp,
+    isLargeFont: Boolean,
     onLaunch: () -> Unit
 ) {
-    val talkBackDesc = "${featured.title}，${featured.subtitle}，3D 试穿这套"
-    val backdropBrush = Brush.verticalGradient(
-        colors = listOf(OotdAlabaster, OotdLinen)
-    )
+    val highContrast = LocalOotdHighContrast.current
+    val talkBackDesc = "LOOK 01，${featured.title}，${featured.subtitle}，进入 3D 试穿"
+    val stageHeight = if (isLargeFont) 420.dp else 460.dp
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(backdropBrush)
+            .height(stageHeight)
             .clickable(role = Role.Button, onClick = onLaunch)
             .semantics(mergeDescendants = true) { contentDescription = talkBackDesc }
     ) {
-        if (stacked) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPad, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HeroVisualMedia(
-                    featured = featured,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                )
-                HeroTextAndAction(
-                    featured = featured,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(408.dp)
-                    .padding(start = horizontalPad, end = 6.dp, top = 8.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeroTextAndAction(
-                    featured = featured,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .padding(end = 6.dp)
-                )
-                HeroVisualMedia(
-                    featured = featured,
-                    customThumbMap = customThumbMap,
-                    customMetaMap = customMetaMap,
-                    modifier = Modifier
-                        .weight(0.55f)
-                        .fillMaxHeight()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroTextAndAction(
-    featured: FeaturedLookUi,
-    customThumbMap: Map<String, String>,
-    customMetaMap: Map<String, GarmentVisualMeta>,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (featured.eyebrow != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .width(18.dp)
-                        .height(1.8.dp)
-                        .background(OotdAccentIndigo)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = featured.eyebrow,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = OotdAccentIndigo
-                )
-            }
-        }
-
-        Text(
-            text = featured.title,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 29.sp,
-            lineHeight = 35.sp,
-            color = OotdInk,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+        // 1. 白色大理石 × 淡黄手风琴折页 × 浅橡木圆台 × 雾蓝 360° 弧线
+        NordicGalleryStageBackdrop(
+            variant = NordicStageVariant.GALLERY_STAGE,
+            show2dOakTurntable = true,
+            showContactShadow = true,
+            showRotationArc = true,
+            turntableCenterYFraction = 0.845f,
+            modifier = Modifier.fillMaxSize()
         )
 
-        Text(
-            text = featured.subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = OotdInkMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        if (featured.items.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                featured.items.take(2).forEach { g ->
-                    val meta = GarmentUiCatalog.resolveVisualMeta(g, customMetaMap, featured.catalogVersion)
-                    GarmentThumbnailWell(
-                        assetId = g.assetId,
-                        meta = meta,
-                        customThumbPath = customThumbMap[g.assetId],
-                        catalogVersion = featured.catalogVersion,
-                        garmentLabel = g.label,
-                        imagePadding = 5.dp,
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                }
-                if (featured.items.size > 2) {
-                    Surface(
-                        color = OotdPaper.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, OotdHairline)
-                    ) {
-                        Text(
-                            text = "+${featured.items.size - 2}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = OotdInkMuted,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+        // 2. 模特或单品主次视觉立于浅橡木圆台中心（四周留足深邃画廊留白，绝不逼仄遮字）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 56.dp, bottom = 68.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            if (featured.coverKind == HeroCoverKind.V5_PERSON001_DARK_CARGO) {
+                Image(
+                    painter = painterResource(id = R.drawable.hero_v5_person001_dark_cargo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomCenter,
+                    modifier = Modifier.fillMaxHeight(0.84f)
+                )
+            } else {
+                val mainItem = featured.items.firstOrNull { it.slot == LayeredOutfitState.SLOT_OUTERWEAR }
+                    ?: featured.items.firstOrNull()
+                val sideItem = featured.items.firstOrNull { it.assetId != mainItem?.assetId }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
+                    if (mainItem != null) {
+                        val mainMeta = GarmentUiCatalog.resolveVisualMeta(mainItem, customMetaMap, featured.catalogVersion)
+                        GarmentThumbnailWell(
+                            assetId = mainItem.assetId,
+                            meta = mainMeta,
+                            customThumbPath = customThumbMap[mainItem.assetId],
+                            catalogVersion = featured.catalogVersion,
+                            garmentLabel = mainItem.label,
+                            wellColor = Color.Transparent,
+                            imagePadding = 6.dp,
+                            modifier = Modifier.size(width = 160.dp, height = 240.dp)
+                        )
+                    }
+                    if (sideItem != null) {
+                        val sideMeta = GarmentUiCatalog.resolveVisualMeta(sideItem, customMetaMap, featured.catalogVersion)
+                        GarmentThumbnailWell(
+                            assetId = sideItem.assetId,
+                            meta = sideMeta,
+                            customThumbPath = customThumbMap[sideItem.assetId],
+                            catalogVersion = featured.catalogVersion,
+                            garmentLabel = sideItem.label,
+                            wellColor = Color.Transparent,
+                            imagePadding = 6.dp,
+                            modifier = Modifier.size(width = 112.dp, height = 168.dp)
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-
-        // 主按钮外观（实色锐利高对比主 CTA，严格符合分层规范并在盲人模式下自动切为亮黄×黑字）
-        Surface(
-            color = OotdNavy,
-            shape = RoundedCornerShape(OotdRadius.Pill),
+        // 3. 左上角：LOOK 01 微标签 + 深牛仔蓝「3D TRY-ON」主行动胶囊
+        Column(
             modifier = Modifier
-                .heightIn(min = OotdTouchTarget.Min)
-                .clearAndSetSemantics { }
+                .align(Alignment.TopStart)
+                .padding(start = 18.dp, top = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = OotdSpacing.Space250, vertical = OotdSpacing.Space150),
-                verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = "LOOK 01",
+                style = MaterialTheme.typography.labelLarge,
+                letterSpacing = 1.6.sp,
+                color = if (highContrast) OotdInk else Color(0xFF2B3440)
+            )
+            Surface(
+                color = OotdAccentIndigo,
+                shape = RoundedCornerShape(OotdRadius.Pill),
+                shadowElevation = if (highContrast) 0.dp else 4.dp,
+                border = if (highContrast) BorderStroke(1.5.dp, OotdHairlineStrong) else null
             ) {
                 Text(
-                    text = "3D 试穿这套",
+                    text = "3D TRY-ON",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
                     color = OotdOnInk,
-                    maxLines = 1
-                )
-                Spacer(Modifier.width(OotdSpacing.Space100))
-                Text(
-                    text = "→",
-                    color = OotdOnInk,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                 )
             }
+        }
+
+        // 4. 右下角：轻雾化高通透液态玻璃「360° · S/M/L」悬浮胶囊
+        LiquidGlassSurface(
+            tone = LiquidGlassTone.CLEAR,
+            elevation = 6.dp,
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 92.dp)
+        ) {
+            Text(
+                text = "360° · S/M/L",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = OotdInk,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
         }
     }
 }
 
+/**
+ * 概念图 01 下半部分：浅橡木水平衣杆 + 纯白圆角 ON-THE-RACK 挂衣预览卡（点击直达数字衣架展厅）。
+ */
 @Composable
-private fun HeroVisualMedia(
-    featured: FeaturedLookUi,
+private fun HomeOnTheRackPreviewSection(
+    assets: ActiveAssets?,
     customThumbMap: Map<String, String>,
     customMetaMap: Map<String, GarmentVisualMeta>,
-    modifier: Modifier = Modifier
+    horizontalPad: Dp,
+    onOpenRackShowroom: () -> Unit
 ) {
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.BottomCenter
+    val previewGarments = remember(assets) {
+        assets?.garments?.take(3).orEmpty()
+    }
+    val catalogVersion = assets?.catalogVersion.orEmpty()
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (featured.coverKind == HeroCoverKind.V5_PERSON001_DARK_CARGO) {
-            Image(
-                painter = painterResource(id = R.drawable.hero_v5_person001_dark_cargo),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomCenter,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            // 非 V5 默认搭配时，使用真实单品主次陈列（不复用错人脸或虚构造型图）
-            val mainItem = featured.items.firstOrNull { it.slot == LayeredOutfitState.SLOT_OUTERWEAR }
-                ?: featured.items.firstOrNull()
-            val sideItem = featured.items.firstOrNull { it.assetId != mainItem?.assetId }
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (sideItem != null) {
-                    val sideMeta = GarmentUiCatalog.resolveVisualMeta(sideItem, customMetaMap, featured.catalogVersion)
-                    GarmentThumbnailWell(
-                        assetId = sideItem.assetId,
-                        meta = sideMeta,
-                        customThumbPath = customThumbMap[sideItem.assetId],
-                        catalogVersion = featured.catalogVersion,
-                        garmentLabel = sideItem.label,
-                        imagePadding = 8.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 8.dp, bottom = 12.dp)
-                            .size(width = 112.dp, height = 140.dp)
-                            .clip(RoundedCornerShape(14.dp))
+        // 满宽浅橡木展示衣杆
+        NordicLightOakRail(
+            barHeight = 9.dp,
+            showShadow = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        IvoryLeatherSurface(
+            cornerRadius = 24.dp,
+            pipingInset = 4.5.dp,
+            elevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPad)
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(onClick = onOpenRackShowroom)
+                .semantics { contentDescription = "进入 ON-THE-RACK 数字衣架展厅" }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "ON-THE-RACK",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                            color = OotdInk
+                        )
+                        Text(
+                            text = "数字衣架展厅 · 拨开原木衣架与 3D 翻面试色",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OotdInkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "进入 ›",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OotdAccentIndigo
                     )
                 }
-                if (mainItem != null) {
-                    val mainMeta = GarmentUiCatalog.resolveVisualMeta(mainItem, customMetaMap, featured.catalogVersion)
-                    GarmentThumbnailWell(
-                        assetId = mainItem.assetId,
-                        meta = mainMeta,
-                        customThumbPath = customThumbMap[mainItem.assetId],
-                        catalogVersion = featured.catalogVersion,
-                        garmentLabel = mainItem.label,
-                        imagePadding = 10.dp,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 6.dp, top = 12.dp)
-                            .size(width = 152.dp, height = 216.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                    )
+
+                if (previewGarments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        previewGarments.forEach { g ->
+                            val meta = GarmentUiCatalog.resolveVisualMeta(g, customMetaMap, catalogVersion)
+                            NordicOakHangerWell(
+                                assetId = g.assetId,
+                                meta = meta,
+                                customThumbPath = customThumbMap[g.assetId],
+                                catalogVersion = catalogVersion,
+                                garmentLabel = g.label,
+                                show3dBadge = false,
+                                showTopRail = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(0.92f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -795,34 +666,20 @@ private fun HeroVisualMedia(
 }
 
 @Composable
-private fun HeroSkeletonPlaceholder(horizontalPad: androidx.compose.ui.unit.Dp) {
-    Row(
+private fun HeroSkeletonPlaceholder(horizontalPad: Dp) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(400.dp)
-            .padding(horizontal = horizontalPad, vertical = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(0.45f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(72.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(OotdLinen))
-            Box(Modifier.width(120.dp).height(34.dp).clip(RoundedCornerShape(8.dp)).background(OotdLinen))
-            Box(Modifier.width(140.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(OotdLinen))
-            Box(Modifier.width(138.dp).height(48.dp).clip(RoundedCornerShape(11.dp)).background(OotdLinen))
-        }
-        Box(
-            modifier = Modifier
-                .weight(0.55f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp))
-                .background(OotdLinen)
-        )
-    }
+            .height(420.dp)
+            .padding(horizontal = horizontalPad, vertical = 12.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(OotdLinen)
+    )
 }
 
 @Composable
 private fun HeroLoadFallback(
-    horizontalPad: androidx.compose.ui.unit.Dp,
+    horizontalPad: Dp,
     syncError: String?,
     onRetry: () -> Unit,
     onEnterTryOn: () -> Unit
@@ -842,13 +699,13 @@ private fun HeroLoadFallback(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = onRetry,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(OotdRadius.Pill),
                 colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("重新加载") }
             OutlinedButton(
                 onClick = onEnterTryOn,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(OotdRadius.Pill),
                 border = BorderStroke(1.dp, OotdHairlineStrong),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("打开试衣间", color = OotdInk) }
@@ -858,7 +715,7 @@ private fun HeroLoadFallback(
 
 @Composable
 private fun HeroEmptyWardrobe(
-    horizontalPad: androidx.compose.ui.unit.Dp,
+    horizontalPad: Dp,
     onOpenWardrobe: () -> Unit,
     onEnterTryOn: () -> Unit
 ) {
@@ -873,13 +730,13 @@ private fun HeroEmptyWardrobe(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = onOpenWardrobe,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(OotdRadius.Pill),
                 colors = ButtonDefaults.buttonColors(containerColor = OotdNavy, contentColor = OotdOnInk),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("去衣橱添加衣物") }
             OutlinedButton(
                 onClick = onEnterTryOn,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(OotdRadius.Pill),
                 border = BorderStroke(1.dp, OotdHairlineStrong),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("打开试衣间", color = OotdInk) }

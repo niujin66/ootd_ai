@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -115,7 +116,19 @@ import com.ootd.ai.capture.SectorQuality
 import com.ootd.ai.capture.TargetedReshootPlan
 import com.ootd.ai.capture.TrafficLight
 import com.ootd.ai.data.RemotePerson
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.components.NordicEditorialHeader
 import com.ootd.ai.ui.components.ReconstructUploadCard
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
+import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
+import com.ootd.ai.ui.theme.OotdAlabaster
+import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInk
+import com.ootd.ai.ui.theme.OotdInkMuted
+import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1202,65 +1215,74 @@ private fun PrepareCaptureContent(
 ) {
     var debugExpanded by remember { mutableStateOf(debugConfig.directDeepSeekEnabled) }
     var showApiKey by remember { mutableStateOf(false) }
+    val layoutMetrics = LocalOotdLayoutMetrics.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(OotdAlabaster)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = layoutMetrics.screenMargin, vertical = OotdSpacing.Space200),
+        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "3D 实时采集引导",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            OutlinedButton(onClick = onBack) {
-                Text("返回")
+        NordicEditorialHeader(
+            englishTitle = "3D CAPTURE",
+            subtitle = "3D 实拍采集引导",
+            showPeachDot = true,
+            trailing = {
+                LiquidGlassCircleButton(
+                    onClick = onBack,
+                    size = OotdTouchTarget.Min,
+                    elevation = 5.dp,
+                    accessibilityLabel = "返回上一页"
+                ) {
+                    Text("‹", color = OotdInk, fontSize = 22.sp)
+                }
             }
-        }
+        )
 
         // 上手 3 步卡，开拍前先看明白（按头部 / 衣物分别提醒实测防踩坑要点）
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            colors = CardDefaults.cardColors(containerColor = OotdAccentIndigoSoft),
+            shape = RoundedCornerShape(OotdRadius.Medium),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(OotdSpacing.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space075)
             ) {
-                Text("3 步完成高质量采集（全程一镜到底，不要按停止）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("3 步完成高质量采集（全程一镜到底，不要按停止）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = OotdInk)
                 if (config.targetType == CaptureTargetType.HEAD) {
-                    Text("① 退远 1.2–1.5 米 · 摘眼镜并避开强逆光：摘掉反光眼镜、闭口静止、长发贴肩，背窗侧向采光更清晰", style = MaterialTheme.typography.bodySmall)
-                    Text("② 25–40 秒匀速绕一圈：连人带手机走完 360°（别原地扭手腕），尽量缩短时长以减少头部晃动", style = MaterialTheme.typography.bodySmall)
-                    Text("③ 推近补五官与双耳：点「进入第 2 步」凑到 40 厘米拍正脸与左右 30° 侧脸（勿说话歪头）", style = MaterialTheme.typography.bodySmall)
+                    Text("① 退远 1.2–1.5 米 · 摘眼镜并避开强逆光：摘掉反光眼镜、闭口静止、长发贴肩，背窗侧向采光更清晰", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
+                    Text("② 25–40 秒匀速绕一圈：连人带手机走完 360°（别原地扭手腕），尽量缩短时长以减少头部晃动", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
+                    Text("③ 推近补五官与双耳：点「进入第 2 步」凑到 40 厘米拍正脸与左右 30° 侧脸（勿说话歪头）", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
                 } else {
-                    Text("① 退远 1.2–1.5 米 · 均匀柔光：将整件衣服完整装进虚线框且四周留白，避免纯黑死暗阴影", style = MaterialTheme.typography.bodySmall)
-                    Text("② 20–30 秒匀速绕一圈：保持衣物垂坠不动，拐角略停半秒防跳帧，走满正/侧/背 360°", style = MaterialTheme.typography.bodySmall)
-                    Text("③ 推近补结构细节：点「进入第 2 步」凑到 30–50 厘米拍清领口、袖口、下摆与面料纹理", style = MaterialTheme.typography.bodySmall)
+                    Text("① 退远 1.2–1.5 米 · 均匀柔光：将整件衣服完整装进虚线框且四周留白，避免纯黑死暗阴影", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
+                    Text("② 20–30 秒匀速绕一圈：保持衣物垂坠不动，拐角略停半秒防跳帧，走满正/侧/背 360°", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
+                    Text("③ 推近补结构细节：点「进入第 2 步」凑到 30–50 厘米拍清领口、袖口、下摆与面料纹理", style = MaterialTheme.typography.bodySmall, color = OotdInkMuted)
                 }
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = OotdPaper),
+            border = androidx.compose.foundation.BorderStroke(1.dp, OotdHairline),
+            shape = RoundedCornerShape(OotdRadius.Medium),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.padding(OotdSpacing.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space150)
             ) {
-                Text("1. 要拍什么？", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("1. 要拍什么？", style = MaterialTheme.typography.titleMedium, color = OotdInk)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(OotdSpacing.Space100)) {
                     CaptureTargetType.entries.forEach { type ->
                         FilterChip(
                             selected = config.targetType == type,
                             onClick = {
-                                val defaultLabel = if (type == CaptureTargetType.HEAD) "person-001" else "garment-001"
+                                val defaultLabel = if (type == CaptureTargetType.HEAD) "我的形象" else "新建单品"
                                 onConfigChange(config.copy(targetType = type, subjectLabel = defaultLabel))
                             },
                             label = { Text(type.displayLabel) }
@@ -1271,7 +1293,7 @@ private fun PrepareCaptureContent(
                 OutlinedTextField(
                     value = config.subjectLabel,
                     onValueChange = { onConfigChange(config.copy(subjectLabel = it)) },
-                    label = { Text("样本编号（如 person-001 / shirt-002）") },
+                    label = { Text("拍摄名称（如 我的造型 / 米白衬衫）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1571,15 +1593,17 @@ private fun CaptureResultContent(
         "needs_reshoot" -> "局部有漏拍 · 按下面补拍即可"
         else -> "关键画面有问题 · 建议重拍"
     }
+    val layoutMetrics = LocalOotdLayoutMetrics.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(OotdAlabaster)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = layoutMetrics.screenMargin, vertical = OotdSpacing.Space200),
+        verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1733,7 +1757,8 @@ private fun CameraPermissionDeniedContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .background(OotdAlabaster)
+            .padding(OotdSpacing.Space300),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

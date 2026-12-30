@@ -36,8 +36,8 @@ object OotdSpacing {
 object OotdRadius {
     val Small: Dp = 10.dp
     val Medium: Dp = 14.dp
-    val Large: Dp = 20.dp
-    val Dock: Dp = 28.dp
+    val Large: Dp = 24.dp
+    val Dock: Dp = 32.dp
     val Pill: Dp = 999.dp
 }
 

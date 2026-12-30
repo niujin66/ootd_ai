@@ -98,13 +98,19 @@ import com.ootd.ai.data.TotpSetupInfo
 import com.ootd.ai.data.UnifiedAuthGateway
 import com.ootd.ai.data.UserAvatarStore
 import com.ootd.ai.ui.components.AvatarPickerDialog
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
 import com.ootd.ai.ui.components.OotdShieldIcon
 import com.ootd.ai.ui.components.UserAvatarBadge
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAlabaster
+import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
 import com.ootd.ai.ui.theme.OotdRose
 import com.ootd.ai.ui.theme.OotdRoseSoft
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -469,25 +475,23 @@ fun AccountAuthScreen(
         )
     }
 
+    val layoutMetrics = LocalOotdLayoutMetrics.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(cs.background, cs.surfaceVariant.copy(alpha = 0.45f), cs.background)
-                )
-            )
+            .background(OotdAlabaster)
             .statusBarsPadding()
     ) {
-        // 顶栏
+        // 顶栏（V2 浅瓷暖白画廊 + 50% 液态玻璃返回圆钮）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = layoutMetrics.screenMargin, vertical = OotdSpacing.Space150),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TextButton(
+            LiquidGlassCircleButton(
                 onClick = {
                     if (showChangePasswordPage) {
                         showChangePasswordPage = false
@@ -496,9 +500,11 @@ fun AccountAuthScreen(
                         onBack()
                     }
                 },
-                modifier = Modifier.semantics { contentDescription = if (showChangePasswordPage) "返回账号安全中心" else "返回上一页" }
+                size = OotdTouchTarget.Min,
+                elevation = 5.dp,
+                accessibilityLabel = if (showChangePasswordPage) "返回账号安全中心" else "返回上一页"
             ) {
-                Text(if (showChangePasswordPage) "← 返回" else "← 返回", color = cs.onBackground, fontWeight = FontWeight.Medium)
+                Text("‹", color = OotdInk, fontSize = 22.sp)
             }
             Text(
                 text = when {
@@ -513,7 +519,9 @@ fun AccountAuthScreen(
             )
             TextButton(
                 onClick = { viewingLegalDoc = LegalDocType.PRIVACY_POLICY },
-                modifier = Modifier.semantics { contentDescription = "查看衣序隐私保护政策" }
+                modifier = Modifier
+                    .heightIn(min = OotdTouchTarget.Min)
+                    .semantics { contentDescription = "查看衣序隐私保护政策" }
             ) {
                 Text("隐私说明", color = cs.primary, fontSize = 13.sp)
             }

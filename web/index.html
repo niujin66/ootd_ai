@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/assets/mascot-bunny.png" />
-    <title>衣序 · 商家 3D 上新工作台 — OOTD ATELIER</title>
+    <title>衣序 · OOTD — 网页 3D 试衣与商家上新</title>
   </head>
   <body>
     <div id="app" class="studio-shell">
@@ -14,7 +14,7 @@
           <img src="/assets/mascot-bunny.png" alt="衣序吉祥物" class="brand-mascot-icon" width="26" height="26" />
           <strong class="brand-name">衣序</strong>
           <span class="brand-divider" aria-hidden="true"></span>
-          <span class="brand-tag">商家 3D 上新工作台</span>
+          <span class="brand-tag">网页试衣与商家上新</span>
         </div>
 
         <div class="bar-actions">
@@ -29,14 +29,14 @@
             <button type="button" class="seg-btn" data-backdrop="obsidian">暗调画廊</button>
           </div>
 
-          <button type="button" id="openUploadBtn" class="btn btn-outline">+ 上传衣物/模型</button>
-          <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成 OOTD 海报</button>
-          <button type="button" id="toggleBlindWebBtn" class="btn btn-outline" aria-pressed="false" title="开启或关闭盲人语音与高对比无障碍模式">无障碍语音</button>
+          <button type="button" id="openUploadBtn" class="btn btn-outline">+ 传衣服</button>
+          <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成海报</button>
+          <button type="button" id="toggleBlindWebBtn" class="btn btn-outline" aria-pressed="false" title="开启或关闭盲人语音与高对比无障碍模式">语音模式</button>
           <button type="button" id="openAccountBtn" class="btn btn-account-pill" aria-label="衣序账号与隐私中心">
             <span id="accountBtnAvatar" class="account-pill-avatar" aria-hidden="true">ID</span>
             <span id="accountBtnLabel">登录 / 隐私</span>
           </button>
-          <button type="button" id="openServerBtn" class="btn btn-ghost" aria-label="数据源与技术口径设置">
+          <button type="button" id="openServerBtn" class="btn btn-ghost" aria-label="服务连接与设置">
             <span id="sourceDot" class="status-dot is-local" aria-hidden="true"></span>
             <span id="sourceLabel">设置</span>
           </button>
@@ -59,19 +59,19 @@
             <div id="shareReadonlyBanner" class="share-readonly-banner" hidden></div>
             <div id="shareDecisionBanner" class="share-decision-banner" hidden role="status"></div>
             <div id="wornSummaryBadge" class="look-caption-pill">
-              <span class="caption-label">LOOK</span>
-              <span id="wornSummaryText">正在准备今日穿搭…</span>
+              <span class="caption-label">当前穿搭</span>
+              <span id="wornSummaryText">正在准备穿搭…</span>
             </div>
           </div>
 
           <!-- 极轻手势引导（首次拖拽旋转后自动淡出） -->
-          <div id="gestureHint" class="gesture-hint">拖拽旋转 · 滚轮缩放</div>
+          <div id="gestureHint" class="gesture-hint">拖动转着看 · 滚轮缩放</div>
 
           <!-- 加载提示 -->
           <div id="stageLoader" class="stage-loader" aria-live="polite">
             <div class="loader-card">
               <span class="spinner" aria-hidden="true"></span>
-              <span id="stageLoaderText">正在准备试衣造型…</span>
+              <span id="stageLoaderText">正在打开试衣间…</span>
             </div>
           </div>
 
@@ -158,61 +158,61 @@
                   <strong id="kpiTryons" class="kpi-val">0</strong>
                 </div>
                 <div class="merchant-kpi-card">
-                  <span class="kpi-label">待建档任务</span>
+                  <span class="kpi-label">建模中</span>
                   <strong id="kpiPendingJobs" class="kpi-val">0</strong>
                 </div>
               </div>
 
-              <!-- 步骤 1：1 分钟环拍视频 3D 建档 -->
+              <!-- 步骤 1：拍 1 分钟视频，生成 3D 衣服 -->
               <div class="merchant-step-card" id="merchantScanCard">
                 <div class="merchant-step-head">
                   <div class="merchant-step-title-wrap">
                     <span class="step-num">1</span>
-                    <h3>1 分钟环拍视频 3D 建档</h3>
+                    <h3>拍 1 分钟视频，生成 3D 衣服</h3>
                   </div>
-                  <button type="button" id="jumpPhotoGlbBtn" class="text-action">照片 / GLB →</button>
+                  <button type="button" id="jumpPhotoGlbBtn" class="text-action">传照片 / 3D 文件 →</button>
                 </div>
 
                 <div id="scanRemoteNotice" class="scan-notice-box" hidden>
-                  <span>GPU 视频建档需连接远端服务；本地可先在下方直接录入已有 3D 商品演示上架。</span>
-                  <button type="button" id="scanOpenServerBtn" class="text-action">连接服务 →</button>
+                  <span>视频生成 3D 需要先连上后端服务；离线时可以先用下面的 3D 衣服试着上架。</span>
+                  <button type="button" id="scanOpenServerBtn" class="text-action">去连接 →</button>
                 </div>
 
                 <div class="field">
-                  <span>建档类型</span>
+                  <span>扫描类型</span>
                   <div id="scanModeGroup" class="template-grid">
-                    <button type="button" class="template-btn is-active" data-scan-mode="garment">商品成衣 (2DGS)</button>
-                    <button type="button" class="template-btn" data-scan-mode="head">真人头模 (2DGS)</button>
+                    <button type="button" class="template-btn is-active" data-scan-mode="garment">用 2DGS 扫描衣服建模</button>
+                    <button type="button" class="template-btn" data-scan-mode="head">用 2DGS 扫描真人建模</button>
                   </div>
                 </div>
 
                 <div id="scanSlotRow" class="field">
-                  <span>成衣归属槽位</span>
+                  <span>衣服分类</span>
                   <div id="scanSlotGroup" class="template-grid template-grid-3">
                     <button type="button" class="template-btn is-active" data-scan-slot="outerwear">外套</button>
                     <button type="button" class="template-btn" data-scan-slot="inner_top">内搭</button>
-                    <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="当前暂不支持下装视频自动重建">下装(待开)</button>
+                    <button type="button" class="template-btn" data-scan-slot="bottom" disabled title="裤装视频自动建模即将开放">下装(即将支持)</button>
                   </div>
                 </div>
 
                 <label class="drop-zone drop-zone-compact" for="scanVideoInput">
                   <input id="scanVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden />
                   <div id="scanFileSummary" class="drop-placeholder">
-                    <strong>点击选择 360° 环拍视频 (.mp4 / .mov)</strong>
-                    <span>建议 20–45 秒绕拍，支持最大 512 MiB</span>
+                    <strong>点击选择绕拍视频（.mp4 / .mov）</strong>
+                    <span>绕着衣服拍 20–45 秒就行，最大 512 MiB</span>
                   </div>
                 </label>
 
                 <div class="input-row">
                   <label class="field">
-                    <span>资产显示名称</span>
-                    <input id="scanNameInput" type="text" maxlength="20" placeholder="如：实拍连帽卫衣" />
+                    <span>衣服名称</span>
+                    <input id="scanNameInput" type="text" maxlength="20" placeholder="比如：灰色连帽卫衣" />
                   </label>
                 </div>
 
                 <label class="sync-checkbox">
                   <input id="scanFastChk" type="checkbox" checked />
-                  <span>快速建档模式（48 帧 / 8,000 步 2DGS）</span>
+                  <span>用 2DGS 快速建模（约 2 分钟）</span>
                 </label>
 
                 <div id="scanProgressCard" class="scan-progress-card" hidden>
@@ -220,7 +220,7 @@
                     <span id="scanStageText">准备中</span>
                     <div class="scan-progress-right">
                       <strong id="scanProgressPct">0%</strong>
-                      <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消重建任务</button>
+                      <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消</button>
                     </div>
                   </div>
                   <div class="scan-progress-track">
@@ -232,16 +232,16 @@
                 <div id="scanUploadErr" class="form-error" hidden></div>
 
                 <button type="button" id="submitScanJobBtn" class="btn btn-brand-blue btn-block">
-                  上传视频并启动 2DGS 重建
+                  上传视频，开始生成 3D
                 </button>
               </div>
 
-              <!-- 步骤 2：商品 SKU / 价格 / 面料 / 尺码表录入 -->
+              <!-- 步骤 2：填写商品信息与尺码 -->
               <div class="merchant-step-card" id="merchantFormCard">
                 <div class="merchant-step-head">
                   <div class="merchant-step-title-wrap">
                     <span class="step-num">2</span>
-                    <h3 id="merchantFormTitle">录入商品 SKU 与尺码表</h3>
+                    <h3 id="merchantFormTitle">填写商品信息与尺码</h3>
                   </div>
                   <button type="button" id="merchantCancelEditBtn" class="text-action" hidden>取消编辑</button>
                 </div>
@@ -249,8 +249,8 @@
                 <div class="merchant-form">
                   <div class="input-row">
                     <label class="field">
-                      <span>商品 SKU 编号</span>
-                      <input id="merchantProductIdInput" type="text" maxlength="64" placeholder="如 sku-hoodie-001" />
+                      <span>商品编号</span>
+                      <input id="merchantProductIdInput" type="text" maxlength="64" placeholder="比如：hoodie-001" />
                     </label>
                     <label class="field">
                       <span>售价（元）</span>
@@ -259,14 +259,14 @@
                   </div>
 
                   <label class="field">
-                    <span>关联 3D 成衣资产（选中即圆台预览）</span>
+                    <span>选择 3D 衣服（选中即可在左边试穿）</span>
                     <select id="merchantAssetSelect" class="remote-person-select"></select>
                   </label>
 
                   <div class="input-row">
                     <label class="field">
                       <span>品牌 / 系列</span>
-                      <input id="merchantBrandInput" type="text" maxlength="80" placeholder="OOTD Atelier" />
+                      <input id="merchantBrandInput" type="text" maxlength="80" placeholder="衣序 · OOTD" />
                     </label>
                     <label class="field">
                       <span>面料成分</span>
@@ -275,18 +275,18 @@
                   </div>
 
                   <label class="field">
-                    <span>护洗建议</span>
+                    <span>洗护建议</span>
                     <input id="merchantCareTipInput" type="text" maxlength="200" placeholder="冷水反面轻柔机洗，避免暴晒" />
                   </label>
 
                   <label class="field">
-                    <span>穿搭建议</span>
-                    <input id="merchantStyleTipInput" type="text" maxlength="200" placeholder="内搭浅色短袖更显层次" />
+                    <span>搭配建议</span>
+                    <input id="merchantStyleTipInput" type="text" maxlength="200" placeholder="里面搭件浅色短袖就很好看" />
                   </label>
 
                   <div class="field">
                     <div class="size-head-row">
-                      <span>平铺尺码表 JSON</span>
+                      <span>尺码表数据</span>
                       <div class="size-preset-row" role="group" aria-label="尺码表预设模板">
                         <button type="button" class="size-preset-btn" data-size-preset="inner_top">上衣模板</button>
                         <button type="button" class="size-preset-btn is-active" data-size-preset="outerwear">外套模板</button>
@@ -299,8 +299,8 @@
                   <div id="merchantFormErr" class="form-error" hidden></div>
 
                   <div class="merchant-form-btns">
-                    <button type="button" id="merchantSaveDraftBtn" class="btn btn-outline">存为草稿</button>
-                    <button type="button" id="merchantSavePublishBtn" class="btn btn-brand-blue">保存并立即上架</button>
+                    <button type="button" id="merchantSaveDraftBtn" class="btn btn-outline">先存草稿</button>
+                    <button type="button" id="merchantSavePublishBtn" class="btn btn-brand-blue">保存并上架</button>
                   </div>
                 </div>
               </div>
@@ -364,21 +364,21 @@
                 </div>
                 <div id="v2FitStatus" class="v2-fit-status" hidden></div>
                 <div class="v2-bar-row">
-                  <button type="button" id="v2CompareBtnA" class="text-action">锁定对比 A</button>
-                  <button type="button" id="v2CompareBtnB" class="text-action">对比当前 B</button>
-                  <button type="button" id="v2CompareClearBtn" class="text-action" hidden>清除对比</button>
-                  <button type="button" id="v2ShareOutfitBtn" class="text-action">分享当前搭配</button>
+                  <button type="button" id="v2CompareBtnA" class="text-action">保存这套对比</button>
+                  <button type="button" id="v2CompareBtnB" class="text-action">和当前对比</button>
+                  <button type="button" id="v2CompareClearBtn" class="text-action" hidden>退出对比</button>
+                  <button type="button" id="v2ShareOutfitBtn" class="text-action">分享这套</button>
                   <button type="button" id="v2CancelShareBtn" class="text-action" hidden>取消分享</button>
                   <span id="v2ShareHint" class="muted-note"></span>
                 </div>
                 <div id="v2CompareBox" class="v2-compare-box" hidden>
                   <div class="v2-compare-grid">
                     <div class="v2-compare-card">
-                      <img id="v2CompareImgA" alt="对比视图 A" hidden />
+                      <img id="v2CompareImgA" alt="原方案对比图" hidden />
                       <span id="v2CompareMetaA">—</span>
                     </div>
                     <div class="v2-compare-card">
-                      <img id="v2CompareImgB" alt="对比视图 B" hidden />
+                      <img id="v2CompareImgB" alt="当前方案对比图" hidden />
                       <span id="v2CompareMetaB">—</span>
                     </div>
                   </div>
@@ -388,10 +388,10 @@
               <dialog id="v2BodyGenDialog" class="server-dialog" closedby="any" aria-labelledby="v2BodyGenTitle">
                 <form id="v2BodyGenForm" class="dialog-box">
                   <div class="dialog-header">
-                    <h2 id="v2BodyGenTitle">在线生成专属全身人台</h2>
+                    <h2 id="v2BodyGenTitle">定制我的 3D 人台</h2>
                     <button type="button" id="v2CloseBodyGenX" class="icon-close-btn" aria-label="关闭">✕</button>
                   </div>
-                  <p class="muted-note">按身高、体重与三围实时生成（约 20ms，parametric-deform；若服务器已配 SMPL-X 权重则自动升级）。</p>
+                  <p class="muted-note">用身材拟合算法，按你的身高、体重和三围实时生成专属 3D 人台。</p>
                   <div class="input-row">
                     <label class="field"><span>身高 (cm)</span><input id="v2BodyHeight" type="number" min="140" max="210" step="0.5" value="175" required /></label>
                     <label class="field"><span>体重 (kg)</span><input id="v2BodyWeight" type="number" min="35" max="150" step="0.5" value="66" required /></label>
@@ -402,7 +402,7 @@
                     <label class="field"><span>臀围 (cm)</span><input id="v2BodyHip" type="number" min="70" max="145" step="0.5" value="92" required /></label>
                   </div>
                   <div id="v2BodyGenErr" class="form-error" hidden></div>
-                  <button type="submit" id="v2BodyGenSubmit" class="btn btn-ink btn-block">生成并切换至该人台</button>
+                  <button type="submit" id="v2BodyGenSubmit" class="btn btn-ink btn-block">生成并换上我的人台</button>
                 </form>
               </dialog>
               <div class="section-head">
@@ -510,16 +510,16 @@
         <div class="dialog-box upload-dialog-box">
           <div class="dialog-header">
             <div>
-              <h2 id="uploadDialogTitle">上传我的衣物与 3D 模型</h2>
-              <p class="poster-sub">传一张衣服照片 3 秒生成 3D 成衣，或直接导入自己的 .glb 人物 / 成衣模型</p>
+              <h2 id="uploadDialogTitle">上传衣服或 3D 模型</h2>
+              <p class="poster-sub">传一张衣服照片就能生成 3D 试穿效果，也可以直接导入 .glb 文件</p>
             </div>
             <button type="button" id="closeUploadX" class="icon-close-btn" aria-label="关闭上传弹窗">✕</button>
           </div>
 
           <div class="upload-mode-tabs" role="tablist">
-            <button type="button" class="upload-tab-btn is-active" data-upload-tab="photo">传衣服照片 → 3D 试穿</button>
-            <button type="button" class="upload-tab-btn" data-upload-tab="glb">传自定义 3D 模型 (.glb)</button>
-            <button type="button" class="upload-tab-btn" id="uploadJumpScanTabBtn">1 分钟视频 3D 建档 →</button>
+            <button type="button" class="upload-tab-btn is-active" data-upload-tab="photo">照片生成 3D</button>
+            <button type="button" class="upload-tab-btn" data-upload-tab="glb">导入 3D 文件 (.glb)</button>
+            <button type="button" class="upload-tab-btn" id="uploadJumpScanTabBtn">拍 1 分钟视频生成 3D →</button>
           </div>
 
           <!-- 子页 1：传衣服照片秒变 3D 成衣 -->
@@ -589,26 +589,26 @@
           <!-- 子页 2：传自定义 .glb 模型 -->
           <div id="uploadTabGlb" class="upload-pane" hidden>
             <div class="field">
-              <span>导入用途与槽位</span>
+              <span>文件用途</span>
               <div id="glbRoleGroup" class="template-grid">
-                <button type="button" class="template-btn is-active" data-glb-role="person">我的人台分身</button>
-                <button type="button" class="template-btn" data-glb-role="inner_top">内搭成衣</button>
-                <button type="button" class="template-btn" data-glb-role="outerwear">外套成衣</button>
-                <button type="button" class="template-btn" data-glb-role="bottom">下装成衣</button>
+                <button type="button" class="template-btn is-active" data-glb-role="person">我的 3D 人台</button>
+                <button type="button" class="template-btn" data-glb-role="inner_top">内搭</button>
+                <button type="button" class="template-btn" data-glb-role="outerwear">外套</button>
+                <button type="button" class="template-btn" data-glb-role="bottom">下装</button>
               </div>
             </div>
 
             <label class="drop-zone drop-zone-compact" for="glbFileInput">
               <input id="glbFileInput" type="file" accept=".glb,model/gltf-binary" hidden />
               <div id="glbFileSummary" class="drop-placeholder">
-                <strong>点击选择本地 .glb 三维文件</strong>
-                <span>人台会自动归一化身高并脚底落地；成衣导入后支持位置缩放微调</span>
+                <strong>点击选择本地 .glb 模型文件</strong>
+                <span>导入人台会自动对齐身高和脚底，衣服导入后可以微调位置</span>
               </div>
             </label>
 
             <label class="field">
-              <span>显示名称</span>
-              <input id="glbNameInput" type="text" maxlength="20" placeholder="例如：我的三维分身 / 自制夹克" />
+              <span>衣服或人台名称</span>
+              <input id="glbNameInput" type="text" maxlength="20" placeholder="比如：我的人台 / 灰色夹克" />
             </label>
 
             <label id="glbSyncRemoteRow" class="sync-checkbox" hidden>
@@ -659,37 +659,37 @@
         </div>
       </dialog>
 
-      <!-- 设置与技术参数弹窗 -->
+      <!-- 设置与服务连接弹窗 -->
       <dialog id="serverDialog" closedby="any" aria-labelledby="serverDialogTitle">
         <div class="dialog-box">
           <div class="dialog-header">
-            <h2 id="serverDialogTitle">工作室设置与技术口径</h2>
+            <h2 id="serverDialogTitle">服务连接与设置</h2>
             <button type="button" id="closeDialogX" class="icon-close-btn" aria-label="关闭设置弹窗">✕</button>
           </div>
           <p class="dialog-desc">
-            当前默认载入本地高保真试衣资产包；若已启动远端 FastAPI 服务，可在下方接入以启用云端目录与大模型搭配推荐。
+            默认直接使用内置衣服和人台；连上后端服务后，可以开启视频 3D 建模、真实尺码试穿和 AI 穿搭推荐。
           </p>
 
           <form id="serverForm" class="server-form" method="dialog">
             <label class="field">
-              <span>服务端 Base URL</span>
-              <input id="serverUrlInput" type="url" placeholder="https://example.ngrok-free.dev 或留空走 /api" />
+              <span>服务地址</span>
+              <input id="serverUrlInput" type="url" placeholder="例如 http://127.0.0.1:8000 或留空自动连本机" />
             </label>
             <label class="field">
-              <span>访问令牌 Bearer Token（可选）</span>
-              <input id="serverTokenInput" type="password" placeholder="未配置鉴权时留空" />
+              <span>访问口令（没设置可留空）</span>
+              <input id="serverTokenInput" type="password" placeholder="未开启口令时留空" />
             </label>
             <div id="serverDialogError" class="form-error" hidden></div>
 
             <div class="dialog-actions">
-              <button type="button" id="useLocalBtn" class="btn btn-outline">使用本地资产包</button>
-              <button type="button" id="connectRemoteBtn" class="btn btn-ink">连接服务端目录</button>
+              <button type="button" id="useLocalBtn" class="btn btn-outline">使用内置离线衣橱</button>
+              <button type="button" id="connectRemoteBtn" class="btn btn-ink">连接后端服务</button>
             </div>
           </form>
 
           <div class="dialog-tech-box">
-            <div class="dialog-tech-title">资产校验与人台口径</div>
-            <div id="techSpecsBody" class="tech-specs-body">正在读取目录摘要…</div>
+            <div class="dialog-tech-title">当前试衣信息</div>
+            <div id="techSpecsBody" class="tech-specs-body">正在读取…</div>
           </div>
         </div>
       </dialog>

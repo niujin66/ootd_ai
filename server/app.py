@@ -2870,6 +2870,10 @@ def create_app(
     def serve_download_root_js():
         return _serve_safe_static(download_site_dir, "app.js")
 
+    @app.get("/floating-garment-demo.html", include_in_schema=False)
+    def serve_floating_garment_demo():
+        return _serve_safe_static(REPO_DIR, "floating-garment-demo.html")
+
     @app.get("/assets/{file_path:path}", include_in_schema=False)
     def serve_shared_static_assets(file_path: str):
         # 优先提供下载官网摄影与吉祥物素材，同时兼容 Web 3D 工作台打包产物（文件名互不冲突）

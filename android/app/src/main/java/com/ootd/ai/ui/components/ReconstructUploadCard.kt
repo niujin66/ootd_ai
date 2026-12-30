@@ -99,7 +99,7 @@ private fun formatStageLabel(stage: String, status: String): String = when (stat
     else -> when (stage) {
         "extracting", "frames" -> "抽取关键帧"
         "sfm", "colmap" -> "位姿解算"
-        "training", "reconstructing" -> "2DGS 点云重建中"
+        "training", "reconstructing" -> "3D 精细建模中"
         "baking", "mesh" -> "烘焙纹理与网格"
         "publishing", "validating" -> "校验并发布至云端目录"
         else -> stage.ifBlank { "云端处理中" }
@@ -236,7 +236,7 @@ fun ReconstructUploadCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "云端 2DGS 三维重建",
+                        text = "云端 3D 实拍建模",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = OotdInk
@@ -393,7 +393,7 @@ fun ReconstructUploadCard(
                         }
                     }
                     Text(
-                        text = "提示：下装（bottom）暂不支持云端 2DGS 重建。",
+                        text = "提示：下装暂不支持云端 3D 实拍建模，当前支持上衣内搭与外套。",
                         style = MaterialTheme.typography.labelSmall,
                         color = OotdInkMuted
                     )
