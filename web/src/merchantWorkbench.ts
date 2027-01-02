@@ -18,6 +18,16 @@
 import { resolveGarmentMeta, type ActiveCatalog, type CatalogAsset, type SlotName } from "./catalog";
 import { escapeHtml, safeImageUrl } from "./dom";
 import {
+  applyCellEdit,
+  cloneSizeChart,
+  collectSizeColumns,
+  hasSizeChartDiff,
+  safeParseSizeChartJson,
+  sizeFieldBounds,
+  sizeFieldLabel,
+  validateSizeChart,
+} from "./sizeChartEditor";
+import {
   MerchantApiError,
   createMerchantProduct,
   fetchMerchantOverview,
@@ -25,7 +35,6 @@ import {
   fetchMerchants,
   fetchStoreProducts,
   formatPriceYuan,
-  parseSizeChartInput,
   patchMerchantProduct,
   upsertMerchant,
   type ListingStatus,
@@ -119,6 +128,10 @@ export interface MerchantWorkbenchElements {
   kpiTryons: HTMLElement;
   kpiPendingJobs: HTMLElement;
 
+  subtabBtns: NodeListOf<HTMLButtonElement>;
+  productsCard: HTMLElement;
+  scanCard: HTMLElement;
+  quickNewBtn: HTMLButtonElement;
   formCard: HTMLElement;
   formTitle: HTMLElement;
   productIdInput: HTMLInputElement;
@@ -129,6 +142,7 @@ export interface MerchantWorkbenchElements {
   careTipInput: HTMLInputElement;
   styleTipInput: HTMLInputElement;
   sizePresetBtns: NodeListOf<HTMLButtonElement>;
+  sizeTableWrap: HTMLElement;
   sizeChartInput: HTMLTextAreaElement;
   formError: HTMLElement;
   saveDraftBtn: HTMLButtonElement;
@@ -152,6 +166,7 @@ export interface MerchantWorkbenchDeps {
 export interface MerchantWorkbenchController {
   syncCatalog: (catalog: ActiveCatalog) => void;
   onAssetPublished: (assetId: string, slot: SlotName, displayName: string) => void;
+  switchSubtab: (tab: "products" | "form" | "scan") => void;
   dispose: () => void;
 }
 
@@ -436,6 +451,21 @@ export function createMerchantWorkbenchController(
   let statusFilter: "all" | ListingStatus = "all";
   let editingProductId: string | null = null;
   let submitting = false;
+  let formDirty = false;
+  let sizeChartManuallyEdited = false;
+  let lastSelectedAssetId = "";
+  let lastValidChart: SizeChart = cloneSizeChart(SIZE_CHART_PRESETS.outerwear);
+  let sizeJsonInvalidError: string | null = null;
+  const sizeCellErrors = new Map<string, string>();
+
+  function hasUnsavedFormEdits(): boolean {
+    return formDirty || sizeChartManuallyEdited || sizeCellErrors.size > 0 || sizeJsonInvalidError !== null;
+  }
+
+  function confirmDiscardIfDirty(actionLabel: string): boolean {
+    if (!hasUnsavedFormEdits()) return true;
+    return window.confirm(`当前商品表单有未保存的修改，确定放弃并${actionLabel}吗？`);
+  }
 
   const cleanupFns: Array<() => void> = [];
   const listen = <K extends keyof HTMLElementEventMap>(
@@ -548,6 +578,163 @@ export function createMerchantWorkbenchController(
     elements.kpiPendingJobs.textContent = String(overview.pending_recon_jobs ?? overview.pending_jobs ?? 0);
   }
 
+  function switchSubtab(tab: "products" | "form" | "scan"): void {
+    elements.productsCard.hidden = tab !== "products";
+    elements.formCard.hidden = tab !== "form";
+    elements.scanCard.hidden = tab !== "scan";
+    elements.subtabBtns.forEach((btn) => {
+      const active = btn.dataset.merchantSubtab === tab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+  }
+
+  function renderSizeChartTable(): void {
+    const wrap = elements.sizeTableWrap;
+    const parsed = safeParseSizeChartJson(elements.sizeChartInput.value);
+    if (!parsed.ok) {
+      sizeJsonInvalidError = parsed.error;
+      wrap.innerHTML = "";
+      const row = document.createElement("div");
+      row.className = "merchant-size-hint-row";
+      const msg = document.createElement("span");
+      msg.textContent = `高级编辑格式错误：${parsed.error}`;
+      const recoverBtn = document.createElement("button");
+      recoverBtn.type = "button";
+      recoverBtn.className = "btn-chip-action is-soft";
+      recoverBtn.textContent = "恢复上次有效尺码表";
+      recoverBtn.addEventListener("click", () => {
+        elements.sizeChartInput.value = formatSizeChart(lastValidChart);
+        sizeJsonInvalidError = null;
+        sizeCellErrors.clear();
+        clearError();
+        renderSizeChartTable();
+        deps.onToast("已恢复上次有效的尺码表");
+      });
+      row.appendChild(msg);
+      row.appendChild(recoverBtn);
+      wrap.appendChild(row);
+      return;
+    }
+
+    sizeJsonInvalidError = null;
+    const chart: SizeChart = cloneSizeChart(parsed.chart);
+    if (Object.keys(chart).length > 0) {
+      lastValidChart = cloneSizeChart(chart);
+    }
+    const sizeNames = Object.keys(chart);
+    if (sizeNames.length === 0) {
+      wrap.innerHTML = '<div class="merchant-size-hint">暂无尺码数据，请点击上方预设模板填充。</div>';
+      return;
+    }
+    const cols = collectSizeColumns(chart);
+    wrap.innerHTML = "";
+    const table = document.createElement("table");
+    table.className = "merchant-size-table";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    const thSize = document.createElement("th");
+    thSize.textContent = "尺码";
+    hr.appendChild(thSize);
+    for (const col of cols) {
+      const th = document.createElement("th");
+      const [minCm, maxCm] = sizeFieldBounds(col);
+      th.textContent = sizeFieldLabel(col);
+      th.title = `合理范围：${minCm}–${maxCm} cm`;
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const errSummary = document.createElement("p");
+    errSummary.className = "merchant-size-error";
+    errSummary.hidden = true;
+    const updateErrSummary = () => {
+      const msgs = [...sizeCellErrors.values()];
+      if (msgs.length === 0) {
+        errSummary.hidden = true;
+        errSummary.textContent = "";
+      } else {
+        errSummary.hidden = false;
+        errSummary.textContent = `请修正尺码表：${msgs.slice(0, 3).join("；")}${msgs.length > 3 ? ` 等 ${msgs.length} 处` : ""}`;
+      }
+    };
+
+    const tbody = document.createElement("tbody");
+    for (const sz of sizeNames) {
+      const tr = document.createElement("tr");
+      const tdName = document.createElement("td");
+      tdName.className = "size-row-label";
+      tdName.textContent = sz;
+      tr.appendChild(tdName);
+      for (const col of cols) {
+        const td = document.createElement("td");
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = "0.1";
+        const [minCm, maxCm] = sizeFieldBounds(col);
+        input.min = String(minCm);
+        input.max = String(maxCm);
+        input.placeholder = "—";
+        input.className = "size-cell-input";
+        const val = chart[sz]?.[col];
+        input.value = typeof val === "number" && Number.isFinite(val) ? String(val) : "";
+        input.setAttribute("aria-label", `${sz} ${sizeFieldLabel(col)}`);
+        const cellKey = `${sz}::${col}`;
+        if (sizeCellErrors.has(cellKey)) {
+          input.classList.add("is-invalid");
+          input.setAttribute("aria-invalid", "true");
+          input.title = sizeCellErrors.get(cellKey) || "";
+        }
+
+        const handleCellUpdate = (normalizeInputText: boolean) => {
+          formDirty = true;
+          sizeChartManuallyEdited = true;
+          if (input.validity?.badInput) {
+            const msg = `${sz} 码${sizeFieldLabel(col)}须为有效数字`;
+            sizeCellErrors.set(cellKey, msg);
+            input.classList.add("is-invalid");
+            input.setAttribute("aria-invalid", "true");
+            input.title = msg;
+            updateErrSummary();
+            return;
+          }
+          const outcome = applyCellEdit(lastValidChart, sz, col, input.value);
+          if (!outcome.ok) {
+            const msg = `${sz} 码${outcome.error || "数值无效"}`;
+            sizeCellErrors.set(cellKey, msg);
+            input.classList.add("is-invalid");
+            input.setAttribute("aria-invalid", "true");
+            input.title = msg;
+            updateErrSummary();
+            return;
+          }
+          sizeCellErrors.delete(cellKey);
+          input.classList.remove("is-invalid");
+          input.removeAttribute("aria-invalid");
+          input.title = "";
+          lastValidChart = outcome.chart;
+          elements.sizeChartInput.value = formatSizeChart(lastValidChart);
+          if (normalizeInputText && outcome.kind === "ok" && outcome.value !== undefined) {
+            input.value = String(outcome.value);
+          }
+          updateErrSummary();
+          if (sizeCellErrors.size === 0) clearError();
+        };
+
+        input.addEventListener("input", () => handleCellUpdate(false));
+        input.addEventListener("change", () => handleCellUpdate(true));
+        td.appendChild(input);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    wrap.appendChild(errSummary);
+    updateErrSummary();
+  }
+
   function populateAssetSelect(preferredId?: string): void {
     if (!currentCatalog) return;
     const prev = preferredId ?? elements.assetSelect.value;
@@ -557,26 +744,29 @@ export function createMerchantWorkbenchController(
       const opt = document.createElement("option");
       opt.value = g.assetId;
       const slotText = SLOT_LABELS[g.slot] || g.slot;
-      opt.textContent = `${meta.shortName} · ${slotText} (${g.assetId})`;
+      opt.textContent = `${meta.shortName} · ${slotText}`;
       elements.assetSelect.appendChild(opt);
     }
     if (prev && currentCatalog.garments.some((g) => g.assetId === prev)) {
       elements.assetSelect.value = prev;
     }
+    lastSelectedAssetId = elements.assetSelect.value;
   }
 
   function resetForm(slotHint: "inner_top" | "outerwear" | "bottom" = "outerwear"): void {
     editingProductId = null;
-    elements.formTitle.textContent = "填写商品信息与尺码";
+    elements.formTitle.textContent = "录入新商品与尺码表";
     elements.productIdInput.disabled = false;
     elements.assetSelect.disabled = false;
     const firstAsset = currentCatalog?.garments.find((g) => g.slot === slotHint) ?? currentCatalog?.garments[0];
     if (firstAsset) {
       elements.assetSelect.value = firstAsset.assetId;
+      lastSelectedAssetId = firstAsset.assetId;
       elements.productIdInput.value = slugifyProductId(firstAsset.assetId);
       const meta = resolveGarmentMeta(firstAsset);
       elements.fabricInput.value = meta.fabricNote;
     } else {
+      lastSelectedAssetId = "";
       elements.productIdInput.value = "";
       elements.fabricInput.value = "";
     }
@@ -585,19 +775,44 @@ export function createMerchantWorkbenchController(
     elements.careTipInput.value = "冷水反面轻柔机洗，避免暴晒";
     elements.styleTipInput.value = "配基础款裤子就很好看";
     elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotHint]);
-    elements.saveDraftBtn.textContent = "先存草稿";
+    sizeCellErrors.clear();
+    sizeJsonInvalidError = null;
+    lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[slotHint]);
+    renderSizeChartTable();
+    elements.saveDraftBtn.textContent = "存为草稿";
     elements.savePublishBtn.textContent = "保存并上架";
     elements.cancelEditBtn.hidden = true;
+    formDirty = false;
+    sizeChartManuallyEdited = false;
     clearError();
   }
 
   function enterEditMode(product: MerchantProduct): void {
+    if (editingProductId === product.product_id) {
+      if (hasUnsavedFormEdits()) {
+        const reload = window.confirm(
+          `当前正在编辑「${product.display_name || "该商品"}」且有未保存修改，确定放弃修改并重新载入原数据吗？`,
+        );
+        if (!reload) {
+          switchSubtab("form");
+          elements.formCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          return;
+        }
+      } else {
+        switchSubtab("form");
+        elements.formCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
+    } else if (!confirmDiscardIfDirty(`编辑「${product.display_name || "该商品"}」`)) {
+      return;
+    }
     editingProductId = product.product_id;
-    elements.formTitle.textContent = `编辑商品 · ${product.product_id}`;
+    elements.formTitle.textContent = `编辑商品 · ${product.display_name || product.product_id}`;
     elements.productIdInput.value = product.product_id;
     elements.productIdInput.disabled = true;
     if (currentCatalog?.garments.some((g) => g.assetId === product.asset_id)) {
       elements.assetSelect.value = product.asset_id;
+      lastSelectedAssetId = product.asset_id;
     }
     elements.assetSelect.disabled = true;
     elements.brandInput.value = product.brand || "";
@@ -608,11 +823,18 @@ export function createMerchantWorkbenchController(
     elements.careTipInput.value = product.care_tip || "";
     elements.styleTipInput.value = product.style_tip || "";
     elements.sizeChartInput.value = formatSizeChart(product.size_chart || {});
+    sizeCellErrors.clear();
+    sizeJsonInvalidError = null;
+    lastValidChart = cloneSizeChart(product.size_chart || {});
+    renderSizeChartTable();
     elements.saveDraftBtn.textContent = "保存修改";
     elements.savePublishBtn.textContent =
       product.listing_status === "published" ? "保存并保持上架" : "保存并上架";
     elements.cancelEditBtn.hidden = false;
+    formDirty = false;
+    sizeChartManuallyEdited = false;
     clearError();
+    switchSubtab("form");
     elements.formCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
@@ -648,6 +870,7 @@ export function createMerchantWorkbenchController(
 
       const card = document.createElement("article");
       card.className = `merchant-product-card is-${p.listing_status}`;
+      card.title = `商品款号：${p.product_id}`;
       card.innerHTML = `
         <div class="merchant-prod-main">
           <div class="merchant-prod-thumb">
@@ -672,14 +895,11 @@ export function createMerchantWorkbenchController(
               <span>${escapeHtml(p.brand || shop.shop_name)}</span>
               ${p.fabric ? `<span> · ${escapeHtml(p.fabric)}</span>` : ""}
             </div>
-            <div class="merchant-prod-sku">
-              <code>${escapeHtml(p.product_id)}</code>
-              ${sizeKeys.length > 0 ? `<span>尺码：${escapeHtml(sizeKeys.join("/"))}</span>` : ""}
-            </div>
+            ${sizeKeys.length > 0 ? `<div class="merchant-prod-sku"><span>尺码：${escapeHtml(sizeKeys.join(" / "))}</span></div>` : ""}
           </div>
         </div>
         <div class="merchant-prod-actions">
-          <button type="button" class="btn-chip-action" data-act="preview">上台试穿</button>
+          <button type="button" class="btn-chip-action is-soft" data-act="preview">3D 试穿</button>
           <button type="button" class="btn-chip-action is-float-3d" data-act="float3d">3D 细看</button>
           <button type="button" class="btn-chip-action" data-act="edit">编辑</button>
           <button type="button" class="btn-chip-action ${isPublished ? "is-warn" : "is-primary"}" data-act="toggle">
@@ -694,7 +914,7 @@ export function createMerchantWorkbenchController(
 
       card.querySelector('[data-act="preview"]')?.addEventListener("click", () => {
         if (!garment) {
-          deps.onToast(`没找到这件 3D 衣服：${p.asset_id}`);
+          deps.onToast(`当前目录暂未找到「${displayName}」对应的 3D 模型`);
           return;
         }
         deps.onPreviewGarment(garment);
@@ -902,11 +1122,32 @@ export function createMerchantWorkbenchController(
       return;
     }
 
+    if (sizeJsonInvalidError) {
+      showError(`尺码表格式有误，无法保存：${sizeJsonInvalidError}`);
+      return;
+    }
+    if (sizeCellErrors.size > 0) {
+      showError(`尺码表存在非法数值，请修正后再保存：${[...sizeCellErrors.values()][0]}`);
+      return;
+    }
+
     let priceCents = 0;
     let sizeChart: SizeChart = {};
     try {
       priceCents = priceYuanToCents(elements.priceYuanInput.value);
-      sizeChart = parseSizeChartInput(elements.sizeChartInput.value);
+      const parsedChart = safeParseSizeChartJson(elements.sizeChartInput.value);
+      if (!parsedChart.ok) {
+        showError(parsedChart.error);
+        return;
+      }
+      const checkedChart = validateSizeChart(parsedChart.chart, {
+        requireNonEmpty: targetStatus === "published",
+      });
+      if (!checkedChart.ok) {
+        showError(checkedChart.errors[0] || "尺码表数据无效");
+        return;
+      }
+      sizeChart = checkedChart.chart;
     } catch (err) {
       showError(err instanceof Error ? err.message : "表单字段格式不正确");
       return;
@@ -957,8 +1198,10 @@ export function createMerchantWorkbenchController(
           persistCurrentLocalState();
           renderAll();
         }
-        deps.onToast(`已更新商品「${editingProductId}」`);
+        const savedLabel = existing?.display_name || displayName || "该商品";
+        deps.onToast(`已更新商品「${savedLabel}」`);
         resetForm();
+        switchSubtab("products");
         return;
       }
 
@@ -1024,10 +1267,11 @@ export function createMerchantWorkbenchController(
 
       deps.onToast(
         targetStatus === "published"
-          ? `已上架「${displayName}」（${productId}）`
-          : `已保存草稿「${displayName}」（${productId}）`,
+          ? `已上架「${displayName}」`
+          : `已保存草稿「${displayName}」`,
       );
       resetForm((garment?.slot as "inner_top" | "outerwear" | "bottom") || "outerwear");
+      switchSubtab("products");
     } catch (err) {
       showError(err instanceof Error ? err.message : "保存商品失败");
     } finally {
@@ -1070,9 +1314,46 @@ export function createMerchantWorkbenchController(
   }
 
   // --------- 绑定控件事件 ---------
+  elements.subtabBtns.forEach((btn) => {
+    listen(btn, "click", () => {
+      const target = (btn.dataset.merchantSubtab || "products") as "products" | "form" | "scan";
+      switchSubtab(target);
+    });
+  });
+
+  listen(elements.quickNewBtn, "click", () => {
+    if (!confirmDiscardIfDirty("新建商品")) return;
+    resetForm();
+    switchSubtab("form");
+  });
+
+  [
+    elements.productIdInput,
+    elements.brandInput,
+    elements.priceYuanInput,
+    elements.fabricInput,
+    elements.careTipInput,
+    elements.styleTipInput,
+  ].forEach((input) => {
+    listen(input, "input", () => {
+      formDirty = true;
+    });
+  });
+
+  listen(elements.sizeChartInput, "input", () => {
+    formDirty = true;
+    sizeChartManuallyEdited = true;
+    sizeCellErrors.clear();
+    renderSizeChartTable();
+  });
+
   listen(elements.shopSelect, "change", () => {
     const nextId = elements.shopSelect.value.trim();
     if (!nextId || nextId === shop.merchant_id) return;
+    if (!confirmDiscardIfDirty("切换店铺")) {
+      elements.shopSelect.value = shop.merchant_id;
+      return;
+    }
     if (useRemoteApi && currentCatalog) {
       const found = authorizedMerchants.find((m) => m.merchant_id === nextId);
       if (!found) return;
@@ -1133,25 +1414,85 @@ export function createMerchantWorkbenchController(
 
   listen(elements.assetSelect, "change", () => {
     if (!currentCatalog || editingProductId) return;
+    const prevAssetId = lastSelectedAssetId;
+    const prevAsset = currentCatalog.garments.find((x) => x.assetId === prevAssetId);
     const g = currentCatalog.garments.find((x) => x.assetId === elements.assetSelect.value);
     if (!g) return;
+    const prevSlot = (prevAsset && prevAsset.slot in SIZE_CHART_PRESETS ? prevAsset.slot : "outerwear") as
+      | "inner_top"
+      | "outerwear"
+      | "bottom";
+    const slotKey = (g.slot in SIZE_CHART_PRESETS ? g.slot : "outerwear") as
+      | "inner_top"
+      | "outerwear"
+      | "bottom";
+    const hasInvalidSize = sizeCellErrors.size > 0 || sizeJsonInvalidError !== null;
+    const hasManualSize =
+      sizeChartManuallyEdited ||
+      hasSizeChartDiff(lastValidChart, SIZE_CHART_PRESETS[prevSlot]);
+
+    if (hasInvalidSize) {
+      const ok = window.confirm(
+        "当前尺码表存在未修正的错误，确定放弃当前尺码修改并切换关联 3D 款式吗？",
+      );
+      if (!ok) {
+        elements.assetSelect.value = prevAssetId;
+        return;
+      }
+      elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotKey]);
+      sizeCellErrors.clear();
+      sizeJsonInvalidError = null;
+      lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[slotKey]);
+      sizeChartManuallyEdited = false;
+      renderSizeChartTable();
+    } else if (hasManualSize) {
+      if (prevSlot === slotKey) {
+        // 同品类切换优先保留用户已填写的尺码表
+        deps.onToast("已切换关联 3D 款式，并保留您已填写的尺码表");
+      } else {
+        const ok = window.confirm(
+          "已手动修改尺码表，跨品类切换将重置为新衣物的默认尺码模板。确定切换吗？",
+        );
+        if (!ok) {
+          elements.assetSelect.value = prevAssetId;
+          return;
+        }
+        elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotKey]);
+        sizeCellErrors.clear();
+        sizeJsonInvalidError = null;
+        lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[slotKey]);
+        sizeChartManuallyEdited = false;
+        renderSizeChartTable();
+      }
+    } else {
+      elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotKey]);
+      sizeCellErrors.clear();
+      sizeJsonInvalidError = null;
+      lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[slotKey]);
+      renderSizeChartTable();
+    }
+
+    lastSelectedAssetId = g.assetId;
     elements.productIdInput.value = slugifyProductId(g.assetId);
     const meta = resolveGarmentMeta(g);
     if (!elements.fabricInput.value.trim()) {
       elements.fabricInput.value = meta.fabricNote;
     }
-    const slotKey = (g.slot in SIZE_CHART_PRESETS ? g.slot : "outerwear") as
-      | "inner_top"
-      | "outerwear"
-      | "bottom";
-    elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotKey]);
+    formDirty = true;
     deps.onPreviewGarment(g);
   });
 
   elements.sizePresetBtns.forEach((btn) => {
     listen(btn, "click", () => {
       const preset = (btn.dataset.sizePreset || "outerwear") as "inner_top" | "outerwear" | "bottom";
+      if (!confirmDiscardIfDirty("套用预设尺码模板")) return;
       elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[preset]);
+      sizeCellErrors.clear();
+      sizeJsonInvalidError = null;
+      lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[preset]);
+      formDirty = true;
+      sizeChartManuallyEdited = true;
+      renderSizeChartTable();
       elements.sizePresetBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
       clearError();
     });
@@ -1166,6 +1507,7 @@ export function createMerchantWorkbenchController(
   });
 
   listen(elements.cancelEditBtn, "click", () => {
+    if (!confirmDiscardIfDirty("取消编辑")) return;
     resetForm();
   });
 
@@ -1205,11 +1547,23 @@ export function createMerchantWorkbenchController(
     },
     onAssetPublished: (assetId: string, slot: SlotName, displayName: string) => {
       if (!currentCatalog) return;
+      const keepPrevId = lastSelectedAssetId;
+      if (hasUnsavedFormEdits()) {
+        const overwrite = window.confirm(
+          `3D 建档「${displayName}」已完成。当前表单有未保存修改，确定放弃当前修改并预填新商品吗？`,
+        );
+        if (!overwrite) {
+          populateAssetSelect(keepPrevId);
+          deps.onToast(`新 3D 款式「${displayName}」已加入可选列表，当前未保存表单已保留`);
+          return;
+        }
+      }
       editingProductId = null;
       elements.productIdInput.disabled = false;
       elements.assetSelect.disabled = false;
       elements.cancelEditBtn.hidden = true;
       populateAssetSelect(assetId);
+      lastSelectedAssetId = elements.assetSelect.value;
       elements.productIdInput.value = slugifyProductId(assetId);
       elements.brandInput.value = displayName || shop.shop_name;
       const presetKey = (slot in SIZE_CHART_PRESETS ? slot : "outerwear") as
@@ -1217,11 +1571,19 @@ export function createMerchantWorkbenchController(
         | "outerwear"
         | "bottom";
       elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[presetKey]);
-      elements.formTitle.textContent = `上架新衣服 · ${displayName}`;
+      sizeCellErrors.clear();
+      sizeJsonInvalidError = null;
+      lastValidChart = cloneSizeChart(SIZE_CHART_PRESETS[presetKey]);
+      formDirty = false;
+      sizeChartManuallyEdited = false;
+      renderSizeChartTable();
+      elements.formTitle.textContent = `新建 3D 商品 · ${displayName}`;
       clearError();
+      switchSubtab("form");
       elements.formCard.scrollIntoView({ behavior: "smooth", block: "center" });
       deps.onToast(`3D 衣服生成好了！已填好「${displayName}」，写上价格就能上架`);
     },
+    switchSubtab,
     dispose: () => {
       cleanupFns.forEach((fn) => fn());
       cleanupFns.length = 0;

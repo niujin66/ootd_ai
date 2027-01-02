@@ -206,12 +206,37 @@ input:focus-visible {
 }
 
 .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: transparent;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
   padding: 5px 11px;
   border-radius: 999px;
+}
+
+.seg-btn[data-backdrop]::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(21, 26, 34, 0.18);
+  flex-shrink: 0;
+}
+
+.seg-btn[data-backdrop="gallery"]::before {
+  background: linear-gradient(135deg, #fbf9f4 0%, #e5dfd3 100%);
+}
+
+.seg-btn[data-backdrop="mist"]::before {
+  background: linear-gradient(135deg, #edf2f7 0%, #cdd9e6 100%);
+}
+
+.seg-btn[data-backdrop="obsidian"]::before {
+  background: linear-gradient(135deg, #323846 0%, #111318 100%);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
 .seg-btn:hover {
@@ -307,7 +332,7 @@ input:focus-visible {
 .workspace {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
+  grid-template-columns: minmax(0, 1fr) 432px;
   min-height: 0;
 }
 
@@ -575,7 +600,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg-surface);
+  background: #faf8f4;
   border-left: 1px solid var(--hairline);
 }
 
@@ -1269,11 +1294,12 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   margin-bottom: 12px;
-  background: var(--bg-canvas);
-  border: 1px solid #e7e9ec;
-  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(21, 26, 34, 0.04);
 }
 .v2-bar-row {
   display: flex;
@@ -1958,12 +1984,29 @@ dialog::backdrop {
   gap: 3px;
 }
 
-/* 移动端响应式布局 */
-@media (max-width: 960px) {
+/* 平板与移动端响应式布局 */
+@media (max-width: 1120px) {
   .top-bar {
     padding: 8px 14px;
+    gap: 8px;
   }
 
+  .gesture-hint {
+    display: none;
+  }
+
+  .seg-btn {
+    font-size: 11.5px;
+    padding: 4px 8px;
+  }
+
+  .btn {
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 840px) {
   .brand-divider,
   .brand-tag {
     display: none;
@@ -1971,7 +2014,7 @@ dialog::backdrop {
 
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: 50dvh minmax(0, 1fr);
+    grid-template-rows: 48dvh minmax(0, 1fr);
   }
 
   .studio-sidebar {
@@ -2213,29 +2256,32 @@ dialog::backdrop {
 
 .merchant-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 12px;
 }
 
 .merchant-kpi-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bg-well);
+  padding: 10px 6px;
+  border-radius: 12px;
+  background: var(--bg-surface);
   border: 1px solid var(--hairline);
+  box-shadow: 0 2px 10px rgba(21, 26, 34, 0.03);
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
 }
 
 .kpi-label {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .kpi-val {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   line-height: 1.1;
   color: var(--ink-primary);
@@ -2246,16 +2292,56 @@ dialog::backdrop {
   color: var(--brand-blue-deep);
 }
 
+.merchant-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: #efede8;
+  border: 1px solid var(--hairline);
+}
+
+.merchant-subtab-btn {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  padding: 7px 10px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.merchant-subtab-btn:hover {
+  color: var(--ink-primary);
+}
+
+.merchant-subtab-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--brand-blue-deep);
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(21, 26, 34, 0.08);
+}
+
+.merchant-subtab-btn:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 1px;
+}
+
 .merchant-step-card {
   margin-bottom: 12px;
-  padding: 12px;
-  border-radius: 12px;
+  padding: 14px;
+  border-radius: 14px;
   background: var(--bg-surface);
   border: 1px solid var(--hairline);
-  box-shadow: 0 2px 8px rgba(21, 26, 34, 0.03);
+  box-shadow: 0 4px 16px rgba(21, 26, 34, 0.04);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
 .merchant-step-head {
@@ -2339,6 +2425,112 @@ dialog::backdrop {
   font-weight: 600;
 }
 
+.merchant-size-table-wrap {
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  overflow-x: auto;
+  background: var(--bg-surface);
+}
+
+.merchant-size-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.merchant-size-table th {
+  background: var(--brand-blue-soft);
+  color: var(--brand-blue-deep);
+  font-weight: 600;
+  padding: 7px 6px;
+  border-bottom: 1px solid #d5e1ee;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.merchant-size-table td {
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: center;
+}
+
+.merchant-size-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.size-row-label {
+  font-weight: 700;
+  color: var(--ink-primary);
+  background: #faf9f6;
+  width: 48px;
+}
+
+.size-cell-input {
+  width: 100%;
+  min-width: 52px;
+  max-width: 72px;
+  padding: 4px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.size-cell-input:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 1px;
+}
+
+.size-cell-input.is-invalid {
+  border-color: #c24136;
+  background: #fff5f4;
+  color: #9e2a20;
+}
+
+.merchant-size-error {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: #9e2a20;
+  background: #fff5f4;
+  border-top: 1px solid #f2c9c4;
+}
+
+.merchant-size-hint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #9e2a20;
+  background: #fff8f7;
+}
+
+.merchant-size-hint {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.merchant-json-details {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.merchant-json-details summary {
+  cursor: pointer;
+  color: var(--brand-blue-deep);
+  user-select: none;
+  margin-bottom: 4px;
+}
+
 .merchant-textarea {
   width: 100%;
   padding: 8px 10px;
@@ -2384,13 +2576,19 @@ dialog::backdrop {
 }
 
 .merchant-product-card {
-  padding: 10px;
-  border-radius: 10px;
-  background: #fbfbfa;
+  padding: 11px;
+  border-radius: 12px;
+  background: #fcfcfb;
   border: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.merchant-product-card:hover {
+  border-color: #c8d6e5;
+  box-shadow: 0 4px 12px rgba(21, 26, 34, 0.05);
 }
 
 .merchant-product-card.is-published {
@@ -2531,6 +2729,17 @@ dialog::backdrop {
 
 .btn-chip-action:hover {
   background: var(--bg-well);
+}
+
+.btn-chip-action.is-soft {
+  background: var(--brand-blue-soft);
+  border-color: #c8daec;
+  color: var(--brand-blue-deep);
+  font-weight: 600;
+}
+
+.btn-chip-action.is-soft:hover {
+  background: #dbe8f5;
 }
 
 .btn-chip-action.is-primary {

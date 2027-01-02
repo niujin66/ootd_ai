@@ -233,10 +233,10 @@ export function resolveGarmentMeta(
   if (id === "outer-001") {
     if (name.includes("卫衣") || name.includes("连帽") || name.includes("2DGS")) {
       return {
-        shortName: "2DGS 藏青连帽卫衣",
+        shortName: "藏青连帽卫衣",
         miniName: "藏青卫衣",
-        fabricNote: "4K 实拍 2DGS 三维重建 · 重磅卫衣棉",
-        styleTag: "2DGS 实拍",
+        fabricNote: "3D 实拍重建 · 重磅卫衣棉",
+        styleTag: "实拍 3D",
         primaryColor: "#1d3258",
         secondaryColor: "#12213b",
         hasWeave: true,
@@ -287,10 +287,10 @@ export function resolveGarmentMeta(
   }
   if (id === "outer-003") {
     return {
-      shortName: "2DGS 重建卫衣",
+      shortName: "实拍连帽卫衣",
       miniName: "实拍卫衣",
-      fabricNote: "2DGS 实拍连帽外套 · 立体落肩",
-      styleTag: "2DGS 实拍",
+      fabricNote: "实拍连帽外套 · 立体落肩",
+      styleTag: "实拍 3D",
       primaryColor: "#243a5e",
       secondaryColor: "#16253e",
       hasWeave: true,
@@ -431,7 +431,7 @@ export function resolveGarmentMeta(
   }
   const styleTag =
     clean.toUpperCase().includes("2DGS") || clean.includes("实拍")
-      ? "2DGS 实拍"
+      ? "实拍 3D"
       : clean.includes("卫衣") || clean.includes("连帽")
         ? "卫衣叠穿"
         : clean.includes("冲锋") || clean.includes("机能")
