@@ -5,32 +5,24 @@
 
 ---
 
-## 一、Android 真机验收脚本修复与三项自测（`PASS`）
+## 一、Android 真机验收脚本误报修复与 18 组 Mock ADB 自动测试（`PASS`）
 
-Codex 复核指出原临时脚本 `run_android_device_acceptance.ps1` 第 70 行存在 7 条 PowerShell 正则解析错误。本轮已彻底重写为通用参数化脚本并归档入仓：**`android/tools/run_android_device_acceptance.ps1`**（零硬编码个人路径，同时同步副本至 `outputs/v234-release-readiness/run_android_device_acceptance.ps1`）。
+Codex 于 `2027-01-02` 独立复核发现旧版脚本在 `health_status=UNREACHABLE`、`pidof` 为空、`gfxinfo` 失败、`logcat` 未按 PID 限定时仍返回 `PASS (0)`，且首轮临时目录 `mock_adb_test/` 因 ASCII `.cmd` 中文路径编码损坏导致 6 组原始 JSON 为 `FAIL`。
 
-### 已落实的关键能力
-- 单引号正则零引号转义错误；自动发现 `adb.exe`（`-AdbPath` → `PATH` → `ANDROID_HOME` → `ANDROID_SDK_ROOT` → `%LOCALAPPDATA%\Android\Sdk\platform-tools`）；
-- 检测 `offline`、`unauthorized`、`no permissions`、多设备（未传 `-Serial` 拒退 exit `3`）及无设备（exit `2` + `BLOCKED` 摘要）；
-- 所有关键 ADB 调用严格校验 `$LASTEXITCODE`；`install -r` 未返回 `Success` 立即中止；
-- 校验 APK 字节数、SHA-256、包名与入口 Activity（自动查找 `aapt2` 或回退 `resolve-activity`）；
-- 检查后端 `/health`；针对 `127.0.0.1`/`localhost` 配置 `adb reverse` 并经 `adb reverse --list` 验证真实端口；
-- 二进制安全截图（`Process.StandardOutput.BaseStream` 直写 PNG 并校验 `89 50 4E 47` 魔数）；
-- 冷启动前 `am force-stop` 并确认进程已退出；**不清空全局设备 logcat**，按启动时间与 PID 采集并在内存脱敏（`Bearer` / `Authorization` / `api_key` / `token` / `password` / `secret` / `Cookie`）；
-- 自动输出 `acceptance_summary.json` 与 `acceptance_summary.md`。
+本轮已彻底重写通用参数化脚本 **`android/tools/run_android_device_acceptance.ps1`**（兼容 Windows PowerShell 5.1 与 Ubuntu `pwsh`，同步副本至 `outputs/v234-release-readiness/run_android_device_acceptance.ps1`），并保留原失败现场（标注 `SUPERSEDED_BY_V2.md`）：
 
-### 三项实测结果（日志：`outputs/v234-release-readiness/ps1_self_test.log`）
-1. **PowerShell Parser 校验**：仓库版与副本均为 **`PARSE_ERRORS=0`**。
-2. **真实未连机退出路径**：`REAL_UNPLUGGED | exit=2 | overall=BLOCKED | reason=未检测到已授权的 Android 真机`。
-3. **Mock ADB 6 场景实测**：
-   | 场景 | 退出码 | 判定状态 | 关键核验 |
-   | --- | :---: | :---: | --- |
-   | `none` | `2` | `BLOCKED` | 未检测到已授权的 Android 真机 |
-   | `offline` | `2` | `BLOCKED` | 检测到 offline 设备：`DEV001` |
-   | `unauthorized` | `2` | `BLOCKED` | 检测到未授权设备：`DEV001` |
-   | `multi` | `3` | `FAIL` | 检测到多台在线设备，拒绝盲选 |
-   | `install_fail` | `1` | `FAIL` | `INSTALL_FAILED_USER_RESTRICTED` 立即中止 |
-   | `success` | `0` | `PASS` | `png_magic=True (70B)`、`reverse=VERIFIED_tcp:8000`、`log_no_leak=True` |
+### 已落实的关键修复
+- 区分 `-Mode online / offline`：`online` 下本机 `/health` 不可达立即 **`BLOCKED (exit 2)`**；记录 `api_config_source = "cli_parameter_unverified_in_apk"`；`localhost` 配置并验证 `adb reverse` 后尝试设备侧探测，如实区分本机健康与设备侧可达；
+- 完整 Activity 类名统一拼接为 `package/activity` 并正则校验；严格检验 `am start -W` 退出码与输出；轮询有效数字 PID 并做短时闪退检测，失败立即停止，**严禁仅凭截图成功判启动成功**；
+- `dumpsys meminfo` / `gfxinfo` 严禁 `-AllowFailure` 吞错并校验有效指标；
+- 无有效 PID 严禁跑 `logcat`（禁止退化为全设备日志），必传 `--pid` 与 `-t` 且不清空全局日志，失败必报 `FAIL`；
+- 统一四级状态：`PASS (0)`（含人工确认/`-ManualChecksCompleted`）、`PARTIAL (4)`（自动采样完成但 `-NonInteractive` 未完成人工压力与视觉验收）、`BLOCKED (2)`、`FAIL (1)`（多设备未指定 `-Serial` 为 `3`）。
+
+### 18 组可复现 Mock ADB 测试（`outputs/v234-release-readiness/mock_adb_v2_18cases/`）
+- 测试脚本已入仓：**`android/tools/test_android_device_acceptance.ps1`**，并已接入 **`.github/workflows/ci.yml` 的 `android-build-and-test` job**（Ubuntu `pwsh` 真实执行）；
+- 汇总报告 `summary_report.json` / `summary_report.md` **100% 由各场景原始 JSON 与实际退出码自动聚合生成**；
+- Windows PowerShell 5.1 实测：**Parser `0` 错误**、**`18/18 PASS (failed=0)`**：
+  - `01_no_device (2/BLOCKED)`、`02_offline (2/BLOCKED)`、`03_unauthorized (2/BLOCKED)`、`04_multi_device (3/FAIL)`、`05_install_fail (1/FAIL)`、`06_pkg_mismatch (1/FAIL)`、`07_full_activity_name (0/PASS, com.ootd.ai/com.ootd.ai.MainActivity)`、`08_backend_unreachable (2/BLOCKED)`、`09_reverse_fail (1/FAIL)`、`10_no_pid_after_start (1/FAIL, 无 logcat/dumpsys)`、`11_crash_after_start (1/FAIL, 无 logcat/dumpsys)`、`12_gfxinfo_fail (1/FAIL)`、`13_meminfo_fail (1/FAIL)`、`14_logcat_fail (1/FAIL)`、`15_log_redaction (0/PASS, noLeak/hasPid/noClear)`、`16_chinese_and_space_path (0/PASS, png_magic=True)`、`17_full_pass_with_manual (0/PASS)`、`18_noninteractive_partial (4/PARTIAL, auto=True/stress=False/manual=False)`。
 
 ---
 

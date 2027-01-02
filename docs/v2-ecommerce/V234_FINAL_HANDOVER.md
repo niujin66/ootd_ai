@@ -31,12 +31,17 @@
 
 ---
 
-## 三、回滚与 V2.4 路线
+## 三、回滚与 V2.4 待办归档（仅归档，本轮不开发）
 
 - **零资产/零数据库风险回滚**：PR #94 未修改 `server/`、`reconstruction/`、`shared-models/`，必要时 `git revert` 对应提交即可无损回滚。
-- **V2.4 优先待办**：
-  1. 评估并制作 `bottom-003` `-10 mm` 局部收裤腰新候选资产（经 WebGL/真机复验）；
-  2. 修复 `top-002 XL` 腋下几何穿出；为 `outer-002` 平滑添加位移限幅与离群顶点保护；
-  3. 拆分支并安全加固 `feat/v2-auth-privacy-system`；
-  4. 统一 PR #95 `bottom-003`（「九分」）/ `top-002` `shortName` 与状态栏 `onDispose` 恢复进入前状态；
-  5. 补齐 Android 正式签名、版本号升级、ProGuard 规则验证及真实调研/真人试穿评价。
+- **V2.4 待办（10 项）**：
+  1. `bottom-003` 裤腰局部收缩实验（`-10 mm` 候选）；
+  2. `top-002` 大码腋下人体穿出修复；
+  3. `outer-002` 限幅平滑；
+  4. Android 和 Web 个别商品名称统一；
+  5. Android 状态栏原始状态恢复；
+  6. Windows 后台任务资源释放（消除 `test_reconstruct_jobs_api.py` `ResourceWarning`）；
+  7. 认证与隐私系统拆分及安全整改（继续隔离 `feat/v2-auth-privacy-system`）；
+  8. 真实商户调研；
+  9. 真人试穿评价；
+  10. 正式签名包与真机压力验证。

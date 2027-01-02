@@ -36,7 +36,8 @@
 | `mean_ext_io_pct` / `max_ext_io_pct` | `9.44% / 96.48%` | **`9.18% / 83.03%`** |
 | `mean_ext_oi_pct` / `mean_obody_pct` | `7.44% / 0.18%` | **`7.23% / 0.14%`** |
 | 失败数 | `0` | **`0`** |
-- **分级变更（共 `36` 组）**：`warning→none: 18`、`none→warning: 13`、`warning→incompatible: 4`、`incompatible→warning: 1`。
+- **说明**：`288` 组叠穿成功执行完毕（`failed=0`）**不代表**全部搭配均兼容——其中候选 `110` 组正常（`none`）、`89` 组警告（`warning`）、`89` 组不兼容（`incompatible`）。
+- **基线复用说明**：`2027-01-02` 最终封板修复仅修改 `android/tools/`、`.github/workflows/ci.yml` 与 `docs/v2-ecommerce/`，**相对联合验证基线 `8dae410`，`reconstruction/`、`server/`、`web/`、`shared-models/` 零新增改动**，因此合规复用上述实跑结果。
 - **Case 07（`preset-m + top-002 M + outer-002 M`）**：原版 `1.12% none` → 候选 **`1.88% none`**。
 - **Case 08（`preset-m + top-002 XL + outer-002 M`）**：候选 **`5.97% incompatible`**。
 - **19 组八视角光栅验证（18 组 `warning→none` + Case 07）**：**19/19 全部 `worst_inner_saer ≤ 0.00020`（`0.02%`）**（16 组 `0.00000`，仅 `M118 / M178 / M150` 为 `0.00020`）。
