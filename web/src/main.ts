@@ -22,6 +22,7 @@ import {
   saveServerConfig,
   uploadAssetToServer,
 } from "./catalog";
+import { createAuthPanelController } from "./authPanel";
 import { createMerchantUploadController } from "./merchantUpload";
 import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import {
@@ -1779,5 +1780,66 @@ const v2ConsumerBar = createV2ConsumerBar({
   getLastPerfStats: () => viewer.getLastPerfStats(),
   onToast: (msg: string) => showToast(msg),
 });
+
+let authBooted = false;
+createAuthPanelController({
+  getBaseUrl: () => loadServerConfig().baseUrl,
+  onSessionApplied: (baseUrl, accessToken) => {
+    const prev = loadServerConfig();
+    saveServerConfig({
+      mode: "remote",
+      baseUrl,
+      token: accessToken,
+      personId: prev.personId || "person-001",
+    });
+    if (authBooted) void bootstrap();
+  },
+  onSessionCleared: () => {
+    const prev = loadServerConfig();
+    saveServerConfig({
+      ...prev,
+      token: "",
+    });
+    if (authBooted) void bootstrap();
+  },
+  onToast: (msg) => showToast(msg),
+});
+authBooted = true;
+
+const toggleBlindWebBtn = document.getElementById("toggleBlindWebBtn") as HTMLButtonElement | null;
+if (toggleBlindWebBtn) {
+  let blindOn = localStorage.getItem("ootd_web_blind_mode") === "1";
+  const speakWeb = (text: string) => {
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "zh-CN";
+        u.rate = 1.0;
+        window.speechSynthesis.speak(u);
+      }
+    } catch {
+      // ignore unsupported browser TTS
+    }
+  };
+  const applyBlindWeb = (announce: boolean) => {
+    document.body.classList.toggle("is-blind-high-contrast", blindOn);
+    toggleBlindWebBtn.setAttribute("aria-pressed", blindOn ? "true" : "false");
+    toggleBlindWebBtn.textContent = blindOn ? "语音模式：开" : "语音模式";
+    if (announce && blindOn) {
+      const look = wornSummaryText.textContent || "当前试衣搭配";
+      speakWeb(`语音和高对比模式已打开。现在身上穿着：${look}。`);
+    } else if (announce && !blindOn && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+  applyBlindWeb(false);
+  toggleBlindWebBtn.addEventListener("click", () => {
+    blindOn = !blindOn;
+    localStorage.setItem("ootd_web_blind_mode", blindOn ? "1" : "0");
+    applyBlindWeb(true);
+    showToast(blindOn ? "已打开语音播报和高对比画面" : "已关闭语音模式");
+  });
+}
 
 void bootstrap();
