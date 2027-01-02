@@ -180,27 +180,15 @@ object GarmentUiCatalog {
                 secondaryColorArgb = 0xFF232831,
                 hasWeavePattern = true
             )
-            id == "top-003" -> if (catalogVersion.contains("ecommerce", ignoreCase = true) || label.contains("衬衫") || label.contains("shirt", ignoreCase = true)) {
-                GarmentVisualMeta(
-                    shortName = "雾霾蓝牛津衬衫",
-                    miniName = "牛津衬衫",
-                    fabricNote = "精梳牛津纺 · 利落立领通勤剪裁",
-                    styleTag = "质感通勤",
-                    primaryColorArgb = 0xFF6E89AD,
-                    secondaryColorArgb = 0xFF4A6282,
-                    hasWeavePattern = true
-                )
-            } else {
-                GarmentVisualMeta(
-                    shortName = "实拍挂版卫衣 T",
-                    miniName = "挂版卫衣",
-                    fabricNote = "实拍立体剪裁 · 细腻织理",
-                    styleTag = "实拍质感",
-                    primaryColorArgb = 0xFF495463,
-                    secondaryColorArgb = 0xFF2F3845,
-                    hasWeavePattern = true
-                )
-            }
+            id == "top-003" -> GarmentVisualMeta(
+                shortName = "雾霾蓝牛津纺衬衫",
+                miniName = "雾霾蓝衬衫",
+                fabricNote = "长绒棉牛津纺 · 挺括微肌理",
+                styleTag = "通勤衬衫",
+                primaryColorArgb = 0xFF6B8299,
+                secondaryColorArgb = 0xFF4F6478,
+                hasWeavePattern = true
+            )
             id == "top-004" -> GarmentVisualMeta(
                 shortName = "精梳针织短袖",
                 miniName = "针织短袖",
@@ -229,12 +217,12 @@ object GarmentUiCatalog {
                 hasWeavePattern = true
             )
             id == "bottom-003" -> GarmentVisualMeta(
-                shortName = "深咖直筒西裤",
-                miniName = "深咖西裤",
+                shortName = "炭灰休闲西裤",
+                miniName = "炭灰西裤",
                 fabricNote = "垂坠精纺斜纹 · 修饰腿型廓形",
                 styleTag = "质感通勤",
-                primaryColorArgb = 0xFF52463E,
-                secondaryColorArgb = 0xFF362E29,
+                primaryColorArgb = 0xFF4B4F56,
+                secondaryColorArgb = 0xFF33373D,
                 hasWeavePattern = true
             )
             id == "bottom-004" -> GarmentVisualMeta(

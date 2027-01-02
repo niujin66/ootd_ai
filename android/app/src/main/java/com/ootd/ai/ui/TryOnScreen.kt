@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -830,6 +833,18 @@ private fun TryOnContent(
     val highContrast = LocalOotdHighContrast.current
     val darkTheme = LocalOotdDarkTheme.current
     val isDarkStage = lightPreset.isDark || highContrast || darkTheme
+    val hostView = LocalView.current
+    DisposableEffect(isDarkStage, hostView) {
+        val window = (hostView.context as? ComponentActivity)?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, hostView) }
+        val previousLightStatusBars = insetsController?.isAppearanceLightStatusBars
+        insetsController?.isAppearanceLightStatusBars = !isDarkStage
+        onDispose {
+            if (previousLightStatusBars != null) {
+                insetsController.isAppearanceLightStatusBars = previousLightStatusBars
+            }
+        }
+    }
     val chromeInk = when {
         highContrast -> MaterialTheme.colorScheme.onSurface
         isDarkStage -> Color(0xFFF4F2EE)

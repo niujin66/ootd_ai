@@ -552,6 +552,7 @@ class TryOnViewModel : ViewModel() {
         slotPathOverrides = stagedPaths.toMap()
         slotAdaptationState = stagedStates.toMap()
         fitEvaluationSummary = nextSummary
+        garmentError = null
         lastCommittedSnapshot = CommittedTryOnSnapshot(
             presetId = bodyId,
             bodyLocalPathOverride = bodyLocalPath,
