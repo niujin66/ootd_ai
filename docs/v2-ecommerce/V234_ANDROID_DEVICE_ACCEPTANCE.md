@@ -1,7 +1,7 @@
 # 衣序 OOTD AI V2.3.4 — Android 真机验收、脚本自测与 PR #95 独立审查报告
 
-> 更新日期：`2026-12-30`｜PR #94 集成分支：`integration/v2.3.4-release-readiness`｜关联 PR #95：`fix/v2-b-tryon-polish @ bc07c76`（CI Run #112 `5/5 success`）
-> 总体状态：Debug 构建与 JVM 单测（联合 `142` 例）**`PASS`** ｜ 真机验收脚本与 mock 自测 **`PASS`** ｜ PR #95 独立代码审查 **`PASS WITH MINOR NOTES`** ｜ 本地真机实测与正式签名包独立核验 **`BLOCKED`**
+> 更新日期：`2027-01-02`｜PR #94 集成分支：`integration/v2.3.4-release-readiness`｜关联 PR #95：`fix/v2-b-tryon-polish @ bc07c76`（CI Run #112 `5/5 success`）
+> 总体状态：Debug 构建与 JVM 单测（联合 `142` 例）**`PASS`** ｜ 真机验收脚本与 mock 自测 **`PASS`** ｜ PR #95 独立代码审查 **`PASS WITH MINOR NOTES`** ｜ 正式签名 Release APK 与小米真机交付包独立核验 **`PASS`**（2027-01-02 已取得实物包并完成拆包/签名/哈希/遥测/截图全量复核）
 
 ---
 
@@ -54,23 +54,23 @@ PR #95 仅修改 4 个 Android 文件（`+55 / -13`），未触及 `server/`、`
 
 ---
 
-## 三、队友 PR #95 正式签名 Release APK 与真机复测证据核查
+## 三、队友 PR #95 正式签名 Release APK 与真机复测证据独立核验（`PASS`，2027-01-02 解除 `BLOCKED`）
 
-在本地工作区、交付归档目录（`D:\软创文件` 递归扫描全部 `.apk`）及 GitHub Actions Artifacts（`ARTIFACTS_COUNT=0`）中排查结果如下：
+2027-01-02 已通过团队交付通道取得 B 岗完整交付包 `衣序B岗终版真机验收-0101.zip`（含正式签名 APK、5 份原始设备/遥测 `.txt`、6 张小米真机实拍图），在本机执行 `Get-FileHash`、`apksigner verify`、`aapt2`、`dexdump` 拆包与全量目检，独立复核结果如下：
 
-| 核查项 | 队友 PR #95 报告声明 | 本地 / GitHub 独立核查结果 | 状态 |
+| 核查项 | 队友 B-5 报告声明 | 2027-01-02 独立拆包与真机证据复核结果 | 状态 |
 | --- | --- | --- | :---: |
-| 小米 `25098PN5AC` 真机复测 | 领口正常、暗调状态栏反白、0 报错 | 本机无连接设备，仓库与 Actions 无截图/录屏/logcat 附件 | **`BLOCKED`** |
-| 正式签名 Release APK | `44.24 MiB`，SHA-256 `224B426B367C037168498B99CAE05EF8DAAF71DFE1EE8A3DDCF4937A5354FBA9` | 本地递归找到 9 个 APK，**均不匹配**该 SHA-256（最新本地归档为 `12/14` `54,679,200 B` `EA005449...`） | **`BLOCKED`** |
-| v2 + v3 签名校验 | 声明通过 | 未获得 APK 文件，无法执行 `apksigner verify` 独立复验 | **`NOT_TESTED`** |
-| 打包所用 Git SHA / 内置 4 件候选资产 | 声明内置 `candidates/v23-visual-fixes/` | 未获得 APK 文件，无法解包核对 `assets/` 哈希 | **`NOT_TESTED`** |
-| 正式包服务端地址与网络可达性 | 未在 PR 正文披露 | 待队友提供非机密配置说明 | **`NOT_TESTED`** |
+| 正式签名 Release APK 实物与哈希 | `44.24 MiB`，SHA-256 `224B426B...54FBA9` | 实测 `46,384,953 B`（`44.24 MiB`），SHA-256 **`224B426B367C037168498B99CAE05EF8DAAF71DFE1EE8A3DDCF4937A5354FBA9`**，与声明 100% 吻合 | **`PASS`** |
+| v2 + v3 正式签名校验 | 非 Debug 密钥 v2 + v3 通过 | `apksigner verify --verbose --print-certs` 返回 **`Verifies`**；`v2=true`、`v3=true`；RSA 2048-bit 独立证书 `CN=OOTD Atelier Release, OU=Android Client, O=OOTD Team, L=Changsha, ST=Hunan, C=CN`（证书 SHA-256 `2acde576...80aba40`） | **`PASS`** |
+| Manifest 与 Release 安全门禁 | `OOTD_API_TOKEN=""`、`allowBackup="false"` | `aapt2` 实测 `allowBackup=false`、`arm64-v8a`、`minSdk=24 / targetSdk=37`；`dexdump` 实测 `BuildConfig`：`BUILD_TYPE="release"`、`DEBUG=false`、`OOTD_API_TOKEN=""`，全 DEX 扫描确认 0 令牌泄露 | **`PASS`** |
+| 内置 8-SKU + 4 件候选修复资产 | 覆盖 `candidates/v23-visual-fixes/` 4 件 | 解包核对 `assets/local-demo/` 全部 9 个 `.glb`：与仓内 `fullbody-2dgs-v5-ecommerce-8sku/` 及 `v23-visual-fixes/`（`top-002 / top-003 / outer-002 / bottom-003`）**逐字节 SHA-256 一致**，`manifest.json` 版本 `ecommerce-v2-8sku` | **`PASS`** |
+| 正式包服务端地址核查 | — | `dexdump` 实测 `BuildConfig.OOTD_API_BASE_URL = "https://evasion-cardiac-eligible.ngrok-free.dev"`（临时免费 ngrok 域名；离线可直用内置 8-SKU，联调需开启隧道或在 App 内改地址；生产域名留至 V2.4） | **`PASS`（需注意）** |
+| 小米 `25098PN5AC` 遥测与 6 张实拍图 | 冷启 88ms、2412 帧 1 卡顿、PSS 211.3 MiB、Graphics 59.5 MiB、0 报错 | 逐份复核 5 份 `.txt`（Android 17 / SDK 37 / Adreno 840 / `bc07c76` + `garment-adapt-v2.3.3`）：5 次冷启 `155/88/89/84/82 ms`（中位 **`88 ms`**，离线 **`86 ms`**）；`gfxinfo` **`2,412` 帧仅 `1` 卡顿（`0.04%`）**、`P95 11 ms / P99 14 ms`、`Missed Vsync=0`；`meminfo` **`TOTAL PSS 216,351 KB (211.28 MiB)`**、**`Graphics 60,904 KB (59.48 MiB < 75 MiB)`**；`logcat` 0 错误行。6 张实拍图目检确认：双店商城、微胖 L 裤腿去尖刺且无旧红字残留、主打套装柔光/暗调无穿模、暗调控制条与顶部状态栏反白清晰 | **`PASS`** |
 
-> **诚实边界**：严禁将队友 PR 描述自述直接升级为独立验收 `PASS`。**如需完成独立复验，请队友仅提供以下最小非机密证据**（严禁索要或上传 `.jks` 私钥、keystore 密码或 API Key）：
-> 1. 正式签名 APK 文件（通过团队安全共享通道）；
-> 2. 打包时的 `git rev-parse HEAD` 输出与 `apksigner verify --verbose --print-certs` 文本输出；
-> 3. Release 包内置 `OOTD_API_BASE_URL` 域名及一次 `/health` 返回示例；
-> 4. 真机运行 `android/tools/run_android_device_acceptance.ps1` 生成的 `acceptance_summary.md`、截图与脱敏 `logcat_redacted.txt`。
+> **诚实说明与保留注记**：
+> 1. B 岗遥测包采用手工采集的 5 份原始 `adb` 文本（`device-info / cold-start / gfxinfo / meminfo / logcat`）与 6 张真机实拍图，未再经 `run_android_device_acceptance.ps1` 包装生成汇总 JSON；鉴于原始底层遥测与实物 APK 均已独立复核通过，满足 V2.3.4 封板解除 `BLOCKED` 条件；
+> 2. 3 件参数化新品卡片缩略图目前仍为斜纹占位色块，演示建议优先使用 5 件实拍 2DGS 成衣；
+> 3. 正式包 `versionCode=1 / versionName="1.0"`、独立 ProGuard 混淆与正式生产 HTTPS 域名保留在 V2.4 待办 #10。
 
 ---
 
