@@ -1,5 +1,8 @@
 package com.ootd.ai.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,12 +33,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,13 +50,33 @@ import com.ootd.ai.data.AppSettingsState
 import com.ootd.ai.data.LegalDocType
 import com.ootd.ai.data.LocalSecureAccountEngine
 import com.ootd.ai.data.StoredAuthSession
+import com.ootd.ai.data.UserAvatarSpec
+import com.ootd.ai.data.UserAvatarStore
+import com.ootd.ai.ui.components.AvatarPickerDialog
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.components.LiquidGlassTone
+import com.ootd.ai.ui.components.NordicEditorialHeader
 import com.ootd.ai.ui.components.OotdSettingsGearIcon
 import com.ootd.ai.ui.components.OotdShieldIcon
 import com.ootd.ai.ui.components.OotdVoiceWaveIcon
+import com.ootd.ai.ui.components.UserAvatarBadge
+import com.ootd.ai.ui.theme.LocalOotdBottomDockInset
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.ui.theme.OotdAlabaster
+import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdJade
 import com.ootd.ai.ui.theme.OotdJadeSoft
+import com.ootd.ai.ui.theme.OotdOnInk
+import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
 import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 底部导航栏最右侧「我的」个人主页：
@@ -66,16 +91,69 @@ fun ProfileScreen(
     settings: AppSettingsState,
     garmentCount: Int,
     savedLookCount: Int,
+    avatarRefreshTick: Int = 0,
+    currentBodyDisplayName: String = "标准 M",
+    onAvatarUpdated: () -> Unit = {},
     onOpenLoginOrAccount: (AccountCenterTab) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenBlindAssistant: () -> Unit,
     onToggleBlindMode: (Boolean) -> Unit,
+    onOpenCaptureGuide: () -> Unit = {},
+    onOpenTryOn: () -> Unit = {},
+    onOpenStore: () -> Unit = {},
     onOpenWardrobe: () -> Unit,
     onOpenLookbook: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
+    val avatarStore = remember(context) { UserAvatarStore(context) }
+    val avatarUserKey = authSession?.user?.userId
+    var avatarSpec by remember(avatarUserKey, avatarRefreshTick) {
+        mutableStateOf(avatarStore.load(avatarUserKey))
+    }
+    var showAvatarPicker by remember { mutableStateOf(false) }
     var viewingDoc by remember { mutableStateOf<LegalDocType?>(null) }
+
+    val galleryAvatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    avatarStore.saveFromGalleryUri(avatarUserKey, uri)
+                }
+                res.onSuccess { saved ->
+                    avatarSpec = saved
+                    onAvatarUpdated()
+                    showAvatarPicker = false
+                    Toast.makeText(context, "头像已更换", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "头像保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    if (showAvatarPicker) {
+        AvatarPickerDialog(
+            displayName = authSession?.user?.displayName ?: "衣序",
+            currentSpec = avatarSpec,
+            onPickFromGallery = { galleryAvatarPicker.launch("image/*") },
+            onSelectMascot = {
+                avatarSpec = avatarStore.setMascotPreset(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已切换为衣序小蓝兔头像", Toast.LENGTH_SHORT).show()
+            },
+            onResetDefault = {
+                avatarSpec = avatarStore.resetToDefault(avatarUserKey)
+                onAvatarUpdated()
+                showAvatarPicker = false
+                Toast.makeText(context, "已恢复默认字母头像", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showAvatarPicker = false }
+        )
+    }
 
     viewingDoc?.let { doc ->
         LegalDocumentDialog(docType = doc, onDismiss = { viewingDoc = null })
@@ -94,51 +172,43 @@ fun ProfileScreen(
         else -> "待登录"
     }
 
+    val layoutMetrics = LocalOotdLayoutMetrics.current
+    val bottomDockInset = LocalOotdBottomDockInset.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(cs.background)
+            .background(OotdAlabaster)
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 28.dp)
+            .padding(bottom = bottomDockInset + OotdSpacing.Space400)
     ) {
-        // 顶部栏：「我的」+ 独立齿轮「设置」入口
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 58.dp)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "我的",
-                style = MaterialTheme.typography.headlineLarge,
-                color = cs.onBackground,
-                fontWeight = FontWeight.Bold
-            )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = cs.surface,
-                border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenSettings)
-                    .semantics { contentDescription = "打开系统设置" }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // V2 画廊衬线页头：PROFILE / 我的衣序 • + 50% 胶囊液态玻璃设置圆钮
+        NordicEditorialHeader(
+            englishTitle = "我的",
+            subtitle = "衣序 · OOTD",
+            showPeachDot = true,
+            modifier = Modifier.padding(
+                start = layoutMetrics.screenMargin,
+                end = layoutMetrics.screenMargin,
+                top = OotdSpacing.Space200,
+                bottom = OotdSpacing.Space150
+            ),
+            trailing = {
+                LiquidGlassCircleButton(
+                    onClick = onOpenSettings,
+                    tone = LiquidGlassTone.CLEAR,
+                    size = OotdTouchTarget.Min,
+                    elevation = 6.dp,
+                    accessibilityLabel = "打开系统设置"
                 ) {
-                    OotdSettingsGearIcon(tint = cs.onSurface, modifier = Modifier.size(18.dp))
-                    Text("设置", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = cs.onSurface)
+                    OotdSettingsGearIcon(tint = OotdInk, modifier = Modifier.size(20.dp))
                 }
             }
-        }
+        )
 
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = layoutMetrics.screenMargin),
+            verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
         ) {
             // 1. 顶部个人身份大卡片
             Surface(
@@ -163,24 +233,22 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("衣序", color = cs.onPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            }
+                            UserAvatarBadge(
+                                displayName = "衣序",
+                                avatarSpec = avatarSpec,
+                                size = 56.dp,
+                                showEditBadge = true,
+                                onClick = { showAvatarPicker = true }
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = "登录 / 注册衣序 ID",
+                                    text = "登录 / 注册",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = cs.onSurface
                                 )
                                 Text(
-                                    text = "开启硬件加密保护、专属隐私中心与两步验证",
+                                    text = "用手机硬件加密存好你的身材、衣橱和隐私设置",
                                     fontSize = 12.5.sp,
                                     color = cs.onSurfaceVariant
                                 )
@@ -190,7 +258,7 @@ fun ProfileScreen(
                             onClick = { onOpenLoginOrAccount(AccountCenterTab.OVERVIEW) },
                             colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text("立即登录或创建账号", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
                         }
@@ -209,20 +277,13 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(OotdAccentIndigo),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = (u.displayName.trim().firstOrNull() ?: '衣').uppercase(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 22.sp
-                                )
-                            }
+                            UserAvatarBadge(
+                                displayName = u.displayName,
+                                avatarSpec = avatarSpec,
+                                size = 58.dp,
+                                showEditBadge = true,
+                                onClick = { showAvatarPicker = true }
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(u.displayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
@@ -320,15 +381,50 @@ fun ProfileScreen(
                         onClick = onOpenBlindAssistant,
                         colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                     ) {
                         Text("进入语音穿搭台（听搭配 / 摸衣找衣 / 一键配搭）", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                     }
                 }
             }
 
+            // 3.5 分组卡片：拍衣与身材管理
+            ProfileGroupCard(title = "拍衣与身材管理") {
+                ProfileMenuRow(
+                    title = "拍视频做 3D 衣服和人台",
+                    subtitle = "绕着拍 1 分钟视频，用 2DGS 生成可 360° 试穿的 3D 模型",
+                    badge = "3D 建模",
+                    onClick = onOpenCaptureGuide
+                )
+                HorizontalDivider(color = OotdHairline)
+                ProfileMenuRow(
+                    title = "切换身材与我的人台",
+                    subtitle = "现在用的是：$currentBodyDisplayName · 可切换 S/M/L 或填自己三围",
+                    onClick = onOpenTryOn
+                )
+                HorizontalDivider(color = OotdHairline)
+                ProfileMenuRow(
+                    title = "我的衣橱",
+                    subtitle = "查看已存的 $garmentCount 件衣服，也可以拍照添加新衣",
+                    onClick = onOpenWardrobe
+                )
+                HorizontalDivider(color = OotdHairline)
+                ProfileMenuRow(
+                    title = "逛新款衣服",
+                    subtitle = "买前先穿到自己人台上，提前看清合不合身",
+                    onClick = onOpenStore
+                )
+            }
+
             // 4. 分组卡片一：账号安全与隐私保护（Apple / Google 模式）
             ProfileGroupCard(title = "账号安全与隐私") {
+                ProfileMenuRow(
+                    title = "更换个人头像",
+                    subtitle = "支持相册选图、衣序小蓝兔预设或默认字母头像",
+                    onClick = { showAvatarPicker = true }
+                )
+                HorizontalDivider(color = cs.outline.copy(alpha = 0.28f), modifier = Modifier.padding(horizontal = 16.dp))
                 ProfileMenuRow(
                     title = "账号与安全中心",
                     subtitle = if (authSession == null) "登录、注册、修改密码" else "改密码 · 两步验证 · 在线设备与安全日志",
@@ -385,7 +481,7 @@ fun ProfileScreen(
                 OotdShieldIcon(tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "衣序 OOTD Atelier · 端侧硬件加密与无障碍守护",
+                    text = "衣序 · OOTD · 身材照片仅锁在本机",
                     fontSize = 11.5.sp,
                     color = cs.onSurfaceVariant
                 )

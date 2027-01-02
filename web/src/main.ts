@@ -23,6 +23,7 @@ import {
   uploadAssetToServer,
 } from "./catalog";
 import { createAuthPanelController } from "./authPanel";
+import { FloatingGarmentStage, type FloatingGarmentItem } from "./floatingGarmentStage";
 import { createMerchantUploadController } from "./merchantUpload";
 import { createMerchantWorkbenchController } from "./merchantWorkbench";
 import {
@@ -564,6 +565,7 @@ function renderGarmentGrid(): void {
           alt="${escapeHtml(meta.shortName)}"
         />
         <span class="garment-slot-chip">${escapeHtml(SLOT_SHORT_LABELS[slotKey])}</span>
+        <button type="button" class="garment-float-btn" aria-label="3D 细看 ${escapeHtml(meta.shortName)}" title="3D 细看">3D 细看</button>
         ${isSel ? '<span class="selected-check" aria-label="已上身">✓</span>' : ""}
         ${canDelete ? '<button type="button" class="delete-custom-btn" aria-label="删除此自定义单品" title="删除">✕</button>' : ""}
       </div>
@@ -579,8 +581,21 @@ function renderGarmentGrid(): void {
       </div>
     `;
 
+    const floatBtn = card.querySelector<HTMLButtonElement>(".garment-float-btn");
+    const floatItemForCard = buildFloatingGarmentItem(g);
+    floatingGarmentStage.observeCardForPreload(card, floatItemForCard);
+    floatBtn?.addEventListener("pointerdown", () => {
+      floatingGarmentStage.preloadItem(buildFloatingGarmentItem(g));
+    });
+
     card.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
+      if (target.closest(".garment-float-btn")) {
+        e.stopPropagation();
+        const originEl = (card.querySelector<HTMLElement>(".garment-thumb-well") ?? card) as HTMLElement;
+        openFloatingGarmentInspect(g, originEl);
+        return;
+      }
       if (target.closest(".delete-custom-btn")) {
         e.stopPropagation();
         void handleDeleteCustomGarment(g).catch((err) => {
@@ -977,10 +992,9 @@ function renderCatalogInfo(cat: ActiveCatalog): void {
   const sourceNote = merged.person.assetSource ? ` · 来源 ${merged.person.assetSource}` : "";
 
   techSpecsBody.innerHTML = `
-    <div>当前模特：<strong>${escapeHtml(merged.personDisplayName)}</strong>（<code>${escapeHtml(merged.personId)}</code>${escapeHtml(sourceNote)}）</div>
-    <div>目录版本：<strong>${escapeHtml(merged.catalogVersion)}</strong>（姿态 ${escapeHtml(merged.poseId)}）</div>
-    <div>人台体测：${escapeHtml(heightStr)} / ${escapeHtml(weightStr)} · 共 ${merged.garments.length} 件成衣</div>
-    <div>三维规范：glTF 2.0 二进制 GLB（远端模特与本地自定义人台隔离 · ACES 影棚色域）</div>
+    <div>当前人台：<strong>${escapeHtml(merged.personDisplayName)}</strong>（${escapeHtml(heightStr)} / ${escapeHtml(weightStr)}）</div>
+    <div>衣橱单品：共 ${merged.garments.length} 件可 360° 试穿的 3D 衣服</div>
+    <div>运行方式：用实时 3D 引擎直接渲染，支持电脑和手机网页打开</div>
   `;
 
   renderRemotePersonBar();
@@ -1368,6 +1382,58 @@ importGlbBtn.addEventListener("click", async () => {
   }
 });
 
+// --------- 破框第 0 帧真 3D 悬浮细看模块 ---------
+const floatingGarmentStage = new FloatingGarmentStage({
+  onTryOnRequest: (item) => {
+    const g = activeCatalog?.garments.find((x) => x.assetId === item.assetId);
+    if (!g) return;
+    const slotKey = (g.slot in SLOT_SHORT_LABELS ? g.slot : "inner_top") as SlotName;
+    selection[slotKey] = g.assetId;
+    renderActiveOutfitStrip();
+    renderGarmentGrid();
+    if (activeCatalog?.source === "remote") {
+      void v2ConsumerBar.refreshFitForSelection();
+    } else {
+      void syncStageScene();
+    }
+    showToast(`已穿上「${item.title}」`);
+  },
+  onLoadError: (msg) => showToast(msg),
+});
+
+function buildFloatingGarmentItem(garment: CatalogAsset): FloatingGarmentItem {
+  const meta = resolveGarmentMeta(garment);
+  const stored = garment.isCustom
+    ? customStoredAssets.find((x) => x.id === garment.assetId)
+    : undefined;
+  const headers: Record<string, string> | undefined =
+    activeCatalog?.source === "remote" && !garment.isCustom
+      ? {
+          "ngrok-skip-browser-warning": "true",
+          ...(activeCatalog.token ? { Authorization: `Bearer ${activeCatalog.token}` } : {}),
+        }
+      : undefined;
+  return {
+    id: `studio-${garment.assetId}`,
+    assetId: garment.assetId,
+    title: meta.shortName,
+    subtitle: meta.fabricNote,
+    slot: garment.slot,
+    image2d: thumbUrls.get(garment.assetId),
+    glbUrl: garment.url || null,
+    glbBuffer: stored?.glbBuffer ?? null,
+    headers,
+    primaryColor: meta.primaryColor,
+    accentColor: meta.secondaryColor,
+  };
+}
+
+function openFloatingGarmentInspect(garment: CatalogAsset, originEl: HTMLElement): void {
+  floatingGarmentStage.openFromElement(originEl, buildFloatingGarmentItem(garment));
+}
+
+// 模块五黑幕拦截已在 FloatingGarmentStage 内部默认启用（rgba(0,0,0,0.44) + 点衣物外仅收回绝不连弹）
+
 // --------- 商家 3D 上新工作台控制器（B-2） ---------
 const merchantWorkbench = createMerchantWorkbenchController({
   elements: {
@@ -1416,6 +1482,17 @@ const merchantWorkbench = createMerchantWorkbenchController({
     renderActiveOutfitStrip();
     renderGarmentGrid();
     void syncStageScene();
+  },
+  onInspectFloatingGarment: (garment, originEl) => {
+    openFloatingGarmentInspect(garment, originEl);
+  },
+  onPreloadFloatingGarment: (garment, cardEl) => {
+    const item = buildFloatingGarmentItem(garment);
+    if (cardEl) {
+      floatingGarmentStage.observeCardForPreload(cardEl, item);
+    } else {
+      floatingGarmentStage.preloadItem(item);
+    }
   },
   onToast: (msg) => showToast(msg),
 });
@@ -1470,7 +1547,7 @@ createMerchantUploadController({
       merchantWorkbench.onAssetPublished(latest.published_asset_id, slot, cleanName);
     }
     await syncStageScene();
-    showToast(`2DGS 重建完成，已试穿「${cleanName}」`);
+    showToast(`3D 衣服生成好了，已换上「${cleanName}」`);
   },
   onToast: (msg) => showToast(msg),
 });
@@ -1633,7 +1710,7 @@ document.getElementById("useLocalBtn")!.addEventListener("click", async () => {
     const cat = await fetchLocalCatalog();
     renderCatalogInfo(cat);
     await closeTopLayer(serverDialog);
-    showToast("已切回本地高保真试衣资产");
+    showToast("已切回内置离线衣橱");
   } catch (err) {
     serverDialogError.textContent = err instanceof Error ? err.message : "加载本地资产失败";
     serverDialogError.hidden = false;
@@ -1660,7 +1737,7 @@ document.getElementById("connectRemoteBtn")!.addEventListener("click", async () 
     saveServerConfig({ mode: "remote", baseUrl, token, personId: targetPersonId });
     renderCatalogInfo(cat);
     await closeTopLayer(serverDialog);
-    showToast(`已接入云端搭配服务（${cat.personDisplayName}）`);
+    showToast(`已连上后端服务（${cat.personDisplayName}）`);
   } catch (err) {
     serverDialogError.textContent = err instanceof Error ? err.message : "无法连接到服务端";
     serverDialogError.hidden = false;
@@ -1694,7 +1771,7 @@ async function bootstrap(): Promise<void> {
       return;
     } catch {
       remotePersonsList = [];
-      showToast("云端服务离线，已自动载入本地试衣资产");
+      showToast("后端服务暂时离线，已自动打开内置衣橱");
     }
   }
   const localCat = await fetchLocalCatalog();
@@ -1755,7 +1832,7 @@ const v2ConsumerBar = createV2ConsumerBar({
       });
     }
     stageLoader.hidden = false;
-    stageLoaderText.textContent = "正在加载已适配的公开只读 3D 搭配…";
+    stageLoaderText.textContent = "正在打开朋友分享的 3D 穿搭…";
     try {
       const seq = await viewer.setOutfitLayers(specs, personKey);
       await viewer.awaitRenderedFrame(seq);
@@ -1806,6 +1883,7 @@ createAuthPanelController({
 });
 authBooted = true;
 
+// 网页端盲人语音 + 高对比无障碍一键切换（与 Android 端保持一致理念）
 const toggleBlindWebBtn = document.getElementById("toggleBlindWebBtn") as HTMLButtonElement | null;
 if (toggleBlindWebBtn) {
   let blindOn = localStorage.getItem("ootd_web_blind_mode") === "1";

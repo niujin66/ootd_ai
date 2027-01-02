@@ -50,13 +50,25 @@ data class RemoteCatalog(
     fun garmentById(id: String): RemoteAsset? = garments.firstOrNull { it.assetId == id }
 }
 
+/** 客户端携带的结构化天气上下文（对齐 server/weather.py 契约）。 */
+data class WeatherRequestPayload(
+    val city: String,
+    val tempC: Double,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val rainProb: Double,
+    val condition: String
+)
+
 /** POST /v1/recommendations 的请求体。 */
 data class RecommendationRequest(
     val requestId: String,
     val personId: String,
     val catalogVersion: String,
     val scene: String,
-    val preference: String
+    val preference: String,
+    val weather: WeatherRequestPayload? = null,
+    val weatherCity: String? = null
 )
 
 /** POST /v1/recommendations 的结果。 */

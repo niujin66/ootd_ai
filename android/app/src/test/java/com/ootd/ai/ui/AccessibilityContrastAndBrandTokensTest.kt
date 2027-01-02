@@ -1,16 +1,12 @@
 package com.ootd.ai.ui
 
 import androidx.compose.ui.graphics.Color
-import com.ootd.ai.ui.theme.OotdAccentIndigo
-import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
-import com.ootd.ai.ui.theme.OotdAlabaster
-import com.ootd.ai.ui.theme.OotdInk
-import com.ootd.ai.ui.theme.OotdInkMuted
-import com.ootd.ai.ui.theme.OotdInkSubtle
-import com.ootd.ai.ui.theme.OotdJade
-import com.ootd.ai.ui.theme.OotdPaper
-import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.DarkOotdPalette
+import com.ootd.ai.ui.theme.HighContrastBlindOotdPalette
+import com.ootd.ai.ui.theme.LightOotdPalette
+import com.ootd.ai.ui.theme.OotdLightRaw
 import com.ootd.ai.ui.theme.OotdStudioColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -20,6 +16,7 @@ import kotlin.math.pow
 /**
  * B-4 品牌色与 WCAG 2.1 AA 对比度自动化门禁：
  * - 浅暖白画廊体系与暗调画廊体系的正文/标签/状态色均须满足 >= 4.5:1。
+ * - 盲人高对比度色板（HighContrastBlindOotdPalette）须满足 WCAG AAA >= 7.0:1。
  */
 class AccessibilityContrastAndBrandTokensTest {
 
@@ -49,15 +46,31 @@ class AccessibilityContrastAndBrandTokensTest {
 
     @Test
     fun lightBrandPaletteMeetsWcagAa() {
-        assertAa("OotdInk on OotdPaper", OotdInk, OotdPaper)
-        assertAa("OotdInkMuted on OotdPaper", OotdInkMuted, OotdPaper)
-        assertAa("OotdInkSubtle on OotdPaper", OotdInkSubtle, OotdPaper)
-        assertAa("OotdInkSubtle on OotdAlabaster", OotdInkSubtle, OotdAlabaster)
-        assertAa("OotdAccentIndigo on OotdPaper", OotdAccentIndigo, OotdPaper)
-        assertAa("OotdAccentIndigo on OotdAccentIndigoSoft", OotdAccentIndigo, OotdAccentIndigoSoft)
-        assertAa("OotdRose on OotdPaper", OotdRose, OotdPaper)
-        assertAa("OotdJade on OotdPaper", OotdJade, OotdPaper)
-        assertAa("Store favorite gold on OotdPaper", Color(0xFF9A5B00), OotdPaper)
+        assertAa("OotdInk on OotdPaper", OotdLightRaw.Ink, OotdLightRaw.Paper)
+        assertAa("OotdInkMuted on OotdPaper", OotdLightRaw.InkMuted, OotdLightRaw.Paper)
+        assertAa("OotdInkSubtle on OotdPaper", OotdLightRaw.InkSubtle, OotdLightRaw.Paper)
+        assertAa("OotdInkSubtle on OotdAlabaster", OotdLightRaw.InkSubtle, OotdLightRaw.Alabaster)
+        assertAa("OotdAccentIndigo on OotdPaper", OotdLightRaw.AccentIndigo, OotdLightRaw.Paper)
+        assertAa("OotdAccentIndigo on OotdAccentIndigoSoft", OotdLightRaw.AccentIndigo, OotdLightRaw.AccentIndigoSoft)
+        assertAa("OotdRose on OotdPaper", OotdLightRaw.Rose, OotdLightRaw.Paper)
+        assertAa("OotdJade on OotdPaper", OotdLightRaw.Jade, OotdLightRaw.Paper)
+        assertAa("Store favorite gold on OotdPaper", Color(0xFF9A5B00), OotdLightRaw.Paper)
+
+        assertAa("Blind ink on alabaster (AAA)", HighContrastBlindOotdPalette.ink, HighContrastBlindOotdPalette.alabaster, minRatio = 7.0)
+        assertAa("Blind accent on paper (AAA)", HighContrastBlindOotdPalette.accentIndigo, HighContrastBlindOotdPalette.paper, minRatio = 7.0)
+        assertAa("Dark ink on dark alabaster", DarkOotdPalette.ink, DarkOotdPalette.alabaster)
+        assertAa("Dark muted on dark paper", DarkOotdPalette.inkMuted, DarkOotdPalette.paper)
+        assertAa("Dark accent on dark paper", DarkOotdPalette.accentIndigo, DarkOotdPalette.paper)
+
+        assertEquals(Color(0xFFFDFCFB), LightOotdPalette.alabaster)
+        assertEquals(Color(0xFFFFFFFF), LightOotdPalette.paper)
+        assertEquals(Color(0xFFF6F5F2), LightOotdPalette.linen)
+        assertEquals(Color(0xFFECEAE4), LightOotdPalette.hairline)
+        assertEquals(Color(0xFF2F5D8A), LightOotdPalette.accentIndigo)
+        assertEquals(Color(0xFF7FB8D9), LightOotdPalette.mistBlue)
+        assertEquals(Color(0xFFCFEFFF), LightOotdPalette.paleSkyBlue)
+        assertEquals(Color(0xFFF6D8C2), LightOotdPalette.warmPeach)
+        assertEquals(Color(0xFF000000), HighContrastBlindOotdPalette.alabaster)
     }
 
     @Test

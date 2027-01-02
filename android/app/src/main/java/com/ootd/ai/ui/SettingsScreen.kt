@@ -48,7 +48,15 @@ import com.ootd.ai.data.AppSettingsStore
 import com.ootd.ai.data.LegalDocType
 import com.ootd.ai.data.ServerEndpointConfig
 import com.ootd.ai.data.ServerEndpointPrefs
+import com.ootd.ai.ui.components.LiquidGlassCircleButton
+import com.ootd.ai.ui.theme.LocalOotdLayoutMetrics
+import com.ootd.ai.ui.theme.OotdAlabaster
+import com.ootd.ai.ui.theme.OotdHairline
+import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdJade
+import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdSpacing
+import com.ootd.ai.ui.theme.OotdTouchTarget
 
 /**
  * 独立完整的「系统设置」页面（覆盖主流消费级 App 全部常见设置，且全部持久化并实时生效）：
@@ -87,22 +95,29 @@ fun SettingsScreen(
         LegalDocumentDialog(docType = doc, onDismiss = { viewingDoc = null })
     }
 
+    val layoutMetrics = LocalOotdLayoutMetrics.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(cs.background)
+            .background(OotdAlabaster)
             .statusBarsPadding()
     ) {
-        // 顶栏
+        // 顶栏（V2 浅瓷暖白画廊 + 50% 液态玻璃返回圆钮）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = layoutMetrics.screenMargin, vertical = OotdSpacing.Space150),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TextButton(onClick = onBack) {
-                Text("← 返回", color = cs.onBackground, fontWeight = FontWeight.Medium)
+            LiquidGlassCircleButton(
+                onClick = onBack,
+                size = OotdTouchTarget.Min,
+                elevation = 5.dp,
+                accessibilityLabel = "返回上一页"
+            ) {
+                Text("‹", color = OotdInk, fontSize = 22.sp)
             }
             Text(
                 text = "系统设置",
@@ -110,16 +125,16 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold,
                 color = cs.onBackground
             )
-            Spacer(Modifier.width(56.dp))
+            Spacer(Modifier.width(OotdTouchTarget.Min))
         }
-        HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+        HorizontalDivider(color = OotdHairline)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = layoutMetrics.screenMargin, vertical = OotdSpacing.Space200),
+            verticalArrangement = Arrangement.spacedBy(OotdSpacing.Space200)
         ) {
             // 1. 外观与显示
             SettingsSection("外观与显示") {
@@ -390,10 +405,10 @@ fun SettingsScreen(
             // 7. 关于衣序
             SettingsSection("关于衣序") {
                 SettingActionRow(
-                    title = "当前版本 v2.2.0（衣序 2.0 电商 3D 试衣与无障碍版）",
+                    title = "当前版本 v2.3.0（衣序画廊 3D 试衣与无障碍版）",
                     subtitle = "Android Keystore AES-256 硬件加密 · WCAG AAA 无障碍支持"
                 ) {
-                    Toast.makeText(context, "当前已是最新版本 v2.2.0", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "当前已是最新版本 v2.3.0", Toast.LENGTH_SHORT).show()
                 }
             }
 

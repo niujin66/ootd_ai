@@ -94,10 +94,10 @@ object GarmentUiCatalog {
         ),
         OccasionPreset(
             id = "scene-date",
-            title = "质感约会",
+            title = "朋友约会",
             subtitle = "藏青卫衣 · 牛仔裤",
             scene = "约会",
-            preference = "层次叠穿",
+            preference = "休闲利落",
             accentArgb = 0xFF1D3258,
             garmentIds = listOf("top-002", "bottom-002", "outer-001")
         )
@@ -154,8 +154,8 @@ object GarmentUiCatalog {
                 GarmentVisualMeta(
                     shortName = "藏青连帽卫衣",
                     miniName = "藏青卫衣",
-                    fabricNote = "3D 实拍重建 · 连帽抽绳卫衣",
-                    styleTag = "实拍 3D",
+                    fabricNote = "实拍立体剪裁 · 连帽抽绳卫衣",
+                    styleTag = "实拍质感",
                     primaryColorArgb = 0xFF1D3258,
                     secondaryColorArgb = 0xFF12213B,
                     hasWeavePattern = true
@@ -199,10 +199,10 @@ object GarmentUiCatalog {
                 hasWeavePattern = true
             )
             id == "outer-003" -> GarmentVisualMeta(
-                shortName = "2DGS 重建卫衣",
+                shortName = "实拍连帽卫衣",
                 miniName = "实拍卫衣",
-                fabricNote = "2DGS 实拍连帽外套 · 立体落肩",
-                styleTag = "2DGS 实拍",
+                fabricNote = "实拍连帽外套 · 立体落肩",
+                styleTag = "实拍质感",
                 primaryColorArgb = 0xFF243A5E,
                 secondaryColorArgb = 0xFF16253E,
                 hasWeavePattern = true
@@ -304,7 +304,7 @@ object GarmentUiCatalog {
             else -> FALLBACK_PALETTES[(id.hashCode().ushr(1)) % FALLBACK_PALETTES.size]
         }
         val tag = when {
-            clean.contains("2DGS", ignoreCase = true) || clean.contains("实拍") -> "2DGS 实拍"
+            clean.contains("2DGS", ignoreCase = true) || clean.contains("实拍") -> "实拍质感"
             clean.contains("卫衣") || clean.contains("连帽") -> "卫衣叠穿"
             clean.contains("冲锋") || clean.contains("机能") -> "机能风"
             clean.contains("针织") || clean.contains("毛衣") -> "针织质感"

@@ -87,13 +87,28 @@ class CatalogApi(
 
     /** POST /v1/recommendations */
     fun recommend(request: RecommendationRequest): RecommendationResult {
-        val payload = org.json.JSONObject()
+        val root = org.json.JSONObject()
             .put("request_id", request.requestId)
             .put("person_id", request.personId)
             .put("catalog_version", request.catalogVersion)
             .put("scene", request.scene)
             .put("preference", request.preference)
-            .toString()
+        request.weather?.let { w ->
+            root.put(
+                "weather",
+                org.json.JSONObject()
+                    .put("city", w.city)
+                    .put("temp_c", w.tempC)
+                    .put("temp_min_c", w.tempMinC)
+                    .put("temp_max_c", w.tempMaxC)
+                    .put("rain_prob", w.rainProb)
+                    .put("condition", w.condition)
+            )
+        }
+        request.weatherCity?.takeIf { it.isNotBlank() }?.let { city ->
+            root.put("weather_city", city)
+        }
+        val payload = root.toString()
 
         val conn = open("/v1/recommendations", "POST")
         try {
@@ -473,7 +488,7 @@ class CatalogApi(
             if (displayName.isBlank()) return "请填写展示名称后再上传重建"
             if (mode != "garment" && mode != "head") return "不支持的重建模式：$mode"
             if (mode == "garment" && slot == "bottom") {
-                return "下装（bottom）暂不支持云端 2DGS 重建，仅支持内搭或外套"
+                return "下装暂不支持云端 3D 建模，仅支持上衣内搭或外套"
             }
             if (sizeBytes != null && sizeBytes > MAX_RECONSTRUCT_VIDEO_BYTES) {
                 return "视频体积超过 512 MiB 上限，请缩短录制或压缩后重试"
@@ -490,7 +505,7 @@ class CatalogApi(
                     } else {
                         "重建状态冲突（409）：${error.message}"
                     }
-                    422 -> "参数或类型校验未通过（下装暂不支持 2DGS 重建）：${error.message}"
+                    422 -> "参数或类型校验未通过（下装暂不支持 3D 建模）：${error.message}"
                     503 -> "云端 GPU 重建服务暂不可用（503），请确认后端已挂载 GPU 或稍后重试"
                     413 -> "视频体积超出服务端上传上限（413），请缩短录制后重试"
                     401 -> "鉴权失败（401），请检查服务端令牌配置"

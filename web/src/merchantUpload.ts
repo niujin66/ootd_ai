@@ -86,9 +86,9 @@ export function createMerchantUploadController(
     activeJobId = null;
     elements.cancelBtn.hidden = true;
     elements.cancelBtn.disabled = false;
-    elements.cancelBtn.textContent = "取消重建任务";
+    elements.cancelBtn.textContent = "取消";
     elements.submitBtn.disabled = false;
-    elements.submitBtn.textContent = "上传视频并启动 2DGS 重建";
+    elements.submitBtn.textContent = "上传视频，开始生成 3D";
   }
 
   function renderProgress(job: ReconstructJobStatus): void {
@@ -148,7 +148,7 @@ export function createMerchantUploadController(
     const mb = (file.size / (1024 * 1024)).toFixed(1);
     setFileSummary(elements.fileSummary, file.name, `视频大小：${mb} MiB · 已就绪`);
     if (!elements.nameInput.value.trim()) {
-      elements.nameInput.value = file.name.replace(/\.[^.]+$/, "").slice(0, 14) || "2DGS 实拍单品";
+      elements.nameInput.value = file.name.replace(/\.[^.]+$/, "").slice(0, 14) || "新拍衣服";
     }
     clearError();
   };
@@ -164,12 +164,12 @@ export function createMerchantUploadController(
       renderProgress(cancelled);
       if (cancelled.status === "cancelled") {
         stopPollingAndReset();
-        deps.onToast("已取消 2DGS 重建任务");
+        deps.onToast("已取消本次 3D 建模");
       }
     } catch (err) {
       elements.cancelBtn.disabled = false;
-      elements.cancelBtn.textContent = "取消重建任务";
-      showError(err instanceof Error ? err.message : "取消任务失败");
+      elements.cancelBtn.textContent = "取消";
+      showError(err instanceof Error ? err.message : "取消失败");
     }
   };
   elements.cancelBtn.addEventListener("click", onCancelClick);
@@ -180,24 +180,24 @@ export function createMerchantUploadController(
     if (!activeCatalog || !baseCatalog) return;
     if (activeCatalog.source !== "remote") {
       elements.remoteNotice.hidden = false;
-      showError("请先在「工作室设置」连接后端 GPU 服务后再启动 3DGS 视频重建");
+      showError("视频生成 3D 需要先在右上角「设置」里连上后端服务");
       return;
     }
     if (!selectedFile) {
-      showError("请先选择一段环拍视频（.mp4 / .mov / .webm）");
+      showError("请先选一段绕着衣服拍的视频（.mp4 / .mov / .webm）");
       return;
     }
     if (selectedMode === "garment" && selectedSlot === "bottom") {
-      showError("下装暂不支持视频自动重建，请选择内搭或外套");
+      showError("裤装视频建模还没开放，先选上衣或外套吧");
       return;
     }
 
     const cleanName =
       elements.nameInput.value.trim() ||
-      (selectedMode === "head" ? "我的 2DGS 真人头" : "2DGS 实拍衣物");
+      (selectedMode === "head" ? "我的人台" : "新拍衣服");
     clearError();
     elements.submitBtn.disabled = true;
-    elements.submitBtn.textContent = "正在上传视频并排队 GPU 重建…";
+    elements.submitBtn.textContent = "正在上传视频…";
 
     if (activePollTimer !== null) {
       window.clearInterval(activePollTimer);
@@ -218,9 +218,9 @@ export function createMerchantUploadController(
       activeJobId = submitted.job_id;
       elements.cancelBtn.hidden = false;
       elements.cancelBtn.disabled = false;
-      elements.cancelBtn.textContent = "取消重建任务";
+      elements.cancelBtn.textContent = "取消";
       renderProgress(submitted);
-      elements.submitBtn.textContent = "GPU 2DGS 重建进行中…";
+      elements.submitBtn.textContent = "正在用 2DGS 生成 3D 模型…";
 
       const targetCatalog = baseCatalog;
       const slotSnapshot = selectedSlot;
@@ -233,10 +233,10 @@ export function createMerchantUploadController(
             await deps.onJobSucceeded(targetCatalog, latest, slotSnapshot, cleanName);
           } else if (latest.status === "cancelled") {
             stopPollingAndReset();
-            deps.onToast("重建任务已取消，未发布新资产");
+            deps.onToast("已取消建模");
           } else if (latest.status === "failed") {
             stopPollingAndReset();
-            showError(latest.error || latest.message || "2DGS 重建失败");
+            showError(latest.error || latest.message || "3D 建模没成功，请重新拍一段试试");
           }
         } catch (pollErr) {
           stopPollingAndReset();
