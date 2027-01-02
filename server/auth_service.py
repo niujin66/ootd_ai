@@ -69,6 +69,7 @@ DEFAULT_MFA_CHALLENGE_TTL_SECONDS = 5 * 60    # 5 minutes
 
 MIN_PASSWORD_LEN = 10
 MAX_PASSWORD_LEN = 128
+MIN_MFA_PEPPER_LEN = 16
 
 ACCOUNT_FAIL_WINDOW_SECONDS = 15 * 60
 IP_FAIL_WINDOW_SECONDS = 15 * 60
@@ -77,7 +78,8 @@ IP_MAX_FAILS_WINDOW = 25
 MFA_MAX_CHALLENGE_ATTEMPTS = 5
 LAST_SEEN_UPDATE_INTERVAL_SECONDS = 60.0
 
-ALLOWED_SELF_REGISTER_ROLES = ("consumer", "merchant")
+ALLOWED_SELF_REGISTER_ROLES = ("consumer",)
+ALLOWED_INVITED_REGISTER_ROLES = ("consumer", "merchant")
 ALLOWED_ALL_ROLES = ("consumer", "merchant", "admin")
 ALLOWED_CLIENT_TYPES = ("web", "android", "api")
 
@@ -201,9 +203,12 @@ class AuthConfig:
     refresh_ttl_seconds: int = DEFAULT_REFRESH_TTL_SECONDS
     mfa_challenge_ttl_seconds: int = DEFAULT_MFA_CHALLENGE_TTL_SECONDS
     pepper: str = ""
+    merchant_invite_code: str = ""
+    trust_proxy_headers: bool = False
 
     @classmethod
     def from_env(cls) -> "AuthConfig":
+        trust_raw = (os.environ.get("OOTD_TRUST_PROXY_HEADERS") or "").strip().lower()
         return cls(
             scrypt_n=int(os.environ.get("OOTD_AUTH_SCRYPT_N") or DEFAULT_SCRYPT_N),
             scrypt_r=int(os.environ.get("OOTD_AUTH_SCRYPT_R") or DEFAULT_SCRYPT_R),
@@ -211,6 +216,8 @@ class AuthConfig:
             access_ttl_seconds=int(os.environ.get("OOTD_AUTH_ACCESS_TTL") or DEFAULT_ACCESS_TTL_SECONDS),
             refresh_ttl_seconds=int(os.environ.get("OOTD_AUTH_REFRESH_TTL") or DEFAULT_REFRESH_TTL_SECONDS),
             pepper=(os.environ.get("OOTD_AUTH_PEPPER") or "").strip(),
+            merchant_invite_code=(os.environ.get("OOTD_MERCHANT_INVITE_CODE") or "").strip(),
+            trust_proxy_headers=trust_raw in ("1", "true", "yes", "on"),
         )
 
 
@@ -310,12 +317,17 @@ def _dummy_verify(password: str, cfg: AuthConfig) -> None:
 
 
 def seal_mfa_secret(plain_base32: str, *, pepper: str) -> str:
-    """Protect TOTP seed at rest with HMAC-CTR + Encrypt-then-MAC when pepper is configured."""
-    if not pepper:
-        return f"plain${plain_base32}"
+    """Protect TOTP seed at rest with HMAC-CTR + Encrypt-then-MAC (fail-closed, zero plaintext fallback)."""
+    clean_pepper = (pepper or "").strip()
+    if len(clean_pepper) < MIN_MFA_PEPPER_LEN:
+        raise AuthError(
+            f"服务端未配置足够强度的两步验证加密主密钥（OOTD_AUTH_PEPPER 需至少 {MIN_MFA_PEPPER_LEN} 位），已拒绝明文存储两步验证密钥",
+            status_code=503,
+            error_code="mfa_encryption_key_missing",
+        )
     nonce = secrets.token_bytes(16)
-    enc_key = hmac.new(pepper.encode("utf-8"), b"ootd-mfa-enc-v1", hashlib.sha256).digest()
-    mac_key = hmac.new(pepper.encode("utf-8"), b"ootd-mfa-mac-v1", hashlib.sha256).digest()
+    enc_key = hmac.new(clean_pepper.encode("utf-8"), b"ootd-mfa-enc-v1", hashlib.sha256).digest()
+    mac_key = hmac.new(clean_pepper.encode("utf-8"), b"ootd-mfa-mac-v1", hashlib.sha256).digest()
     pt = plain_base32.encode("ascii")
     stream = bytearray()
     counter = 0
@@ -329,31 +341,34 @@ def seal_mfa_secret(plain_base32: str, *, pepper: str) -> str:
 
 
 def unseal_mfa_secret(stored: str, *, pepper: str) -> str:
-    """Decode stored TOTP seed; fails closed if MAC verification fails."""
+    """Decode stored TOTP seed; fails closed on plaintext records, missing pepper, or MAC mismatch."""
     if not stored:
         return ""
-    if stored.startswith("plain$"):
-        return stored[6:]
-    if stored.startswith("sealed1$"):
-        parts = stored.split("$")
-        if len(parts) != 4 or not pepper:
-            raise AuthError("服务端两步验证加密密钥配置异常", status_code=500, error_code="mfa_key_error")
-        nonce = _b64url_decode(parts[1])
-        ct = _b64url_decode(parts[2])
-        tag = _b64url_decode(parts[3])
-        enc_key = hmac.new(pepper.encode("utf-8"), b"ootd-mfa-enc-v1", hashlib.sha256).digest()
-        mac_key = hmac.new(pepper.encode("utf-8"), b"ootd-mfa-mac-v1", hashlib.sha256).digest()
-        expected_tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
-        if not hmac.compare_digest(tag, expected_tag):
-            raise AuthError("两步验证密钥完整性校验失败", status_code=500, error_code="mfa_tampered")
-        stream = bytearray()
-        counter = 0
-        while len(stream) < len(ct):
-            stream.extend(hmac.new(enc_key, nonce + struct.pack(">I", counter), hashlib.sha256).digest())
-            counter += 1
-        pt = bytes(a ^ b for a, b in zip(ct, stream))
-        return pt.decode("ascii")
-    return stored
+    if stored.startswith("plain$") or not stored.startswith("sealed1$"):
+        raise AuthError(
+            "服务端拒绝读取未加密的两步验证密钥，请联系管理员重置两步验证",
+            status_code=500,
+            error_code="mfa_plaintext_rejected",
+        )
+    clean_pepper = (pepper or "").strip()
+    parts = stored.split("$")
+    if len(parts) != 4 or len(clean_pepper) < MIN_MFA_PEPPER_LEN:
+        raise AuthError("服务端两步验证加密密钥配置异常", status_code=500, error_code="mfa_key_error")
+    nonce = _b64url_decode(parts[1])
+    ct = _b64url_decode(parts[2])
+    tag = _b64url_decode(parts[3])
+    enc_key = hmac.new(clean_pepper.encode("utf-8"), b"ootd-mfa-enc-v1", hashlib.sha256).digest()
+    mac_key = hmac.new(clean_pepper.encode("utf-8"), b"ootd-mfa-mac-v1", hashlib.sha256).digest()
+    expected_tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected_tag):
+        raise AuthError("两步验证密钥完整性校验失败", status_code=500, error_code="mfa_tampered")
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(ct):
+        stream.extend(hmac.new(enc_key, nonce + struct.pack(">I", counter), hashlib.sha256).digest())
+        counter += 1
+    pt = bytes(a ^ b for a, b in zip(ct, stream))
+    return pt.decode("ascii")
 
 
 # ---------------- account, password & privacy helpers ----------------
@@ -842,6 +857,7 @@ def register_user(
     display_name: str = "",
     role: str = "consumer",
     merchant_id: str | None = None,
+    merchant_invite_code: str | None = None,
     device_label: str = "",
     client_type: str = "web",
     raw_ip: str | None = None,
@@ -849,7 +865,12 @@ def register_user(
     accept_privacy: bool = True,
     config: AuthConfig | None = None,
 ) -> dict[str, Any]:
-    """Create a new account with scrypt password hashing, privacy ledger, and first session."""
+    """Create a new account with scrypt password hashing, privacy ledger, and first session.
+
+    Public self-registration is strictly limited to ``consumer`` accounts. Registering a
+    ``merchant`` account requires a valid server-configured ``merchant_invite_code`` (verified
+    in constant time) and can NEVER claim or bind an already-existing ``merchant_id``.
+    """
     cfg = config or AuthConfig.from_env()
     if not accept_privacy:
         raise AuthError("请先阅读并同意隐私保护声明后再完成注册", status_code=422, error_code="privacy_consent_required")
@@ -860,11 +881,26 @@ def register_user(
         raise PasswordPolicyError("；".join(strength["issues"]))
 
     clean_role = (role or "consumer").strip().lower()
-    if clean_role not in ALLOWED_SELF_REGISTER_ROLES:
-        raise AuthError("注册角色仅支持普通用户（consumer）或商家（merchant）", status_code=422, error_code="invalid_role")
+    if clean_role not in ALLOWED_INVITED_REGISTER_ROLES:
+        raise AuthError("注册角色仅支持普通用户（consumer）或受邀商家（merchant）", status_code=422, error_code="invalid_role")
+
+    if clean_role != "merchant" and merchant_id is not None and merchant_id.strip():
+        raise AuthError(
+            "普通用户注册不可绑定店铺编号，如需入驻商家请联系管理员获取邀请码",
+            status_code=403,
+            error_code="merchant_privilege_forbidden",
+        )
 
     clean_merchant_id: str | None = None
     if clean_role == "merchant":
+        expected_invite = (cfg.merchant_invite_code or "").strip()
+        provided_invite = (merchant_invite_code or "").strip()
+        if not expected_invite or not provided_invite or not hmac.compare_digest(provided_invite, expected_invite):
+            raise AuthError(
+                "公开注册不可直接声明商家身份，请输入平台审核发放的商家入驻邀请码",
+                status_code=403,
+                error_code="merchant_invite_required",
+            )
         if merchant_id:
             clean_merchant_id = merchant_id.strip()
             if not _SAFE_MERCHANT_ID_RE.fullmatch(clean_merchant_id):
@@ -894,14 +930,21 @@ def register_user(
             raise AccountExistsError()
 
         if clean_role == "merchant" and clean_merchant_id:
-            # Ensure shop record exists if newly generated so merchant workbench works immediately
+            # 严禁通过公开注册认领/越权绑定任何既有店铺或已被其他账号绑定的 merchant_id
             existing_shop = conn.execute("SELECT 1 FROM merchants WHERE merchant_id=?", (clean_merchant_id,)).fetchone()
-            if existing_shop is None:
-                conn.execute(
-                    "INSERT INTO merchants (merchant_id, shop_name, contact_hint, status, created_at) "
-                    "VALUES (?, ?, ?, 'active', ?)",
-                    (clean_merchant_id, f"{clean_display} 的店铺", "账号注册自动开通", now_iso),
+            existing_owner = conn.execute("SELECT 1 FROM auth_users WHERE merchant_id=?", (clean_merchant_id,)).fetchone()
+            if existing_shop is not None or existing_owner is not None:
+                conn.execute("ROLLBACK")
+                raise AuthError(
+                    "该店铺编号已存在，禁止通过公开注册绑定既有店铺，请联系平台管理员授权",
+                    status_code=403,
+                    error_code="merchant_id_already_claimed",
                 )
+            conn.execute(
+                "INSERT INTO merchants (merchant_id, shop_name, contact_hint, status, created_at) "
+                "VALUES (?, ?, ?, 'active', ?)",
+                (clean_merchant_id, f"{clean_display} 的店铺", "受邀商家注册开通", now_iso),
+            )
 
         conn.execute(
             "INSERT INTO auth_users ("

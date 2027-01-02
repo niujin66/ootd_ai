@@ -245,6 +245,13 @@ class LocalSecureAccountEngine(
         if (!acceptPrivacy) {
             throw AuthApiException(422, "privacy_consent_required", "请先阅读并勾选同意《用户协议》和《隐私保护政策》")
         }
+        if (role.trim().equals("merchant", ignoreCase = true)) {
+            throw AuthApiException(
+                403,
+                "merchant_invite_required",
+                "品牌商家账号须联网校验平台入驻邀请码，本机离线模式仅支持注册普通个人账号"
+            )
+        }
         val (norm, display, type) = normalizeAccount(account)
         val strength = PasswordStrengthEvaluator.evaluate(password, display)
         if (!strength.valid) {
@@ -269,8 +276,7 @@ class LocalSecureAccountEngine(
             put("account_display", display)
             put("account_type", type)
             put("display_name", cleanName)
-            put("role", if (role == "merchant") "merchant" else "consumer")
-            if (role == "merchant") put("merchant_id", "shop-${randomHex(4)}")
+            put("role", "consumer")
             put("password_hash", hashPassword(password))
             put("password_updated_at", now)
             put("mfa_enabled", false)
@@ -763,7 +769,9 @@ class LocalSecureAccountEngine(
 
         /** 判断云端请求异常是否属于“旧版服务端无登录接口（404）或无法连通”，适合平滑切换本机加密引擎。 */
         fun shouldFallbackToLocal(err: Throwable): Boolean = when (err) {
-            is AuthApiException -> err.statusCode == 404 || err.statusCode == 502 || err.statusCode == 503
+            is AuthApiException ->
+                (err.statusCode == 404 || err.statusCode == 502 || err.statusCode == 503) &&
+                    err.errorCode != "mfa_encryption_key_missing"
             is ConnectException, is UnknownHostException, is SocketTimeoutException -> true
             is IOException -> err.message?.contains("404", ignoreCase = true) == true ||
                 err.message?.contains("Not Found", ignoreCase = true) == true ||
@@ -809,9 +817,16 @@ class UnifiedAuthGateway(
         }
     }
 
-    fun register(account: String, password: String, displayName: String, role: String, acceptPrivacy: Boolean) =
+    fun register(
+        account: String,
+        password: String,
+        displayName: String,
+        role: String,
+        acceptPrivacy: Boolean,
+        merchantInviteCode: String? = null
+    ) =
         dispatch(
-            cloudCall = { it.register(account, password, displayName, role, acceptPrivacy) },
+            cloudCall = { it.register(account, password, displayName, role, acceptPrivacy, merchantInviteCode) },
             localCall = { it.register(account, password, displayName, role, acceptPrivacy) }
         )
 

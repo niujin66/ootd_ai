@@ -59,6 +59,8 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
             access_ttl_seconds=600,
             refresh_ttl_seconds=3600,
             pepper="unit-test-pepper-secret",
+            merchant_invite_code="unit-test-merchant-invite-2027",
+            trust_proxy_headers=True,
         )
         self.app = app_module.create_app(
             db_path=self.db_path,
@@ -82,6 +84,7 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
         display_name: str = "爱丽丝",
         role: str = "consumer",
         merchant_id: str | None = None,
+        merchant_invite_code: str | None = None,
         device_label: str = "MacBook Pro · Safari",
         use_cookie: bool = False,
     ) -> dict:
@@ -96,6 +99,8 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
         }
         if merchant_id is not None:
             payload["merchant_id"] = merchant_id
+        if merchant_invite_code is not None:
+            payload["merchant_invite_code"] = merchant_invite_code
         r = self.client.post(
             "/v1/auth/register",
             json=payload,
@@ -377,7 +382,8 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
             "shopowner@example.com",
             "Merchant!2026#Safe3",
             role="merchant",
-            merchant_id="merchant-csu-atelier",
+            merchant_id="merchant-fresh-atelier",
+            merchant_invite_code="unit-test-merchant-invite-2027",
         )
         at1 = c1["session"]["access_token"]
         uid1 = c1["user"]["user_id"]
@@ -408,7 +414,15 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
         self.assertEqual(self.client.get("/v1/merchant/products", headers=self._bearer(at1)).status_code, 403)
         r_m_over = self.client.get("/v1/merchant/overview", headers=self._bearer(atm))
         self.assertEqual(r_m_over.status_code, 200)
-        self.assertEqual(r_m_over.json()["merchant_id"], "merchant-csu-atelier")
+        self.assertEqual(r_m_over.json()["merchant_id"], "merchant-fresh-atelier")
+        # Merchant cannot inspect or edit another shop's overview or SKU
+        self.assertEqual(
+            self.client.get(
+                "/v1/merchant/overview?merchant_id=merchant-csu-atelier",
+                headers=self._bearer(atm),
+            ).status_code,
+            403,
+        )
         # Merchant cannot edit another shop's SKU
         self.assertEqual(
             self.client.patch(
@@ -549,6 +563,243 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
         r_out = c.post("/v1/auth/logout")
         self.assertEqual(r_out.status_code, 200)
         self.assertEqual(c.get("/v1/auth/me").status_code, 401)
+
+    def test_08_mfa_fail_closed_without_strong_pepper_and_rejects_plaintext_records(self):
+        # Direct crypto helper: empty or short (<16 chars) pepper MUST fail closed (never write plain$)
+        for bad_pepper in ("", "   ", "too-short-15chr"):
+            with self.assertRaises(auth_service.AuthError) as ctx:
+                auth_service.seal_mfa_secret("JBSWY3DPEHPK3PXP", pepper=bad_pepper)
+            self.assertEqual(ctx.exception.status_code, 503)
+            self.assertEqual(ctx.exception.error_code, "mfa_encryption_key_missing")
+
+        # Legacy/tampered plaintext stored secret MUST be rejected on unseal
+        with self.assertRaises(auth_service.AuthError) as ctx_plain:
+            auth_service.unseal_mfa_secret("plain$JBSWY3DPEHPK3PXP", pepper="unit-test-pepper-secret")
+        self.assertEqual(ctx_plain.exception.error_code, "mfa_plaintext_rejected")
+
+        # End-to-end HTTP: server booted with empty pepper refuses /v1/auth/mfa/totp/setup with 503
+        no_pepper_app = app_module.create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.jobs_root,
+            auth_config=auth_service.AuthConfig(scrypt_n=1024, scrypt_r=8, scrypt_p=1, pepper=""),
+        )
+        c = TestClient(no_pepper_app)
+        pol = c.get("/v1/auth/policy").json()
+        self.assertFalse(pol["session_policy"]["mfa_configured"])
+
+        r_reg = c.post(
+            "/v1/auth/register",
+            json={
+                "account": "nopepper@example.com",
+                "password": "CobaltVault!2026#9",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_reg.status_code, 201, r_reg.text)
+        at = r_reg.json()["session"]["access_token"]
+
+        r_setup = c.post(
+            "/v1/auth/mfa/totp/setup",
+            headers=self._bearer(at),
+            json={"current_password": "CobaltVault!2026#9"},
+        )
+        self.assertEqual(r_setup.status_code, 503, r_setup.text)
+        self.assertEqual(r_setup.json()["error"]["code"], "mfa_encryption_key_missing")
+
+        # Verify DB still contains zero plain$ secrets
+        raw_conn = sqlite3.connect(str(self.db_path))
+        rows = raw_conn.execute(
+            "SELECT mfa_totp_secret, mfa_pending_secret FROM auth_users WHERE account_norm='nopepper@example.com'"
+        ).fetchall()
+        raw_conn.close()
+        for s1, s2 in rows:
+            self.assertFalse((s1 or "").startswith("plain$"))
+            self.assertFalse((s2 or "").startswith("plain$"))
+
+    def test_09_public_register_blocks_merchant_escalation_and_existing_shop_hijack(self):
+        # Discover an existing seeded merchant_id from merchants table
+        raw_conn = sqlite3.connect(str(self.db_path))
+        existing_shop_row = raw_conn.execute("SELECT merchant_id FROM merchants LIMIT 1").fetchone()
+        raw_conn.close()
+        self.assertIsNotNone(existing_shop_row)
+        seeded_shop_id = existing_shop_row[0]
+
+        # 1. Attempting role="merchant" with NO invite code -> 403
+        r_no_invite = self.client.post(
+            "/v1/auth/register",
+            json={
+                "account": "attacker1@example.com",
+                "password": "Attacker!2026#Safe1",
+                "role": "merchant",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_no_invite.status_code, 403, r_no_invite.text)
+        self.assertEqual(r_no_invite.json()["error"]["code"], "merchant_invite_required")
+
+        # 2. Attempting role="merchant" with WRONG invite code -> 403
+        r_bad_invite = self.client.post(
+            "/v1/auth/register",
+            json={
+                "account": "attacker2@example.com",
+                "password": "Attacker!2026#Safe2",
+                "role": "merchant",
+                "merchant_invite_code": "wrong-invite-code",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_bad_invite.status_code, 403, r_bad_invite.text)
+        self.assertEqual(r_bad_invite.json()["error"]["code"], "merchant_invite_required")
+
+        # 3. Attempting consumer registration while smuggling a merchant_id -> 403
+        r_smuggle = self.client.post(
+            "/v1/auth/register",
+            json={
+                "account": "attacker3@example.com",
+                "password": "Attacker!2026#Safe3",
+                "role": "consumer",
+                "merchant_id": seeded_shop_id,
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_smuggle.status_code, 403, r_smuggle.text)
+        self.assertEqual(r_smuggle.json()["error"]["code"], "merchant_privilege_forbidden")
+
+        # 4. Even WITH the valid invite code, claiming an ALREADY-EXISTING seeded merchant_id MUST be blocked (403)!
+        r_hijack = self.client.post(
+            "/v1/auth/register",
+            json={
+                "account": "attacker4@example.com",
+                "password": "Attacker!2026#Safe4",
+                "role": "merchant",
+                "merchant_id": seeded_shop_id,
+                "merchant_invite_code": "unit-test-merchant-invite-2027",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_hijack.status_code, 403, r_hijack.text)
+        self.assertEqual(r_hijack.json()["error"]["code"], "merchant_id_already_claimed")
+
+        # 5. Server without OOTD_MERCHANT_INVITE_CODE configured blocks ALL merchant self-registrations
+        strict_app = app_module.create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.jobs_root,
+            auth_config=auth_service.AuthConfig(
+                scrypt_n=1024,
+                scrypt_r=8,
+                scrypt_p=1,
+                pepper="unit-test-pepper-secret",
+                merchant_invite_code="",
+            ),
+        )
+        c_strict = TestClient(strict_app)
+        r_closed = c_strict.post(
+            "/v1/auth/register",
+            json={
+                "account": "attacker5@example.com",
+                "password": "Attacker!2026#Safe5",
+                "role": "merchant",
+                "merchant_invite_code": "anything",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_closed.status_code, 403)
+
+    def test_10_cookie_csrf_blocks_cross_origin_and_cross_site_requests(self):
+        c = TestClient(self.app)
+        r_reg = c.post(
+            "/v1/auth/register",
+            json={
+                "account": "csrfuser@example.com",
+                "password": "CsrfGuard!2026#Safe",
+                "use_cookie": True,
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_reg.status_code, 201)
+
+        # Cross-origin Origin header on cookie-authenticated refresh/logout -> 403
+        r_bad_origin = c.post("/v1/auth/refresh", json={}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(r_bad_origin.status_code, 403, r_bad_origin.text)
+
+        r_null_origin = c.post("/v1/auth/logout", headers={"Origin": "null"})
+        self.assertEqual(r_null_origin.status_code, 403, r_null_origin.text)
+
+        # Cross-site Sec-Fetch-Site header -> 403
+        r_cross_site = c.post("/v1/auth/logout", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(r_cross_site.status_code, 403, r_cross_site.text)
+
+        # Same-origin cookie refresh & logout succeed cleanly
+        r_ok_ref = c.post(
+            "/v1/auth/refresh",
+            json={},
+            headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r_ok_ref.status_code, 200, r_ok_ref.text)
+
+        r_ok_out = c.post(
+            "/v1/auth/logout",
+            headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(r_ok_out.status_code, 200, r_ok_out.text)
+
+    def test_11_proxy_headers_ignored_by_default_and_honored_only_when_trusted(self):
+        # Default trust_proxy_headers=False: spoofed X-Forwarded-Proto: https MUST NOT set Secure cookie,
+        # and spoofed X-Forwarded-For MUST NOT override peer IP.
+        untrusted_app = app_module.create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.jobs_root,
+            auth_config=auth_service.AuthConfig(
+                scrypt_n=1024,
+                scrypt_r=8,
+                scrypt_p=1,
+                pepper="unit-test-pepper-secret",
+                trust_proxy_headers=False,
+            ),
+        )
+        c_untrusted = TestClient(untrusted_app)
+        r1 = c_untrusted.post(
+            "/v1/auth/register",
+            json={
+                "account": "proxy1@example.com",
+                "password": "ProxyGuard!2026#Safe1",
+                "use_cookie": True,
+                "accept_privacy": True,
+            },
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.99"},
+        )
+        self.assertEqual(r1.status_code, 201, r1.text)
+        set_cookie_untrusted = " ".join(r1.headers.get_list("set-cookie"))
+        self.assertNotIn("; Secure", set_cookie_untrusted)
+
+        raw_conn = sqlite3.connect(str(self.db_path))
+        ip1 = raw_conn.execute(
+            "SELECT ip_masked FROM auth_sessions WHERE user_id=?",
+            (r1.json()["user"]["user_id"],),
+        ).fetchone()[0]
+        raw_conn.close()
+        self.assertNotEqual(ip1, "203.0.*.*")
+
+        # When trust_proxy_headers=True from loopback/trusted peer: X-Forwarded-Proto: https sets Secure cookie
+        r2 = self.client.post(
+            "/v1/auth/register",
+            json={
+                "account": "proxy2@example.com",
+                "password": "ProxyGuard!2026#Safe2",
+                "use_cookie": True,
+                "accept_privacy": True,
+            },
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.42"},
+        )
+        self.assertEqual(r2.status_code, 201, r2.text)
+        set_cookie_trusted = " ".join(r2.headers.get_list("set-cookie"))
+        self.assertIn("; Secure", set_cookie_trusted)
+
+    def test_12_no_hardcoded_private_tunnel_batch_in_repo(self):
+        self.assertFalse((REPO_DIR / "启动小队公网链接.bat").exists())
 
 
 if __name__ == "__main__":

@@ -294,6 +294,7 @@ export async function registerAccount(
     display_name?: string;
     role: "consumer" | "merchant";
     merchant_id?: string;
+    merchant_invite_code?: string;
     accept_privacy: boolean;
   }
 ): Promise<{ status: "authenticated"; user: AuthUserProfile; session: AuthSessionTokens }> {

@@ -229,6 +229,7 @@ fun AccountAuthScreen(
     var passwordInput by remember { mutableStateOf("") }
     var displayNameInput by remember { mutableStateOf("") }
     var registerRole by remember { mutableStateOf("consumer") }
+    var merchantInviteInput by remember { mutableStateOf("") }
     var agreeLegal by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
     var mfaCodeInput by remember { mutableStateOf("") }
@@ -354,7 +355,14 @@ fun AccountAuthScreen(
             runCatching {
                 if (isRegisterMode) {
                     val res = withContext(Dispatchers.IO) {
-                        gateway.register(accountInput, passwordInput, displayNameInput, registerRole, true)
+                        gateway.register(
+                            account = accountInput,
+                            password = passwordInput,
+                            displayName = displayNameInput,
+                            role = registerRole,
+                            acceptPrivacy = true,
+                            merchantInviteCode = merchantInviteInput.takeIf { registerRole == "merchant" && it.isNotBlank() }
+                        )
                     }
                     val saved = StoredAuthSession(res.effectiveBaseUrl, res.value.user, res.value.session)
                     sessionStore.save(saved)
@@ -837,6 +845,18 @@ fun AccountAuthScreen(
                                         RoleChip("品牌商家入驻", registerRole == "merchant", Modifier.weight(1f)) {
                                             registerRole = "merchant"
                                         }
+                                    }
+                                    AnimatedVisibility(visible = registerRole == "merchant") {
+                                        OutlinedTextField(
+                                            value = merchantInviteInput,
+                                            onValueChange = { merchantInviteInput = it },
+                                            label = { Text("商家入驻邀请码") },
+                                            placeholder = { Text("请输入平台审核发放的商家邀请码") },
+                                            singleLine = true,
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     }
                                 }
                             }

@@ -255,6 +255,7 @@ class AuthRegisterRequest(BaseModel):
     display_name: str = Field(default="", max_length=48)
     role: Literal["consumer", "merchant"] = "consumer"
     merchant_id: str | None = Field(default=None, min_length=1, max_length=64)
+    merchant_invite_code: str | None = Field(default=None, max_length=128)
     device_label: str = Field(default="", max_length=64)
     client_type: Literal["web", "android", "api"] = "web"
     accept_privacy: bool = True
@@ -588,11 +589,50 @@ def create_app(
         code = ERROR_CODES.get(exc.status_code, "error")
         return _error_response(exc.status_code, str(exc.detail) or code, _request_id(request))
 
+    _TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+
+    def _is_trusted_proxy_request(request: Request | None) -> bool:
+        if request is None or not auth_cfg.trust_proxy_headers:
+            return False
+        peer = (request.client.host if request.client else "").strip().lower()
+        return peer in _TRUSTED_PROXY_HOSTS
+
+    def _is_https_request(request: Request | None) -> bool:
+        if request is None:
+            return False
+        if request.url.scheme == "https":
+            return True
+        if _is_trusted_proxy_request(request):
+            xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+            return xfp == "https"
+        return False
+
     def _client_ip(request: Request) -> str:
-        xff = (request.headers.get("x-forwarded-for") or "").strip()
-        if xff:
-            return xff.split(",")[0].strip()
+        if _is_trusted_proxy_request(request):
+            xff = (request.headers.get("x-forwarded-for") or "").strip()
+            if xff:
+                return xff.split(",")[0].strip()
         return request.client.host if request.client else ""
+
+    def _enforce_cookie_csrf(request: Request) -> None:
+        """Guard state-changing HttpOnly-cookie requests against cross-site/cross-origin CSRF."""
+        if request.method.upper() in ("GET", "HEAD", "OPTIONS"):
+            return
+        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            raise HTTPException(403, "跨站 Cookie 请求已被 CSRF 防护拦截")
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            if origin.lower() == "null":
+                raise HTTPException(403, "匿名来源 Cookie 请求已被 CSRF 防护拦截")
+            from urllib.parse import urlparse
+            parsed_origin = urlparse(origin)
+            origin_scheme = (parsed_origin.scheme or "").lower()
+            origin_netloc = (parsed_origin.netloc or "").lower()
+            expected_scheme = "https" if _is_https_request(request) else (request.url.scheme or "http").lower()
+            expected_host = (request.headers.get("host") or request.url.netloc or "").strip().lower()
+            if not origin_scheme or not origin_netloc or origin_scheme != expected_scheme or origin_netloc != expected_host:
+                raise HTTPException(403, "跨源 Cookie 请求已被 CSRF 防护拦截")
 
     def _auth_json_response(
         content: dict[str, Any],
@@ -613,13 +653,7 @@ def create_app(
                 "Referrer-Policy": "no-referrer",
             },
         )
-        is_https = bool(
-            request is not None
-            and (
-                request.url.scheme == "https"
-                or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
-            )
-        )
+        is_https = _is_https_request(request)
         if clear_cookies:
             resp.delete_cookie("ootd_access_token", path="/")
             resp.delete_cookie("ootd_refresh_token", path="/v1/auth")
@@ -648,10 +682,13 @@ def create_app(
         auth_header = request.headers.get("authorization") or ""
         presented = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
         cookie_token = (request.cookies.get("ootd_access_token") or "").strip()
+        using_cookie_auth = bool(not presented and cookie_token.startswith(auth_service.ACCESS_TOKEN_PREFIX))
         candidate_user_token = presented if presented.startswith(auth_service.ACCESS_TOKEN_PREFIX) else (
-            cookie_token if (not presented and cookie_token.startswith(auth_service.ACCESS_TOKEN_PREFIX)) else ""
+            cookie_token if using_cookie_auth else ""
         )
         if candidate_user_token:
+            if using_cookie_auth:
+                _enforce_cookie_csrf(request)
             conn = db.connect(db_location)
             try:
                 resolved = auth_service.verify_access_token(conn, candidate_user_token)
@@ -734,6 +771,8 @@ def create_app(
                     "refresh_token_rotation": True,
                     "reuse_detection": True,
                     "mfa_methods": ["totp", "recovery_code"],
+                    "mfa_configured": len(auth_cfg.pepper) >= auth_service.MIN_MFA_PEPPER_LEN,
+                    "merchant_invite_required": True,
                 },
                 "privacy_policy": {
                     "consent_version": auth_service.PRIVACY_CONSENT_VERSION,
@@ -764,6 +803,7 @@ def create_app(
                 display_name=body.display_name,
                 role=body.role,
                 merchant_id=body.merchant_id,
+                merchant_invite_code=body.merchant_invite_code,
                 device_label=body.device_label,
                 client_type=body.client_type,
                 raw_ip=_client_ip(request),
@@ -823,8 +863,12 @@ def create_app(
     @app.post("/v1/auth/refresh")
     def auth_refresh(request: Request, body: AuthRefreshRequest | None = None):
         cookie_rt = (request.cookies.get("ootd_refresh_token") or "").strip()
-        raw_rt = ((body.refresh_token if body else None) or "").strip() or cookie_rt
-        use_cookie = bool((body and body.use_cookie) or (cookie_rt and not (body and body.refresh_token)))
+        body_rt = ((body.refresh_token if body else None) or "").strip()
+        using_cookie_rt = bool(cookie_rt and not body_rt)
+        if using_cookie_rt:
+            _enforce_cookie_csrf(request)
+        raw_rt = body_rt or cookie_rt
+        use_cookie = bool((body and body.use_cookie) or using_cookie_rt)
         conn = db.connect(db_location)
         try:
             result = auth_service.refresh_session(

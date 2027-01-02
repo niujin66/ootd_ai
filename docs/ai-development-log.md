@@ -121,3 +121,19 @@
   - Android 全量单测与构建：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache` 全绿通过（**33 suites / 175 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
   - 模拟器实机视觉验证（`Pixel_10_Pro_XL` API 37 宿主 GPU RTX 5060）：冷启动 V5 协调人台与浅橡木圆台正常显示，衣架态及宫格态触发 3D 悬浮细看均完整舒适居中、四周留白充裕，运行期间 `Filament / AndroidRuntime / libc` 零报错零闪退。
 - 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。
+
+## 2027-01-02：认证与隐私分支 P0/中危安全整改与全端回归验收（`feat/v2-auth-privacy-system`）
+
+- 任务：对照 [`docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md`](v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md) 逐项修复三项 P0 阻塞安全/卫生问题及多项中危安全项，补齐负面安全单测，完成 Server / Web / Android 全端回归验证并同步推送分支。
+- 本轮主要改动：
+  - **MFA 静态加密 Fail-Closed（P0 #2）**：修改 `server/auth_service.py`，新增 `MIN_MFA_PEPPER_LEN = 16`，`seal_mfa_secret()` 在 `OOTD_AUTH_PEPPER` 缺失或过短时直接返回 `503 mfa_encryption_key_missing`（彻底删除 `plain$` 明文回退），`unseal_mfa_secret()` 拒绝任何 `plain$` 或非 `sealed1$` 记录（`500 mfa_plaintext_rejected`）；Android `LocalSecureAccountEngine.shouldFallbackToLocal()` 避免将 `mfa_encryption_key_missing` 误降级到本机引擎。
+  - **封堵公开自注册商家越权与既有店铺抢注（P0 #6）**：修改 `server/auth_service.py` 与 `server/app.py`，公开自注册严格限定 `consumer`；注册 `merchant` 须经服务端 `OOTD_MERCHANT_INVITE_CODE` 恒定时间比对，并在 `BEGIN IMMEDIATE` 事务内禁止认领任何已存在的 `merchants.merchant_id` 或已被其他账号绑定的 `merchant_id`；同步在 Web（`web/src/authApi.ts` / `authPanel.ts`）与 Android（`AuthApi.kt` / `AccountAuthScreen.kt` / `LocalSecureAccountEngine.kt`）接入邀请码输入框并禁止离线保险箱自建商家角色。
+  - **清除本机私人路径脚本（P0 #5）**：删除含本机用户路径的 `启动小队公网链接.bat`，全分支文本扫描确认零私人路径残留。
+  - **Web Cookie CSRF、可信反代头与 Windows 原子重命名加固（中危 #3/#4/#9）**：在 `server/app.py` 为 HttpOnly Cookie 写请求增加 `Sec-Fetch-Site` 与同源 `Origin` 校验，默认关闭反代 `X-Forwarded-Proto/For` 信任（需 `OOTD_TRUST_PROXY_HEADERS=1` 且来自 loopback）；在 `server/importer.py` 为目录重命名补充短暂 `PermissionError` 重试以消除 Windows 实时扫描偶发 `[WinError 5]` 冲突。
+  - **负面安全单测与审查报告闭环**：在 `server/tests/test_v2_auth_privacy_system.py` 新增 `test_08..test_12` 5 项负面用例，并在 `docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md` 追加 `2027-01-02` 整改闭环表。
+- 验证范围：
+  - Server 核心认证/隐私/RBAC/安全/迁移/公开分享回归：`test_v2_auth_privacy_system.py`（12/12）+ `test_v22_rbac_share_ai.py`（3/3）+ `test_v2_security_and_fit_upgrade.py`（6/6）+ `test_server.py`（27/27）+ `test_v2_c1_migration_and_gates.py`（8/8）+ `test_v23_lfs_and_auth_preflight.py`（3/3）+ `test_wave0_1_hardening.py`（5/5）+ `test_v231_public_share_adaptation.py`（7/7），合计 **71/71 全绿零失败**；
+  - Web：`npm run test:unit`（**7/7**）+ `npm run build`（`tsc --noEmit && vite build`，0 报错）；
+  - Android：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache`（**33 suites / 176 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
+  - 静态卫生扫描：`PRIVATE_PATH_HITS=0`、`PLAIN_MFA_RETURN_HITS=0`、`BAT_EXISTS=False`。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。

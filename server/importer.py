@@ -143,7 +143,7 @@ def import_package(conn, package_dir, assets_root, expected_garments: int = 2) -
                 raise PackageInvalidError("源资产在校验后发生变化，请重新导入")
 
         destination.parent.mkdir(parents=True, exist_ok=True)
-        staging.rename(destination)
+        _rename_dir_with_retry(staging, destination)
         staging = None
         created_destination = True
 
@@ -244,6 +244,18 @@ def validate_single_glb_bytes(glb_bytes: bytes) -> dict:
         return geom
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def _rename_dir_with_retry(src: Path, dst: Path, *, attempts: int = 10, delay_s: float = 0.03) -> None:
+    """Rename staging dir to destination, retrying transient Windows AV/indexer locks."""
+    for idx in range(attempts):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if idx + 1 >= attempts:
+                raise
+            time.sleep(delay_s)
 
 
 def _new_user_version() -> str:
@@ -360,7 +372,7 @@ def _finalize_version_tx(
     content_digest = digest_calc.hexdigest()
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    staging.rename(destination)
+    _rename_dir_with_retry(staging, destination)
 
     published_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     conn.execute(

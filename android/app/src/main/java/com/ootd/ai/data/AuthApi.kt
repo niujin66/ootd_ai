@@ -72,13 +72,17 @@ class AuthApi(private val baseUrl: String) {
         password: String,
         displayName: String = "",
         role: String = "consumer",
-        acceptPrivacy: Boolean = true
+        acceptPrivacy: Boolean = true,
+        merchantInviteCode: String? = null
     ): LoginOutcome.Authenticated {
         val body = JSONObject().apply {
             put("account", account.trim())
             put("password", password)
             put("display_name", displayName.trim())
             put("role", role)
+            if (role == "merchant" && !merchantInviteCode.isNullOrBlank()) {
+                put("merchant_invite_code", merchantInviteCode.trim())
+            }
             put("device_label", deviceLabel())
             put("client_type", "android")
             put("accept_privacy", acceptPrivacy)

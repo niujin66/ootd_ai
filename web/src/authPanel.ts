@@ -250,10 +250,15 @@ export function createAuthPanelController(deps: AuthPanelDeps) {
                 <span>账号身份</span>
                 <select id="authRoleSelect">
                   <option value="consumer">个人穿搭用户</option>
-                  <option value="merchant">品牌商家账号</option>
+                  <option value="merchant">品牌商家账号（需邀请码）</option>
                 </select>
               </label>
             </div>
+            <label id="authMerchantInviteRow" class="field" hidden>
+              <span>商家入驻邀请码</span>
+              <input id="authMerchantInviteInput" type="password" autocomplete="off" maxlength="128"
+                     placeholder="请输入平台发放的商家审核邀请码" />
+            </label>
           `
               : ""
           }
@@ -587,6 +592,16 @@ export function createAuthPanelController(deps: AuthPanelDeps) {
       });
     }
 
+    const roleSelect = document.getElementById("authRoleSelect") as HTMLSelectElement | null;
+    const merchantInviteRow = document.getElementById("authMerchantInviteRow");
+    if (roleSelect && merchantInviteRow) {
+      const syncInviteRow = () => {
+        merchantInviteRow.hidden = roleSelect.value !== "merchant";
+      };
+      syncInviteRow();
+      roleSelect.addEventListener("change", syncInviteRow);
+    }
+
     // Login / Register form
     const credForm = document.getElementById("authCredentialsForm") as HTMLFormElement | null;
     credForm?.addEventListener("submit", async (e) => {
@@ -609,12 +624,14 @@ export function createAuthPanelController(deps: AuthPanelDeps) {
           const role = ((document.getElementById("authRoleSelect") as HTMLSelectElement)?.value || "consumer") as
             | "consumer"
             | "merchant";
+          const merchantInviteCode = (document.getElementById("authMerchantInviteInput") as HTMLInputElement)?.value.trim() || "";
           const acceptPrivacy = Boolean((document.getElementById("authAcceptPrivacyChk") as HTMLInputElement)?.checked);
           const res = await registerAccount(baseUrl, {
             account,
             password,
             display_name: displayName,
             role,
+            ...(role === "merchant" && merchantInviteCode ? { merchant_invite_code: merchantInviteCode } : {}),
             accept_privacy: acceptPrivacy,
           });
           stored = { baseUrl, trustedDevice: trustDevice, user: res.user, session: res.session };
