@@ -373,12 +373,12 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
       if (!isRemote) {
         const note = document.createElement("span");
         note.className = "muted-note";
-        note.textContent = "连接云端后支持实时尺码试穿";
+        note.textContent = "连上后端服务后，点尺码可实时试穿与评估合身度";
         sizeChipsEl.appendChild(note);
       } else if (adaptingBusy) {
         const note = document.createElement("span");
         note.className = "muted-note";
-        note.textContent = "正在整套校验与适配…";
+        note.textContent = "正在计算这件衣服的合身度…";
         sizeChipsEl.appendChild(note);
       }
     }
@@ -830,9 +830,9 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
 
       await reportRenderedEvents(cat, gen, touchedEvents);
       if (reason === "size-switch" && focusSlot) {
-        deps.onToast(`已更新${SLOT_LABELS[focusSlot]}为 ${sizeBySlot[focusSlot]} 码真实三维网格`);
+        deps.onToast(`已把${SLOT_LABELS[focusSlot]}换成 ${sizeBySlot[focusSlot]} 码`);
       } else if (reason === "body-switch") {
-        deps.onToast(`已切换人台至 ${bodyId} 并完成已穿衣物重适配`);
+        deps.onToast(`已换成人台「${bodyId}」，衣服也重新试穿好了`);
       }
     } finally {
       if (gen === generationSeq) {
@@ -870,7 +870,7 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     } else if (compareImgB && compareMetaB) {
       compareImgB.removeAttribute("src");
       compareImgB.hidden = true;
-      compareMetaB.textContent = "等待捕获对比 B";
+      compareMetaB.textContent = "选好另一套后再点对比";
     }
     if (compareA && compareB && compareDelta) {
       const sel = deps.getSelection();
@@ -881,13 +881,12 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
         const dw = ((lb.bboxSize[0] - la.bboxSize[0]) * 100).toFixed(2);
         const dh = ((lb.bboxSize[1] - la.bboxSize[1]) * 100).toFixed(2);
         const dd = ((lb.bboxSize[2] - la.bboxSize[2]) * 100).toFixed(2);
-        const changed = la.positionDigest !== lb.positionDigest ? "顶点已真实变化" : "顶点摘要相同";
-        compareDelta.textContent = `${SLOT_LABELS[activeSlot]} BBox 差值：宽 ${dw}cm · 高 ${dh}cm · 深 ${dd}cm（${changed}：${la.positionDigest.slice(0, 6)}→${lb.positionDigest.slice(0, 6)}）`;
+        compareDelta.textContent = `${SLOT_LABELS[activeSlot]}尺寸变化：宽 ${dw}cm · 长 ${dh}cm · 厚 ${dd}cm`;
       } else {
-        compareDelta.textContent = `人台高度：${(compareA.diag.personHeightM * 100).toFixed(1)}cm → ${(compareB.diag.personHeightM * 100).toFixed(1)}cm`;
+        compareDelta.textContent = `人台身高对比：${(compareA.diag.personHeightM * 100).toFixed(1)}cm → ${(compareB.diag.personHeightM * 100).toFixed(1)}cm`;
       }
     } else if (compareDelta) {
-      compareDelta.textContent = "已锁定对比视图 A，请切换尺码或体型后点击「对比当前 B」";
+      compareDelta.textContent = "已保存原方案，换好尺码或衣服后点「和当前对比」";
     }
   }
 
@@ -1129,34 +1128,34 @@ export function createV2ConsumerBar(deps: V2ConsumerBarDeps) {
     });
   });
 
-  // 同机位对比 A / B
+  // 同机位对比
   compareBtnA?.addEventListener("click", () => {
     const diag = deps.getDiagnostics();
     compareA = {
-      label: `A · ${activePresetId} · ${SLOT_LABELS[activeSlot]} ${sizeBySlot[activeSlot]}`,
+      label: `原方案 · ${SLOT_LABELS[activeSlot]} ${sizeBySlot[activeSlot]} 码`,
       imgDataUrl: deps.captureSnapshot(),
       camera: deps.getCameraState(),
       diag,
     };
     renderCompare();
-    deps.onToast("已锁定当前机位为对比 A");
+    deps.onToast("已保存当前穿搭作为原方案");
   });
 
   compareBtnB?.addEventListener("click", () => {
     if (!compareA) {
-      deps.onToast("请先点击「锁定对比 A」");
+      deps.onToast("请先点「保存这套对比」");
       return;
     }
     deps.setCameraState(compareA.camera);
     const diag = deps.getDiagnostics();
     compareB = {
-      label: `B · ${activePresetId} · ${SLOT_LABELS[activeSlot]} ${sizeBySlot[activeSlot]}`,
+      label: `当前方案 · ${SLOT_LABELS[activeSlot]} ${sizeBySlot[activeSlot]} 码`,
       imgDataUrl: deps.captureSnapshot(),
       camera: compareA.camera,
       diag,
     };
     renderCompare();
-    deps.onToast("已完成同机位 A/B 对比");
+    deps.onToast("已生成同角度对比图");
   });
 
   compareClearBtn?.addEventListener("click", () => {

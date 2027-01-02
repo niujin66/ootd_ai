@@ -57,9 +57,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   min-height: 54px;
-  padding: 8px 22px;
+  padding: 6px 16px;
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--hairline);
@@ -69,8 +69,18 @@ body {
 .brand-cluster {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+}
+
+.brand-mascot-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--hairline-strong);
+  background: #F3F8FD;
+  flex-shrink: 0;
 }
 
 .brand-name {
@@ -90,16 +100,31 @@ body {
 
 .brand-tag {
   font-size: 11.5px;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.16em;
   color: var(--ink-secondary);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .bar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bar-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.bar-actions .btn,
+.bar-actions .seg-btn {
+  padding-inline: 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .person-switcher {
@@ -349,12 +374,15 @@ input:focus-visible {
   gap: 10px;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(20, 20, 20, 0.08);
+  background: rgba(255, 255, 255, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border: 1px solid rgba(255, 255, 255, 0.84);
   font-size: 12px;
   color: var(--ink-primary);
-  box-shadow: 0 2px 10px rgba(20, 20, 20, 0.04);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    0 4px 16px rgba(20, 20, 20, 0.06);
 }
 
 .caption-label {
@@ -373,8 +401,10 @@ input:focus-visible {
   bottom: 24px;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(20, 20, 20, 0.06);
+  background: rgba(255, 255, 255, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
   font-size: 11px;
   color: var(--ink-secondary);
   pointer-events: none;
@@ -438,10 +468,13 @@ input:focus-visible {
   gap: 6px;
   padding: 5px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(20, 20, 20, 0.1);
-  box-shadow: 0 6px 22px rgba(20, 20, 20, 0.08);
+  background: rgba(255, 255, 255, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 8px 24px rgba(20, 20, 20, 0.09);
   z-index: 2;
   max-width: calc(100% - 28px);
   overflow-x: auto;
@@ -498,19 +531,23 @@ input:focus-visible {
   border-color: var(--ink-primary);
 }
 
-/* 暗调画廊光影时自动适配舞台浮层 */
+/* 暗调画廊光影时自动适配舞台 60% 雾面玻璃浮层 */
 .stage-pane[data-stage-theme="dark"] .look-caption-pill,
 .stage-pane[data-stage-theme="dark"] .stage-controls {
-  background: rgba(20, 21, 25, 0.78);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(16, 21, 31, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border-color: rgba(255, 255, 255, 0.18);
   color: #f4f2ee;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
 .stage-pane[data-stage-theme="dark"] .gesture-hint {
-  background: rgba(20, 21, 25, 0.68);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: rgba(244, 242, 238, 0.65);
+  background: rgba(16, 21, 31, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(244, 242, 238, 0.74);
 }
 
 .stage-pane[data-stage-theme="dark"] .caption-label {
@@ -2753,6 +2790,7 @@ dialog::backdrop {
 .v2-compare-card img[hidden] { display: none; }
 .is-share-readonly #openUploadBtn,
 .is-share-readonly #inlineUploadBtn,
+.is-share-readonly #openAccountBtn,
 .is-share-readonly #openServerBtn,
 .is-share-readonly #v2OpenBodyGenBtn,
 .is-share-readonly #v2ShareOutfitBtn,
@@ -2764,44 +2802,6 @@ dialog::backdrop {
 }
 .is-share-readonly .workspace {
   grid-template-columns: minmax(0, 1fr) !important;
-}
-
-/* B-4 基础无障碍：高对比度模式与减少动效偏好 */
-@media (prefers-contrast: more) {
-  :root {
-    --ink-secondary: #2b3340;
-    --ink-muted: #3b4452;
-    --hairline: #9ba3af;
-    --hairline-strong: #55606e;
-  }
-
-  .seg-btn:focus-visible,
-  .btn:focus-visible,
-  .cam-btn:focus-visible,
-  .tab-btn:focus-visible,
-  .filter-btn:focus-visible,
-  .chip:focus-visible,
-  .chip-btn:focus-visible,
-  .text-action:focus-visible,
-  .slot-mini-card:focus-visible,
-  .garment-card:focus-visible,
-  .occasion-card:focus-visible,
-  .icon-close-btn:focus-visible,
-  select:focus-visible,
-  .v2-tech-details summary:focus-visible,
-  input:focus-visible {
-    outline: 3px solid var(--ink-primary);
-    outline-offset: 2px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
 }
 
 /* ==================== Apple / Google-grade Account & Privacy Center ==================== */
@@ -3254,4 +3254,177 @@ body.is-blind-high-contrast .text-action {
 }
 
 
+/* ==========================================================================
+   第 0 帧真 3D 悬浮细看（双向纵深 0.97× 背景微退 + 44% 黑幕 + 原卡蓄力扫光）
+   ========================================================================== */
+#app.is-floating-backdrop-receded {
+  transform-origin: center center;
+  will-change: transform;
+}
 
+.floating-garment-scrim {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9997;
+  background: rgba(0, 0, 0, 0.44);
+  opacity: 0;
+  pointer-events: none;
+  cursor: default;
+  will-change: opacity;
+}
+
+.floating-garment-scrim.is-active {
+  pointer-events: auto;
+}
+
+.floating-garment-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9999;
+  pointer-events: none;
+  background: transparent;
+}
+
+@keyframes preparingBorderShimmer {
+  0% {
+    background-position: -140% 0;
+  }
+  100% {
+    background-position: 240% 0;
+  }
+}
+
+.garment-card.is-preparing-3d,
+.merchant-product-card.is-preparing-3d {
+  position: relative;
+  transform: scale(0.97);
+  border-color: var(--accent);
+  transition: transform 0.16s cubic-bezier(0.10, 0.92, 0.18, 1);
+  overflow: hidden;
+}
+
+.garment-card.is-preparing-3d::after,
+.merchant-product-card.is-preparing-3d::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    rgba(56, 102, 144, 0.16) 22%,
+    rgba(255, 255, 255, 0.92) 48%,
+    rgba(127, 184, 217, 0.65) 56%,
+    rgba(56, 102, 144, 0.16) 78%
+  );
+  background-size: 220% 100%;
+  animation: preparingBorderShimmer 1.05s linear infinite;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.floating-inspect-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: min(560px, calc(100vw - 28px));
+  padding: 10px 14px 10px 18px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 12px 30px -12px rgba(20, 26, 36, 0.22);
+}
+
+.floating-inspect-dock[hidden] {
+  display: none;
+}
+
+.floating-dock-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.floating-dock-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-dock-hint {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.garment-float-btn {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 3;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: rgba(255, 255, 255, 0.60);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+  backdrop-filter: blur(12px) saturate(128%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow: 0 3px 10px rgba(20, 25, 35, 0.10);
+  cursor: pointer;
+  transition: transform 0.18s ease, background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.garment-float-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.garment-card.is-popped-out .garment-thumb-img,
+.merchant-product-card.is-popped-out .garment-thumb-img {
+  opacity: 0.24;
+  transition: opacity 0.22s ease;
+}
+
+.garment-card.is-popped-out,
+.merchant-product-card.is-popped-out {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.btn-chip-action.is-float-3d {
+  color: var(--accent);
+  border-color: rgba(56, 102, 144, 0.34);
+}

@@ -158,6 +158,8 @@ export interface MerchantWorkbenchDeps {
   elements: MerchantWorkbenchElements;
   getThumbUrl: (assetId: string) => string | undefined;
   onPreviewGarment: (garment: CatalogAsset) => void;
+  onInspectFloatingGarment?: (garment: CatalogAsset, originEl: HTMLElement) => void;
+  onPreloadFloatingGarment?: (garment: CatalogAsset, cardEl?: HTMLElement) => void;
   onToast: (message: string) => void;
 }
 
@@ -561,7 +563,7 @@ export function createMerchantWorkbenchController(
     elements.shopContactInput.value = shop.contact_hint;
 
     if (useRemoteApi) {
-      elements.modeBadge.textContent = "云端商家库";
+      elements.modeBadge.textContent = "在线店铺";
       elements.modeBadge.className = "merchant-mode-badge is-remote";
     } else {
       elements.modeBadge.textContent = "本地演示";
@@ -768,10 +770,10 @@ export function createMerchantWorkbenchController(
       elements.productIdInput.value = "";
       elements.fabricInput.value = "";
     }
-    elements.brandInput.value = shop.shop_name || "OOTD Atelier";
+    elements.brandInput.value = shop.shop_name || "衣序 · OOTD";
     elements.priceYuanInput.value = "199";
     elements.careTipInput.value = "冷水反面轻柔机洗，避免暴晒";
-    elements.styleTipInput.value = "搭配基础款下装更显利落";
+    elements.styleTipInput.value = "配基础款裤子就很好看";
     elements.sizeChartInput.value = formatSizeChart(SIZE_CHART_PRESETS[slotHint]);
     sizeCellErrors.clear();
     sizeJsonInvalidError = null;
@@ -898,6 +900,7 @@ export function createMerchantWorkbenchController(
         </div>
         <div class="merchant-prod-actions">
           <button type="button" class="btn-chip-action is-soft" data-act="preview">3D 试穿</button>
+          <button type="button" class="btn-chip-action is-float-3d" data-act="float3d">3D 细看</button>
           <button type="button" class="btn-chip-action" data-act="edit">编辑</button>
           <button type="button" class="btn-chip-action ${isPublished ? "is-warn" : "is-primary"}" data-act="toggle">
             ${isPublished ? "下架" : "上架"}
@@ -905,13 +908,31 @@ export function createMerchantWorkbenchController(
         </div>
       `;
 
+      if (garment) {
+        deps.onPreloadFloatingGarment?.(garment, card);
+      }
+
       card.querySelector('[data-act="preview"]')?.addEventListener("click", () => {
         if (!garment) {
           deps.onToast(`当前目录暂未找到「${displayName}」对应的 3D 模型`);
           return;
         }
         deps.onPreviewGarment(garment);
-        deps.onToast(`已在 3D 圆台试穿「${displayName}」`);
+        deps.onToast(`已在人台上试穿「${displayName}」`);
+      });
+
+      const floatBtn = card.querySelector<HTMLButtonElement>('[data-act="float3d"]');
+      floatBtn?.addEventListener("pointerdown", () => {
+        if (garment) deps.onPreloadFloatingGarment?.(garment);
+      });
+      floatBtn?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!garment) {
+          deps.onToast(`没找到这件 3D 衣服：${p.asset_id}`);
+          return;
+        }
+        const thumbEl = (card.querySelector<HTMLElement>(".merchant-prod-thumb img, .merchant-prod-thumb") ?? card) as HTMLElement;
+        deps.onInspectFloatingGarment?.(garment, thumbEl);
       });
 
       card.querySelector('[data-act="edit"]')?.addEventListener("click", () => {
@@ -1093,11 +1114,11 @@ export function createMerchantWorkbenchController(
     const styleTip = elements.styleTipInput.value.trim();
 
     if (!productId) {
-      showError("请填写商品 SKU 编号（例如 sku-hoodie-001）");
+      showError("请填写商品编号（比如 hoodie-001）");
       return;
     }
     if (!assetId) {
-      showError("请选择要关联的 3D 成衣模型资产");
+      showError("请先选一件 3D 衣服");
       return;
     }
 
@@ -1560,7 +1581,7 @@ export function createMerchantWorkbenchController(
       clearError();
       switchSubtab("form");
       elements.formCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      deps.onToast(`3D 建档完成！已预填「${displayName}」，补齐价格即可上架`);
+      deps.onToast(`3D 衣服生成好了！已填好「${displayName}」，写上价格就能上架`);
     },
     switchSubtab,
     dispose: () => {

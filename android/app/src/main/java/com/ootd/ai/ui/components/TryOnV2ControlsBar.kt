@@ -47,8 +47,13 @@ import com.ootd.ai.ui.theme.OotdAccentIndigoSoft
 import com.ootd.ai.ui.theme.OotdHairline
 import com.ootd.ai.ui.theme.OotdInk
 import com.ootd.ai.ui.theme.OotdInkMuted
+import com.ootd.ai.ui.theme.OotdLinen
 import com.ootd.ai.ui.theme.OotdNavy
 import com.ootd.ai.ui.theme.OotdPaper
+import com.ootd.ai.ui.theme.OotdRadius
+import com.ootd.ai.ui.theme.OotdRose
+import com.ootd.ai.ui.theme.OotdRoseSoft
+import com.ootd.ai.ui.theme.OotdSpacing
 import com.ootd.ai.ui.theme.OotdStudioColors
 
 /**
@@ -204,19 +209,19 @@ fun TryOnV2ControlsBar(
             val bannerBg = when {
                 isDarkStage && isError -> Color(0xFF3F1616)
                 isDarkStage -> Color(0xFF1E293B)
-                isError -> Color(0xFFFFF4F4)
+                isError -> OotdRoseSoft
                 else -> OotdAccentIndigoSoft
             }
             val bannerBorder = when {
                 isDarkStage && isError -> Color(0xFF991B1B)
                 isDarkStage -> Color(0xFF3B5570)
-                isError -> Color(0xFFF0C7C7)
+                isError -> OotdRose
                 else -> OotdHairline
             }
             val bannerFg = when {
                 isDarkStage && isError -> Color(0xFFFECACA)
                 isDarkStage -> Color(0xFFE6F0FA)
-                isError -> Color(0xFFA63434)
+                isError -> OotdRose
                 else -> OotdAccentIndigo
             }
             Box(
@@ -279,24 +284,24 @@ fun TryOnV2ControlsBar(
                 isDarkStage && isBlocking -> Color(0xFF450A0A)
                 isDarkStage && isUnverified -> Color(0xFF1E293B)
                 isDarkStage -> Color(0xFF451A03)
-                isBlocking -> Color(0xFFFEF2F2)
-                isUnverified -> Color(0xFFF8FAFC)
+                isBlocking -> OotdRoseSoft
+                isUnverified -> OotdLinen
                 else -> Color(0xFFFFFBEB)
             }
             val bd = when {
                 isDarkStage && isBlocking -> Color(0xFFF87171)
                 isDarkStage && isUnverified -> Color(0xFF94A3B8)
                 isDarkStage -> Color(0xFFFBBF24)
-                isBlocking -> Color(0xFFDC2626)
-                isUnverified -> Color(0xFF64748B)
+                isBlocking -> OotdRose
+                isUnverified -> OotdHairline
                 else -> Color(0xFFD97706)
             }
             val fg = when {
                 isDarkStage && isBlocking -> Color(0xFFFECACA)
                 isDarkStage && isUnverified -> Color(0xFFE2E8F0)
                 isDarkStage -> Color(0xFFFDE68A)
-                isBlocking -> Color(0xFF7F1D1D)
-                isUnverified -> Color(0xFF334155)
+                isBlocking -> OotdRose
+                isUnverified -> OotdInkMuted
                 else -> Color(0xFF78350F)
             }
             Column(
@@ -353,44 +358,31 @@ private fun CapsuleChip(
     contentDescriptionOverride: String? = null,
     onClick: () -> Unit
 ) {
-    val bg = when {
-        isDarkStage && active -> Color(0xFFF4F2EE)
-        isDarkStage && accent -> Color(0xFF1F3347)
-        isDarkStage -> OotdStudioColors.GlassSurface
-        active -> OotdNavy
-        accent -> OotdAccentIndigoSoft
-        else -> OotdPaper
+    val tone = when {
+        active -> LiquidGlassTone.OBSIDIAN_CTA
+        accent -> LiquidGlassTone.SKY_TINT
+        else -> LiquidGlassTone.FROSTED
     }
-    val border = when {
-        isDarkStage && active -> Color(0xFFF4F2EE)
-        isDarkStage && accent -> OotdStudioColors.Cyan
-        isDarkStage -> OotdStudioColors.HairlineStrong
-        active -> OotdNavy
-        accent -> OotdAccentIndigo
-        else -> OotdHairline
-    }
-    val fg = when {
-        isDarkStage && active -> OotdInk
-        isDarkStage && accent -> OotdStudioColors.Cyan
-        isDarkStage -> Color(0xFFF4F2EE)
-        active -> Color.White
-        accent -> OotdAccentIndigo
-        else -> OotdNavy
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(14.dp))
-            .semantics {
-                if (contentDescriptionOverride != null) contentDescription = contentDescriptionOverride
-                selected = active
-                role = Role.Button
-            }
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+    LiquidGlassPillButton(
+        onClick = onClick,
+        tone = tone,
+        darkSurface = isDarkStage,
+        minHeight = 32.dp,
+        elevation = if (active) 6.dp else 3.dp,
+        accessibilityLabel = contentDescriptionOverride,
+        modifier = Modifier.semantics {
+            selected = active
+        },
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = OotdSpacing.Space150,
+            vertical = OotdSpacing.Space050
+        )
     ) {
-        Text(text = label, fontSize = 11.sp, color = fg, fontWeight = if (active || accent) FontWeight.SemiBold else FontWeight.Normal)
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (active || accent) FontWeight.SemiBold else FontWeight.Medium
+        )
     }
 }
 

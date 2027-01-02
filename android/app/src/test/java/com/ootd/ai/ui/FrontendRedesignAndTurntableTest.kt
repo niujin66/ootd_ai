@@ -187,4 +187,27 @@ class FrontendRedesignAndTurntableTest {
             aspect += 0.005
         }
     }
+
+    @Test
+    fun `turntable camera manipulator reports normalized pitch and zoom parallax safely`() {
+        var lastPitch = 99f
+        var lastZoom = 99f
+        val manipulator = TurntableCameraManipulator(
+            onCameraParallaxChanged = { p, z ->
+                lastPitch = p
+                lastZoom = z
+            }
+        )
+        assertEquals(0f, manipulator.pitchNormalized, 1e-4f)
+        assertEquals(1f, manipulator.visualZoom, 1e-4f)
+
+        manipulator.doubleTapZoom(500, 500, zoomIn = true)
+        assertTrue("doubleTapZoom should zoom in (> 1.0), got=$lastZoom", lastZoom > 1.2f)
+        assertEquals(manipulator.visualZoom, lastZoom, 1e-4f)
+
+        manipulator.grabBegin(500, 500, strafe = false)
+        manipulator.grabUpdate(560, 620)
+        manipulator.grabEnd()
+        assertTrue("vertical drag should shift normalized pitch within [-1, 1], got=$lastPitch", lastPitch in -1f..1f && lastPitch != 0f)
+    }
 }

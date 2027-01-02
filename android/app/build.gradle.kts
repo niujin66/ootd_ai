@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -13,6 +14,77 @@ val localProps = Properties().apply {
 }
 val ootdApiBaseUrl: String = localProps.getProperty("ootd.apiBaseUrl") ?: "http://127.0.0.1:8000"
 val ootdApiToken: String = localProps.getProperty("ootd.apiToken") ?: ""
+
+// 自动将仓库最新 V5 8-SKU 协调人台与成衣（叠加 V2.3.3 验收视觉修复候选）同步到 .gitignore 的 assets/local-demo/，
+// 防止新安装、清空缓存或旧目录残留导致人台和衣物退回早期测试版本；若 CI 未拉取 Git LFS 实体文件则自动安全跳过。
+val syncLatestLocalDemoAssets = tasks.register("syncLatestLocalDemoAssets") {
+    val baseModelDir = rootProject.file("../shared-models/fullbody-2dgs-v5-ecommerce-8sku")
+    val visualFixDir = rootProject.file("../shared-models/candidates/v23-visual-fixes")
+    val targetDir = file("src/main/assets/local-demo")
+
+    doLast {
+        fun isRealGlbBinary(f: File): Boolean {
+            if (!f.isFile || f.length() < 100_000L) return false
+            val head = ByteArray(4)
+            f.inputStream().use { if (it.read(head) < 4) return false }
+            return head[0] == 'g'.code.toByte() &&
+                head[1] == 'l'.code.toByte() &&
+                head[2] == 'T'.code.toByte() &&
+                head[3] == 'F'.code.toByte()
+        }
+
+        val manifestSrc = File(baseModelDir, "manifest.json")
+        val personSrc = File(baseModelDir, "person-001.glb")
+        if (!manifestSrc.isFile || !isRealGlbBinary(personSrc)) {
+            logger.lifecycle("syncLatestLocalDemoAssets: skipped (LFS V5 8-SKU binaries not present in shared-models).")
+            return@doLast
+        }
+
+        targetDir.mkdirs()
+        val requiredFiles = listOf(
+            "manifest.json",
+            "person-001.glb",
+            "top-001.glb",
+            "top-002.glb",
+            "top-003.glb",
+            "outer-001.glb",
+            "outer-002.glb",
+            "bottom-001.glb",
+            "bottom-002.glb",
+            "bottom-003.glb"
+        )
+        val visualFixAllow = setOf("top-002.glb", "top-003.glb", "outer-002.glb", "bottom-003.glb")
+
+        var copiedCount = 0
+        requiredFiles.forEach { name ->
+            val candidateFile = if (name in visualFixAllow) File(visualFixDir, name) else null
+            val src = if (candidateFile != null && isRealGlbBinary(candidateFile)) {
+                candidateFile
+            } else {
+                File(baseModelDir, name)
+            }
+            if (!src.isFile || (name.endsWith(".glb") && !isRealGlbBinary(src))) return@forEach
+            val dst = File(targetDir, name)
+            val needsCopy = !dst.isFile ||
+                dst.length() != src.length() ||
+                dst.lastModified() < src.lastModified()
+            if (needsCopy) {
+                src.copyTo(dst, overwrite = true)
+                dst.setLastModified(src.lastModified())
+                copiedCount++
+            }
+        }
+        if (copiedCount > 0) {
+            logger.lifecycle("syncLatestLocalDemoAssets: synced $copiedCount latest V5 8-SKU + v23-visual-fixes files into assets/local-demo/.")
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "preBuild") {
+        dependsOn(syncLatestLocalDemoAssets)
+    }
+}
 
 android {
     namespace = "com.ootd.ai"
