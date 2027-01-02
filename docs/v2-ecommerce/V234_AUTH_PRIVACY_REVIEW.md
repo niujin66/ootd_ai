@@ -69,5 +69,5 @@
 
 ### 生产/联调环境变量说明
 - `OOTD_AUTH_PEPPER`：启用 TOTP 两步验证前必须配置长度 **`≥ 16` 位**的随机高熵密钥；未配置时登录注册照常可用，但开启两步验证接口将安全拒绝（`503 mfa_encryption_key_missing`），绝不落盘明文。
-- `OOTD_MERCHANT_INVITE_CODE`：需要开放受邀商家注册时配置；未配置时任何公开注册均不可创建商家账号。
+- `OOTD_MERCHANT_INVITE_CODE`：默认值为 `OOTD_AI_MERCHANT`（支持生产环境通过环境变量覆盖为自定义密钥，或显式设为空字符串 `""` 彻底关闭商家自助注册）；无论邀请码是否正确，公开注册均禁止认领库内既有 `merchant_id`。
 - `OOTD_TRUST_PROXY_HEADERS`：默认关闭（`0`）；仅在 Nginx / Cloudflare Tunnel 等本机反代终止 TLS 后按需设为 `1`。

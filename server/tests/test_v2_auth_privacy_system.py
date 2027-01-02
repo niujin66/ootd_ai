@@ -681,7 +681,7 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
         self.assertEqual(r_hijack.status_code, 403, r_hijack.text)
         self.assertEqual(r_hijack.json()["error"]["code"], "merchant_id_already_claimed")
 
-        # 5. Server without OOTD_MERCHANT_INVITE_CODE configured blocks ALL merchant self-registrations
+        # 5. Server with empty OOTD_MERCHANT_INVITE_CODE blocks ALL merchant self-registrations
         strict_app = app_module.create_app(
             db_path=self.db_path,
             assets_root=self.assets_root,
@@ -706,6 +706,47 @@ class TestAppleGoogleGradeAuthAndPrivacy(unittest.TestCase):
             },
         )
         self.assertEqual(r_closed.status_code, 403)
+
+        # 6. Default merchant invite code is OOTD_AI_MERCHANT (accepts new shop, still blocks existing shop hijack)
+        self.assertEqual(auth_service.DEFAULT_MERCHANT_INVITE_CODE, "OOTD_AI_MERCHANT")
+        default_app = app_module.create_app(
+            db_path=self.db_path,
+            assets_root=self.assets_root,
+            jobs_root=self.jobs_root,
+            auth_config=auth_service.AuthConfig(
+                scrypt_n=1024,
+                scrypt_r=8,
+                scrypt_p=1,
+                pepper="unit-test-pepper-secret",
+            ),
+        )
+        c_def = TestClient(default_app)
+        r_def_ok = c_def.post(
+            "/v1/auth/register",
+            json={
+                "account": "invitedbrand@example.com",
+                "password": "BrandVault!2026#9",
+                "role": "merchant",
+                "merchant_id": "shop-invited-demo-01",
+                "merchant_invite_code": "OOTD_AI_MERCHANT",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_def_ok.status_code, 201, r_def_ok.text)
+        self.assertEqual(r_def_ok.json()["user"]["merchant_id"], "shop-invited-demo-01")
+        r_def_hijack = c_def.post(
+            "/v1/auth/register",
+            json={
+                "account": "invitedhijack@example.com",
+                "password": "BrandVault!2026#8",
+                "role": "merchant",
+                "merchant_id": seeded_shop_id,
+                "merchant_invite_code": "OOTD_AI_MERCHANT",
+                "accept_privacy": True,
+            },
+        )
+        self.assertEqual(r_def_hijack.status_code, 403, r_def_hijack.text)
+        self.assertEqual(r_def_hijack.json()["error"]["code"], "merchant_id_already_claimed")
 
     def test_10_cookie_csrf_blocks_cross_origin_and_cross_site_requests(self):
         c = TestClient(self.app)

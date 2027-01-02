@@ -70,6 +70,7 @@ DEFAULT_MFA_CHALLENGE_TTL_SECONDS = 5 * 60    # 5 minutes
 MIN_PASSWORD_LEN = 10
 MAX_PASSWORD_LEN = 128
 MIN_MFA_PEPPER_LEN = 16
+DEFAULT_MERCHANT_INVITE_CODE = "OOTD_AI_MERCHANT"
 
 ACCOUNT_FAIL_WINDOW_SECONDS = 15 * 60
 IP_FAIL_WINDOW_SECONDS = 15 * 60
@@ -203,12 +204,14 @@ class AuthConfig:
     refresh_ttl_seconds: int = DEFAULT_REFRESH_TTL_SECONDS
     mfa_challenge_ttl_seconds: int = DEFAULT_MFA_CHALLENGE_TTL_SECONDS
     pepper: str = ""
-    merchant_invite_code: str = ""
+    merchant_invite_code: str = DEFAULT_MERCHANT_INVITE_CODE
     trust_proxy_headers: bool = False
 
     @classmethod
     def from_env(cls) -> "AuthConfig":
         trust_raw = (os.environ.get("OOTD_TRUST_PROXY_HEADERS") or "").strip().lower()
+        invite_env = os.environ.get("OOTD_MERCHANT_INVITE_CODE")
+        resolved_invite = DEFAULT_MERCHANT_INVITE_CODE if invite_env is None else invite_env.strip()
         return cls(
             scrypt_n=int(os.environ.get("OOTD_AUTH_SCRYPT_N") or DEFAULT_SCRYPT_N),
             scrypt_r=int(os.environ.get("OOTD_AUTH_SCRYPT_R") or DEFAULT_SCRYPT_R),
@@ -216,7 +219,7 @@ class AuthConfig:
             access_ttl_seconds=int(os.environ.get("OOTD_AUTH_ACCESS_TTL") or DEFAULT_ACCESS_TTL_SECONDS),
             refresh_ttl_seconds=int(os.environ.get("OOTD_AUTH_REFRESH_TTL") or DEFAULT_REFRESH_TTL_SECONDS),
             pepper=(os.environ.get("OOTD_AUTH_PEPPER") or "").strip(),
-            merchant_invite_code=(os.environ.get("OOTD_MERCHANT_INVITE_CODE") or "").strip(),
+            merchant_invite_code=resolved_invite,
             trust_proxy_headers=trust_raw in ("1", "true", "yes", "on"),
         )
 
