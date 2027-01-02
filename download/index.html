@@ -1,0 +1,980 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>衣序 · OOTD — 网购先试穿，搭配不纠结</title>
+  <meta
+    name="description"
+    content="衣序 · OOTD：按你的身材做个 3D 人台，网购新款和家里旧衣都能直接试穿，AI 还会按天气帮你想好穿什么。"
+  />
+  <meta name="theme-color" content="#FAF9F6" />
+  <link rel="icon" type="image/png" href="./assets/mascot-bunny.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Sora:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css?v=20261230v7" />
+</head>
+<body>
+  <!-- Floating 60% Capsule Liquid Glass Top Navigation Bar -->
+  <header class="site-nav liquid-glass" aria-label="主导航">
+    <a class="nav-brand" href="#portal" aria-label="衣序 · OOTD 返回顶部">
+      <img src="./assets/mascot-bunny.png" alt="" class="nav-mascot" width="28" height="28" />
+      <span class="brand-wordmark">衣序 · OOTD</span>
+      <span class="dot dot-peach" aria-hidden="true"></span>
+    </a>
+
+    <nav class="nav-links" aria-label="页面章节">
+      <a href="#portal">首页</a>
+      <a href="#releases">怎么用</a>
+      <a href="#roster">背后技术</a>
+      <a href="#dates">下载</a>
+    </nav>
+
+    <button type="button" class="nav-pill btn-denim" data-open-download="android-arm64">
+      <span>下载客户端</span>
+    </button>
+  </header>
+
+  <main>
+    <!-- ===================================================================
+         SECTION 1: NORDIC PALE OAK DOUBLE-DOOR PORTAL HERO (255vh sticky)
+         =================================================================== -->
+    <section id="portal" class="portal-hero" aria-label="衣序浅橡木双开衣柜序幕与三大核心卖点">
+      <div class="portal-stage" id="portalStage">
+        <!-- Layer 1: Pure empty sunlit Calacatta marble gallery + right yellow pleats + empty oak/marble pedestal -->
+        <div class="portal-photo-wrap" id="portalPhotoWrap" aria-hidden="true">
+          <img
+            src="./assets/hero-wardrobe.webp?v=20261230v4"
+            alt="明亮北欧白色大理石空展厅，右侧淡黄竖向折页屏风与浅橡木圆柱展台"
+            class="portal-photo"
+            width="1600"
+            height="900"
+            decoding="async"
+            fetchpriority="high"
+          />
+        </div>
+
+        <!-- Layer 2: Soft architectural daylight veil keeping left copy crisp -->
+        <div class="portal-veil" aria-hidden="true"></div>
+
+        <!-- Layer 3: Revealed Open-Wardrobe Two-Column Hero -->
+        <div class="portal-revealed-hero" id="portalRevealedHero">
+          <!-- LEFT <= 42%: Core User Value Proposition -->
+          <div class="hero-left-col" id="heroLeftCol">
+            <p class="hero-eyebrow">衣序 · OOTD</p>
+            <h2 class="hero-cn-headline hero-cn-headline--lead">网购先试穿，搭配不纠结</h2>
+            <p class="hero-spec-line">
+              按你的身材做个 3D 人台，网购新款和家里旧衣都能直接试穿，AI 还会按天气帮你想好穿什么。
+            </p>
+            <div class="hero-cta-row">
+              <button type="button" class="btn btn-denim" data-open-download="android-arm64">
+                <span>下载手机版</span>
+                <span aria-hidden="true">↓</span>
+              </button>
+              <button type="button" class="btn btn-glass" data-open-download="web-studio">
+                <span>直接用网页版</span>
+              </button>
+            </div>
+            <div class="hero-chips-row" aria-label="三大核心体验">
+              <span class="glass-chip">网购试穿不踩雷</span>
+              <span class="glass-chip">AI 搭配不纠结</span>
+              <span class="glass-chip">按身材定制 3D 人台</span>
+            </div>
+          </div>
+
+          <!-- RIGHT ~56%: 3 Independent Foreground Layers Above the Pedestal -->
+          <div
+            class="hero-right-stage"
+            id="heroShowcaseStage"
+            aria-roledescription="carousel"
+            aria-label="衣序三大核心功能演示：网购试衣、AI 推荐、定制人台"
+          >
+            <!-- LAYER ③: 5 Original Low-Saturation Floating Garments -->
+            <div class="float-garments-layer" id="floatGarmentsLayer" aria-hidden="true">
+              <div
+                class="float-garment float-garment--far float-garment--mist"
+                data-garment="mist"
+                data-pillar="ai"
+                data-tx="208"
+                data-ty="-156"
+                data-arc="42"
+                data-rot="7"
+              >
+                <div class="float-garment-bob" style="--bob-dur: 8.1s; --bob-delay: -1.4s; --bob-amp: 8px; --bob-rot: 1.8deg;">
+                  <img src="./assets/float-mist-knit.webp?v=20261230v4" alt="" width="440" height="459" decoding="async" />
+                </div>
+              </div>
+
+              <div
+                class="float-garment float-garment--far float-garment--trench"
+                data-garment="trench"
+                data-pillar="avatar"
+                data-tx="-226"
+                data-ty="56"
+                data-arc="34"
+                data-rot="-6"
+              >
+                <div class="float-garment-bob" style="--bob-dur: 9.3s; --bob-delay: -3.2s; --bob-amp: 9px; --bob-rot: -1.6deg;">
+                  <img src="./assets/float-oatmeal-trench.webp?v=20261230v4" alt="" width="314" height="545" decoding="async" />
+                </div>
+              </div>
+
+              <div
+                class="float-garment float-garment--far float-garment--trousers"
+                data-garment="trousers"
+                data-pillar="avatar"
+                data-tx="-174"
+                data-ty="174"
+                data-arc="26"
+                data-rot="5"
+              >
+                <div class="float-garment-bob" style="--bob-dur: 10.9s; --bob-delay: -5.1s; --bob-amp: 7px; --bob-rot: 1.4deg;">
+                  <img src="./assets/float-gray-trousers.webp?v=20261230v4" alt="" width="232" height="513" decoding="async" />
+                </div>
+              </div>
+
+              <div
+                class="float-garment float-garment--near float-garment--cream"
+                data-garment="cream"
+                data-pillar="tryon"
+                data-tx="-208"
+                data-ty="-128"
+                data-arc="52"
+                data-rot="-8"
+              >
+                <div class="float-garment-bob" style="--bob-dur: 5.2s; --bob-delay: -0.6s; --bob-amp: 10px; --bob-rot: -2.1deg;">
+                  <img src="./assets/float-cream-jacket.webp?v=20261230v4" alt="" width="436" height="561" decoding="async" />
+                </div>
+              </div>
+
+              <div
+                class="float-garment float-garment--near float-garment--navy"
+                data-garment="navy"
+                data-pillar="ai"
+                data-tx="206"
+                data-ty="84"
+                data-arc="44"
+                data-rot="6"
+              >
+                <div class="float-garment-bob" style="--bob-dur: 6.7s; --bob-delay: -2.5s; --bob-amp: 9px; --bob-rot: 1.9deg;">
+                  <img src="./assets/float-navy-tee.webp?v=20261230v4" alt="" width="463" height="518" decoding="async" />
+                </div>
+              </div>
+            </div>
+
+            <!-- LAYER ①: Pedestal-Synced Breathing Contact Shadow -->
+            <div class="pedestal-shadow" id="pedestalShadow" aria-hidden="true"></div>
+
+            <!-- LAYER ②: Retina HD Floating Breathing Main Interface + Z-Space Glass Badges -->
+            <div class="floating-showcase-wrap" id="floatingShowcaseWrap">
+              <div class="floating-phone-rig" id="floatingPhoneRig">
+                <div class="z-badge z-badge--left liquid-glass" id="zBadgeLeft" aria-live="polite">
+                  <span class="z-badge-title" id="zBadgeLeftTitle">合身</span>
+                  <div class="z-badge-bars" id="zBadgeLeftBars">
+                    <div class="z-bar-row"><span>肩宽</span><strong>+1.8cm</strong></div>
+                    <div class="z-bar-track"><span style="width: 64%"></span></div>
+                    <div class="z-bar-row"><span>胸围</span><strong>+4.2cm</strong></div>
+                    <div class="z-bar-track"><span style="width: 78%"></span></div>
+                  </div>
+                  <p class="z-badge-sub" id="zBadgeLeftSub" hidden></p>
+                </div>
+
+                <div class="z-badge z-badge--right liquid-glass" id="zBadgeRight">
+                  <span class="dot dot-denim" aria-hidden="true"></span>
+                  <div>
+                    <span class="z-badge-kicker" id="zBadgeRightKicker">360° 试穿</span>
+                    <span class="z-badge-note" id="zBadgeRightNote">网购新款混搭家里旧衣</span>
+                  </div>
+                </div>
+
+                <!-- Ultra-Thin Porcelain-White Titanium Device Frame -->
+                <div class="retina-phone">
+                  <div class="retina-phone-island" aria-hidden="true"></div>
+                  <div class="retina-screen">
+                    <!-- PILLAR 1: 网购试衣 -->
+                    <div
+                      class="phone-slide is-active"
+                      data-slide="tryon"
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label="第 1 项，共 3 项：网购试衣"
+                    >
+                      <img
+                        src="./assets/screen-tryon.webp?v=20261230v4"
+                        alt="3D 试衣间展示米白羊毛外套叠穿藏青短袖与米白长裤"
+                        class="phone-slide-bg"
+                        width="864"
+                        height="1152"
+                        decoding="async"
+                      />
+                      <div class="ui-topbar">
+                        <span class="ui-mini-btn">‹</span>
+                        <span class="ui-serif-logo">试衣间</span>
+                        <span class="ui-size-pill"><span>S</span><span class="is-on">M</span><span>L</span></span>
+                      </div>
+                      <div class="ui-bottom-drawer">
+                        <div class="ui-drawer-head">
+                          <span>新款旧衣混搭</span>
+                          <span class="ui-drawer-tag">360°</span>
+                        </div>
+                        <div class="ui-mini-rack">
+                          <span class="ui-mini-slot is-picked"><img src="./assets/mini-cream-jacket.webp?v=20261230v4" alt="" /></span>
+                          <span class="ui-mini-slot is-picked"><img src="./assets/mini-navy-tee.webp?v=20261230v4" alt="" /></span>
+                          <span class="ui-mini-slot"><img src="./assets/mini-gray-trousers.webp?v=20261230v4" alt="" /></span>
+                          <span class="ui-mini-slot"><img src="./assets/mini-mist-knit.webp?v=20261230v4" alt="" /></span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- PILLAR 2: AI 推荐 (Original Untouched mascot-bunny.png) -->
+                    <div
+                      class="phone-slide phone-slide--ai"
+                      data-slide="ai"
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label="第 2 项，共 3 项：AI 推荐"
+                      hidden
+                    >
+                      <div class="ai-screen-wrap">
+                        <div class="ai-header">
+                          <span class="ui-serif-logo">衣序 AI</span>
+                          <span class="ai-weather-pill">21°C 晴 · 微风</span>
+                        </div>
+                        <div class="ai-stylist-card">
+                          <img src="./assets/mascot-bunny.png" alt="衣序小蓝兔" class="ai-bunny" width="38" height="38" />
+                          <div class="ai-stylist-text">
+                            <strong>AI 帮你想好穿什么</strong>
+                            <span>按今天天气和通勤出门配好 2 套</span>
+                          </div>
+                        </div>
+                        <div class="ai-scene-pills">
+                          <span class="is-on">上班通勤</span>
+                          <span>周末逛街</span>
+                          <span>朋友聚会</span>
+                        </div>
+                        <div class="ai-look-card">
+                          <div class="ai-look-top">
+                            <strong>方案一 · 舒服上班</strong>
+                            <span class="ai-match-badge">很合适</span>
+                          </div>
+                          <div class="ai-look-items">
+                            <span class="ai-thumb"><img src="./assets/mini-cream-jacket.webp?v=20261230v4" alt="" /></span>
+                            <span class="ai-plus">+</span>
+                            <span class="ai-thumb"><img src="./assets/mini-navy-tee.webp?v=20261230v4" alt="" /></span>
+                            <span class="ai-plus">+</span>
+                            <span class="ai-thumb"><img src="./assets/mini-gray-trousers.webp?v=20261230v4" alt="" /></span>
+                          </div>
+                          <div class="ai-look-cta">一键上身试穿 →</div>
+                        </div>
+                        <div class="ai-look-card ai-look-card--alt">
+                          <div class="ai-look-top">
+                            <strong>方案二 · 轻便针织</strong>
+                            <span class="ai-match-badge">省心搭</span>
+                          </div>
+                          <div class="ai-look-items">
+                            <span class="ai-thumb"><img src="./assets/mini-mist-knit.webp?v=20261230v4" alt="" /></span>
+                            <span class="ai-plus">+</span>
+                            <span class="ai-thumb"><img src="./assets/mini-gray-trousers.webp?v=20261230v4" alt="" /></span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- PILLAR 3: 定制人台 -->
+                    <div
+                      class="phone-slide"
+                      data-slide="avatar"
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label="第 3 项，共 3 项：定制人台"
+                      hidden
+                    >
+                      <img
+                        src="./assets/screen-avatar.webp?v=20261230v4"
+                        alt="按真实身高三围生成的 3D 专属定制人台"
+                        class="phone-slide-bg"
+                        width="864"
+                        height="1152"
+                        decoding="async"
+                      />
+                      <div class="ui-topbar">
+                        <span class="ui-mini-btn">‹</span>
+                        <span class="ui-serif-logo">我的人台</span>
+                        <span class="ui-mini-btn">↻</span>
+                      </div>
+                      <div class="ui-bottom-drawer">
+                        <div class="avatar-preset-bar">
+                          <span>S</span>
+                          <span>M</span>
+                          <span>L</span>
+                          <span class="is-on">我的身材</span>
+                        </div>
+                        <div class="avatar-metrics">
+                          <span><b>174</b><small>身高 cm</small></span>
+                          <span><b>42</b><small>肩宽 cm</small></span>
+                          <span><b>88</b><small>胸围 cm</small></span>
+                          <span><b>68</b><small>腰围 cm</small></span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3 Pillar Switcher Capsules Beneath Pedestal Rim -->
+            <div class="pillar-switcher-wrap" id="pillarSwitcherWrap">
+              <div class="pillar-switcher liquid-glass" role="tablist" aria-label="切换三大核心功能演示">
+                <button
+                  type="button"
+                  class="pillar-tab is-active"
+                  role="tab"
+                  data-pillar-target="tryon"
+                  aria-selected="true"
+                >网购试衣</button>
+                <button
+                  type="button"
+                  class="pillar-tab"
+                  role="tab"
+                  data-pillar-target="ai"
+                  aria-selected="false"
+                >AI 推荐</button>
+                <button
+                  type="button"
+                  class="pillar-tab"
+                  role="tab"
+                  data-pillar-target="avatar"
+                  aria-selected="false"
+                >定制人台</button>
+              </div>
+              <p class="visually-hidden" id="pillarLiveStatus" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 4: Real Continuous Vertical Nordic Pale Oak Double Wardrobe Doors -->
+        <div class="wardrobe-doors" id="wardrobeDoors" aria-hidden="true">
+          <div class="wardrobe-door wardrobe-door--left" id="doorLeft">
+            <div class="door-oak-surface">
+              <div class="door-arch-groove"></div>
+              <div class="door-meta">
+                <span class="door-code">左柜门</span>
+                <span class="door-spec">衣序 · OOTD</span>
+              </div>
+              <div class="door-oak-handle door-oak-handle--left">
+                <span class="handle-slot"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="wardrobe-door wardrobe-door--right" id="doorRight">
+            <div class="door-oak-surface door-oak-surface--mirrored">
+              <div class="door-arch-groove"></div>
+              <div class="door-oak-handle door-oak-handle--right">
+                <span class="handle-slot"></span>
+              </div>
+              <div class="door-meta door-meta--right">
+                <span class="door-code">右柜门</span>
+                <span class="door-spec">3D 试衣 · AI 推荐 · 定制人台</span>
+              </div>
+            </div>
+          </div>
+
+          <span class="door-center-seam-glow" id="doorSeamGlow"></span>
+        </div>
+
+        <!-- Layer 5: Two small accent dots at centre -->
+        <span class="portal-dot portal-dot--denim" id="portalDotAmber" aria-hidden="true"></span>
+        <span class="portal-dot portal-dot--mist" id="portalDotTeal" aria-hidden="true"></span>
+
+        <!-- Layer 6: Signature Split Brand Wordmark over Closed Pale-Oak Doors -->
+        <div class="portal-title-layer" id="portalTitleLayer">
+          <h1 class="portal-title" id="portalTitle" aria-label="衣序 · OOTD">
+            <span class="portal-half portal-half--left" id="portalWordLeft">衣序</span>
+            <span class="portal-half portal-half--right" id="portalWordRight">OOTD</span>
+          </h1>
+          <p class="portal-subcaption" id="portalSubcaption">
+            网购先试穿 · 搭配不纠结 · 按身材定制 3D 人台
+          </p>
+        </div>
+
+        <!-- Layer 7: Corner metadata -->
+        <div class="portal-corners">
+          <div class="corner corner--tl">
+            <span class="meta-kicker">衣序 · OOTD</span>
+            <span class="meta-val">3D 试衣 · AI 推荐 · 定制人台</span>
+          </div>
+          <div class="corner corner--tr">
+            <span class="meta-kicker">当前版本</span>
+            <span class="meta-val">手机版与网页版 · 2.3</span>
+          </div>
+          <div class="corner corner--bl">
+            <span class="dot dot-denim" aria-hidden="true"></span>
+            <span class="meta-val" id="portalScrollPrompt">向下滚动，推开衣柜看看</span>
+          </div>
+          <div class="corner corner--br">
+            <span class="meta-kicker">开门进度</span>
+            <span class="meta-val"><span id="portalOpenPct">00%</span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 2: FULL-HEIGHT STATEMENT FOLD
+         =================================================================== -->
+    <section id="statement" class="section-statement" aria-labelledby="statementHeading">
+      <div class="statement-orb-wrap" id="statementOrb" aria-hidden="true">
+        <img
+          src="./assets/statement-atelier.webp?v=20261230v4"
+          alt=""
+          class="statement-orb-img"
+          width="960"
+          height="960"
+          loading="lazy"
+          decoding="async"
+        />
+      </div>
+
+      <div class="container statement-inner">
+        <div class="statement-top reveal">
+          <div class="statement-label-group">
+            <img src="./assets/mascot-bunny.png" alt="衣序吉祥物小蓝兔" class="statement-mascot-seal" width="36" height="36" loading="lazy" />
+            <div class="section-label">
+              <span class="dot dot-mist" aria-hidden="true"></span>
+              <span>为什么做衣序</span>
+            </div>
+          </div>
+          <div class="statement-index" aria-hidden="true">2.3</div>
+        </div>
+
+        <h2 id="statementHeading" class="statement-copy reveal">
+          买前先上身，出门不纠结——选不准码、不知道搭什么，<span class="accent-denim">先穿在自己身上看看</span>。
+        </h2>
+
+        <div class="statement-foot reveal">
+          <p class="statement-note">
+            网购看模特图总怕买回来不合身，早上对着衣柜又不知道怎么搭。衣序先按你的真实身材建好 3D 人台，新款和家里旧衣都能提前穿上去转着看，还为视障朋友专门做了语音选衣和高对比界面。
+          </p>
+          <div class="statement-facts">
+            <div class="fact-item">
+              <span class="fact-kicker">合身看得见</span>
+              <span class="fact-value">按真实身材定制人台</span>
+            </div>
+            <div class="fact-item">
+              <span class="fact-kicker">买前先试搭</span>
+              <span class="fact-value">网购新款混搭家里旧衣</span>
+            </div>
+            <div class="fact-item">
+              <span class="fact-kicker">安心不外传</span>
+              <span class="fact-value">身材照片仅锁在本机</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 3: TWO-COLUMN CAPABILITIES WITH THROWABLE SLEEVE DECK
+         =================================================================== -->
+    <section id="releases" class="section-releases" aria-labelledby="releasesHeading">
+      <div class="container releases-grid">
+        <div class="releases-info">
+          <div class="section-label reveal">
+            <span class="dot dot-mist" aria-hidden="true"></span>
+            <span>怎么用</span>
+          </div>
+
+          <h2 id="releasesHeading" class="display-heading reveal">
+            五项功能，挑衣试衣一步到位
+          </h2>
+
+          <p class="lede reveal">
+            划开右边这叠卡片看看——从手机和网页流畅 360° 试穿、拍视频快速建衣服，到算合身度、AI 帮选搭配和硬件加密保护隐私，每项技术都只为解决真实穿衣烦恼。
+          </p>
+
+          <div class="active-sleeve-readout gallery-card reveal" aria-live="polite">
+            <div class="readout-row">
+              <span class="readout-code accent-denim" id="deckActiveCode">01</span>
+              <span class="readout-sep" aria-hidden="true">/</span>
+              <span class="readout-count" id="deckActiveCounter">第 1 张，共 5 张</span>
+            </div>
+            <h3 class="readout-title" id="deckActiveTitle">用实时 3D 引擎流畅试穿</h3>
+            <p class="readout-desc" id="deckActiveDesc">
+              手机和网页打开就能 360° 转着看，网购新款和家里旧衣随便混搭。
+            </p>
+          </div>
+
+          <div class="btn-group reveal">
+            <button type="button" class="btn btn-denim" data-open-download="android-arm64">
+              下载手机版
+            </button>
+            <button type="button" class="btn btn-glass" id="deckThrowBtn">
+              翻下一张 →
+            </button>
+          </div>
+        </div>
+
+        <div class="releases-deck-col reveal">
+          <div
+            class="deck-stage"
+            id="cardDeck"
+            tabindex="0"
+            role="region"
+            aria-roledescription="可拖拽功能卡片"
+            aria-label="衣序核心功能卡片，按住左右划开或按方向键翻看"
+          >
+            <!-- Card 1 -->
+            <article
+              class="deck-card"
+              data-code="01"
+              data-title="用实时 3D 引擎流畅试穿"
+              data-desc="手机和网页打开就能 360° 转着看，网购新款和家里旧衣随便混搭。"
+            >
+              <img src="./assets/deck-01.webp?v=20261230v4" alt="明亮试衣间里的人台 360 度 3D 试穿效果" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-pill-badge">01 · 实时 3D 试穿</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <div class="deck-caption-glass">
+                    <h3 class="deck-card-name">用实时 3D 引擎流畅试穿</h3>
+                    <p class="deck-card-sub">手机和网页打开就能 360° 转着看，新款旧衣随便混搭</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 2 -->
+            <article
+              class="deck-card"
+              data-code="02"
+              data-title="用 2DGS / 3DGS 快速建模"
+              data-desc="绕衣服拍一分钟视频，就能做成可 360° 试穿的 3D 衣服。"
+            >
+              <img src="./assets/deck-02.webp?v=20261230v4" alt="挂在浅橡木衣杆上的燕麦羊毛大衣" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-pill-badge">02 · 拍视频做 3D 衣服</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <div class="deck-caption-glass">
+                    <h3 class="deck-card-name">用 2DGS / 3DGS 快速建模</h3>
+                    <p class="deck-card-sub">绕衣服拍一分钟视频，就能做成可 360° 试穿的 3D 衣服</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 3 -->
+            <article
+              class="deck-card"
+              data-code="03"
+              data-title="用身材拟合算法算合身度"
+              data-desc="按你的身高三围定制 3D 人台，提前算出肩宽、胸围紧不紧。"
+            >
+              <img src="./assets/deck-03.webp?v=20261230v4" alt="大理石与亚麻布上的量衣软尺与木尺" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-pill-badge">03 · 提前算清合身度</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <div class="deck-caption-glass">
+                    <h3 class="deck-card-name">用身材拟合算法算合身度</h3>
+                    <p class="deck-card-sub">按你的身高三围定制 3D 人台，提前算出肩宽、胸围紧不紧</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 4 -->
+            <article
+              class="deck-card"
+              data-code="04"
+              data-title="用 AI 穿搭推荐治好纠结症"
+              data-desc="按今天天气和出门场合配好整套，也支持离线语音，帮视障朋友轻松选衣。"
+            >
+              <img src="./assets/deck-04.webp?v=20261230v4" alt="象牙白与燕麦色羊毛针织衣料与浅橡木声波环" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-pill-badge">04 · AI 搭配与语音选衣</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <div class="deck-caption-glass">
+                    <h3 class="deck-card-name">用 AI 穿搭推荐治好纠结症</h3>
+                    <p class="deck-card-sub">按天气和场合配好整套，也支持离线语音帮视障朋友选衣</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 5 -->
+            <article
+              class="deck-card"
+              data-code="05"
+              data-title="用手机硬件加密守住隐私"
+              data-desc="身材和照片锁在自己设备里，分享穿搭时自动藏起个人模型。"
+            >
+              <img src="./assets/deck-05.webp?v=20261230v4" alt="密封白石英隐私保护盒" width="900" height="900" loading="lazy" draggable="false" />
+              <div class="deck-card-scrim"></div>
+              <div class="deck-card-meta">
+                <div class="deck-card-top">
+                  <span class="deck-pill-badge">05 · 身材隐私只留本机</span>
+                </div>
+                <div class="deck-card-bottom">
+                  <div class="deck-caption-glass">
+                    <h3 class="deck-card-name">用手机硬件加密守住隐私</h3>
+                    <p class="deck-card-sub">身材和照片锁在自己设备里，分享穿搭时自动藏起个人模型</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <div class="deck-footer">
+            <p class="deck-hint">按住左右划开卡片，也可以按键盘 ← / → 键翻看</p>
+            <div class="deck-dots" id="deckDots" role="tablist" aria-label="功能卡片页码">
+              <button type="button" class="deck-dot is-active" data-index="0" aria-label="第 1 张：用实时 3D 引擎流畅试穿" aria-selected="true"></button>
+              <button type="button" class="deck-dot" data-index="1" aria-label="第 2 张：用 2DGS / 3DGS 快速建模" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="2" aria-label="第 3 张：用身材拟合算法算合身度" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="3" aria-label="第 4 张：用 AI 穿搭推荐治好纠结症" aria-selected="false"></button>
+              <button type="button" class="deck-dot" data-index="4" aria-label="第 5 张：用手机硬件加密守住隐私" aria-selected="false"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 4: TECH ROSTER (技术 + 用途)
+         =================================================================== -->
+    <section id="roster" class="section-roster" aria-labelledby="rosterHeading">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="section-label">
+            <span class="dot dot-mist" aria-hidden="true"></span>
+            <span>背后技术</span>
+          </div>
+          <h2 id="rosterHeading" class="display-heading display-heading--sm">
+            每项技术，只做一件实在的事
+          </h2>
+        </div>
+
+        <ul class="roster-list gallery-card">
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-denim">实时 3D 引擎</span>
+            <div class="roster-main">
+              <span class="roster-name">用实时 3D 引擎流畅试穿</span>
+              <span class="roster-detail">手机和网页打开就能 360° 转着看，网购新款和家里旧衣随便混搭。</span>
+            </div>
+            <span class="roster-count">手机 · 网页</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-denim">2DGS / 3DGS</span>
+            <div class="roster-main">
+              <span class="roster-name">用 2DGS / 3DGS 快速建模</span>
+              <span class="roster-detail">绕衣服拍一分钟视频，就能做成可 360° 试穿的 3D 衣服。</span>
+            </div>
+            <span class="roster-count">一分钟拍衣</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-denim">身材拟合算法</span>
+            <div class="roster-main">
+              <span class="roster-name">用身材拟合算法算合身度</span>
+              <span class="roster-detail">按你的身高三围定制 3D 人台，提前算出肩宽、胸围紧不紧。</span>
+            </div>
+            <span class="roster-count">尺码不踩雷</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-denim">AI 与离线语音</span>
+            <div class="roster-main">
+              <span class="roster-name">用 AI 穿搭推荐治好纠结症</span>
+              <span class="roster-detail">按今天天气和出门场合配好整套，也支持离线语音，帮视障朋友轻松选衣。</span>
+            </div>
+            <span class="roster-count">天气 · 语音</span>
+          </li>
+
+          <li class="roster-row reveal">
+            <span class="roster-tag accent-denim">手机硬件加密</span>
+            <div class="roster-main">
+              <span class="roster-name">用手机硬件加密守住隐私</span>
+              <span class="roster-detail">身材和照片锁在自己设备里，分享穿搭时自动藏起个人模型。</span>
+            </div>
+            <span class="roster-count">仅存本机</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 5: DOWNLOADS (Two Clear Primary Cards + Developer Fold)
+         =================================================================== -->
+    <section id="dates" class="section-dates" aria-labelledby="datesHeading">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="section-label">
+            <span class="dot dot-mist" aria-hidden="true"></span>
+            <span>下载体验</span>
+          </div>
+          <h2 id="datesHeading" class="display-heading display-heading--sm">
+            选择你顺手的方式打开衣序
+          </h2>
+        </div>
+
+        <div class="download-primary-grid">
+          <article class="download-hero-card gallery-card reveal">
+            <div class="download-card-head">
+              <span class="download-card-tag accent-denim">推荐 · 手机随身用</span>
+              <span class="download-card-meta">Android 7.0 及以上</span>
+            </div>
+            <h3 class="download-card-title">下载手机版（Android）</h3>
+            <p class="download-card-desc">
+              装到安卓手机就能用，随时在 3D 人台上试穿网购新款和家里旧衣，支持出门按天气看穿搭、离线语音选衣和手机本地加密。
+            </p>
+            <div class="download-card-actions">
+              <button type="button" class="btn btn-denim" data-open-download="android-arm64">
+                获取手机安装包 →
+              </button>
+            </div>
+          </article>
+
+          <article class="download-hero-card gallery-card reveal">
+            <div class="download-card-head">
+              <span class="download-card-tag accent-denim">免安装 · 浏览器即开</span>
+              <span class="download-card-meta">Chrome / Edge / Safari</span>
+            </div>
+            <h3 class="download-card-title">直接用网页版</h3>
+            <p class="download-card-desc">
+              不用下载软件，打开浏览器就能 360° 试穿衣服、传照片生成 3D 衣服、上传视频给店铺上新，还能把搭配链接发给朋友看。
+            </p>
+            <div class="download-card-actions">
+              <button type="button" class="btn btn-glass" data-open-download="web-studio">
+                查看网页版入口 →
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Secondary developer builds & technical specs neatly tucked into native <details> -->
+        <details class="dev-deploy-details gallery-card reveal">
+          <summary class="dev-deploy-summary">开发者与源码部署</summary>
+          <div class="dev-deploy-body">
+            <p class="dev-deploy-note">
+              以下为项目源码、模拟器构建包、后端 2DGS 服务部署及测试验证归档，供开发团队与评审部署使用。
+            </p>
+
+            <div class="dates-table dev-dates-table" role="table" aria-label="开发者构建包与源码归档">
+              <div class="dates-head" role="row">
+                <span role="columnheader">包名</span>
+                <span role="columnheader">版本</span>
+                <span role="columnheader">环境</span>
+                <span role="columnheader">说明</span>
+                <span role="columnheader" class="col-right">操作</span>
+              </div>
+
+              <div class="dates-row" role="row">
+                <div class="dates-primary" role="cell">
+                  <span class="dates-title">Android 模拟器包 (x86_64)</span>
+                  <span class="dates-sub">Android Studio AVD 调试分包</span>
+                </div>
+                <span class="dates-cell" role="cell">V2.3 · 2026-12-30</span>
+                <span class="dates-cell" role="cell">Android AVD</span>
+                <span class="dates-cell dates-muted" role="cell">x86_64 架构分包，含完整单元测试与离线兜底</span>
+                <div class="dates-cell col-right" role="cell">
+                  <button type="button" class="table-action" data-open-download="android-x86">构建命令 →</button>
+                </div>
+              </div>
+
+              <div class="dates-row" role="row">
+                <div class="dates-primary" role="cell">
+                  <span class="dates-title">后端服务与 2DGS 建模管线</span>
+                  <span class="dates-sub">FastAPI + 重建队列</span>
+                </div>
+                <span class="dates-cell" role="cell">V2.3 · 2026-12-30</span>
+                <span class="dates-cell" role="cell">Python 3.11+</span>
+                <span class="dates-cell dates-muted" role="cell">含商家接口、身材适配引擎、账号隐私接口与自动化测试集</span>
+                <div class="dates-cell col-right" role="cell">
+                  <button type="button" class="table-action" data-open-download="server-core">部署脚本 →</button>
+                </div>
+              </div>
+
+              <div class="dates-row" role="row">
+                <div class="dates-primary" role="cell">
+                  <span class="dates-title">8 套标准 3D 服装包</span>
+                  <span class="dates-sub">GLB 2.0 · S / M / L 人台与成衣</span>
+                </div>
+                <span class="dates-cell" role="cell">V2.0 · 2026-12-24</span>
+                <span class="dates-cell" role="cell">GitHub 目录</span>
+                <span class="dates-cell dates-muted" role="cell">8 件标准测试成衣与 3 档标准人台文件</span>
+                <div class="dates-cell col-right" role="cell">
+                  <a
+                    class="table-action"
+                    href="https://github.com/niujin66/ootd_ai/tree/main/shared-models/fullbody-2dgs-v5-ecommerce-8sku"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >浏览资产 →</a>
+                </div>
+              </div>
+
+              <div class="dates-row" role="row">
+                <div class="dates-primary" role="cell">
+                  <span class="dates-title">V1.0 历史归档与完整源码</span>
+                  <span class="dates-sub">初始模型与仓库主分支</span>
+                </div>
+                <span class="dates-cell" role="cell">V1.0 · 2026-12-14</span>
+                <span class="dates-cell" role="cell">GitHub 仓库</span>
+                <span class="dates-cell dates-muted" role="cell">初始实拍衣包归档与全端源码仓库</span>
+                <div class="dates-cell col-right" role="cell">
+                  <a
+                    class="table-action"
+                    href="https://github.com/niujin66/ootd_ai"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >打开仓库 →</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SECTION 6: CLOSE FOOTER + CROPPED FULL-WIDTH BRAND WORDMARK
+         =================================================================== -->
+    <footer id="close" class="section-close">
+      <div class="container">
+        <div class="close-top reveal">
+          <div class="close-copy">
+            <div class="section-label">
+              <span class="dot dot-peach" aria-hidden="true"></span>
+              <span>现在试试</span>
+            </div>
+            <div class="close-brand-lockup">
+              <img
+                src="./assets/mascot-bunny.png"
+                alt="衣序小蓝兔吉祥物"
+                class="close-mascot-emblem"
+                width="48"
+                height="48"
+                loading="lazy"
+              />
+              <h2 class="close-headline">打开你的 3D 衣橱。</h2>
+            </div>
+            <p class="close-fineprint">
+              衣序 · OOTD — 网购前先上身试穿，出门前让 AI 帮你配好整套，身材和照片只锁在自己的设备里，隐私随时能一键清空。
+            </p>
+          </div>
+
+          <div class="close-actions">
+            <button type="button" class="btn btn-denim" data-open-download="android-arm64">
+              下载手机版
+            </button>
+            <a
+              class="btn btn-glass"
+              href="https://github.com/niujin66/ootd_ai"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              查看项目源码
+            </a>
+          </div>
+        </div>
+
+        <div class="close-strip">
+          <span>衣序 · OOTD</span>
+          <span>网购 3D 试衣 · AI 推荐 · 定制人台</span>
+          <span>更新于 2026-12-30</span>
+          <a href="#portal" class="close-top-link">↑ 回到顶部</a>
+        </div>
+      </div>
+
+      <div class="close-wordmark-wrap" aria-hidden="true">
+        <div class="close-wordmark">衣序 · OOTD</div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Native Modal Download Sheet (Porcelain Gallery Paper Panel + closedby="any") -->
+  <dialog class="sheet-dialog" id="downloadSheet" closedby="any" aria-labelledby="sheetTitle">
+    <div class="sheet-panel gallery-card">
+      <div class="sheet-head">
+        <div class="sheet-head-brand">
+          <img
+            src="./assets/mascot-bunny.png"
+            alt="衣序图标"
+            class="sheet-mascot-icon"
+            width="44"
+            height="44"
+          />
+          <div>
+            <span class="meta-kicker accent-denim" id="sheetKicker">手机版 · 2.3</span>
+            <h3 class="sheet-title" id="sheetTitle">下载衣序手机版（Android）</h3>
+          </div>
+        </div>
+        <button type="button" class="sheet-close" id="sheetCloseBtn" aria-label="关闭下载说明">关闭</button>
+      </div>
+
+      <p class="sheet-desc" id="sheetDesc">
+        装到安卓手机就能用，随时在 3D 人台上试穿网购新款和家里旧衣，支持出门按天气看穿搭和离线语音选衣。
+      </p>
+
+      <div class="sheet-meta-grid" id="sheetMetaGrid">
+        <div>
+          <span class="meta-kicker">版本</span>
+          <span class="meta-val" id="sheetMetaVer">2.3 版 · 2026-12-30</span>
+        </div>
+        <div>
+          <span class="meta-kicker">适用设备</span>
+          <span class="meta-val" id="sheetMetaTarget">Android 7.0 及以上</span>
+        </div>
+        <div>
+          <span class="meta-kicker">隐私保护</span>
+          <span class="meta-val" id="sheetMetaPrivacy">身材照片仅锁在本机</span>
+        </div>
+      </div>
+
+      <div class="sheet-code-block">
+        <div class="sheet-code-bar">
+          <span class="meta-kicker">源码本地打包 / 运行方式</span>
+          <button type="button" class="table-action" id="sheetCopyBtn">复制命令</button>
+        </div>
+        <pre class="sheet-pre"><code id="sheetCommand"></code></pre>
+      </div>
+
+      <div class="sheet-actions">
+        <a
+          class="btn btn-denim"
+          id="sheetPrimaryLink"
+          href="https://github.com/niujin66/ootd_ai/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          前往下载安装包
+        </a>
+        <a
+          class="btn btn-glass"
+          href="https://github.com/niujin66/ootd_ai"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查看项目源码
+        </a>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./app.js?v=20261230v7" defer></script>
+</body>
+</html>
