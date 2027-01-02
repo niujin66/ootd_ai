@@ -247,4 +247,32 @@ class V22LayeredConflictAndRollbackTest {
         vm.clearAllGarments()
         assertNull(vm.fitEvaluationSummary)
     }
+
+    @Test
+    fun commitStagedOutfitClearsStaleGarmentErrorAfterRetry() {
+        val vm = TryOnViewModel()
+        val sel = LayeredOutfitSelection(mapOf("inner_top" to "top-002", "bottom" to "bottom-001"))
+        val g1 = vm.nextAdaptationGeneration()
+        assertTrue(vm.rollbackToCommitted(g1, eventStatus = TryOnEventState.FAILED, errorToast = "下装适配失败：网络连接中断"))
+        assertEquals("下装适配失败：网络连接中断", vm.garmentError)
+
+        val g2 = vm.nextAdaptationGeneration()
+        assertTrue(
+            vm.commitStagedOutfit(
+                g2, "preset-l", "/tmp/body_l.glb", "dig-l",
+                sel, mapOf("inner_top" to "M", "bottom" to "M"),
+                mapOf(
+                    "inner_top" to ref("sku-top-002", "top-002", "inner_top", "M"),
+                    "bottom" to ref("sku-bottom-001", "bottom-001", "bottom", "M")
+                ),
+                mapOf("inner_top" to "/tmp/in.glb", "bottom" to "/tmp/bot.glb"),
+                mapOf(
+                    "inner_top" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "M"),
+                    "bottom" to SlotAdaptationState(status = SlotAdaptStatus.READY, size = "M")
+                )
+            )
+        )
+        assertNull(vm.garmentError)
+        assertEquals("微胖 L · 已完成 2 件衣物适配", vm.fitEvaluationSummary)
+    }
 }

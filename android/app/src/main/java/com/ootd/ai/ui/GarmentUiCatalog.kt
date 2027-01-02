@@ -111,7 +111,8 @@ object GarmentUiCatalog {
         customMetaMap[garment.assetId]?.let { return it }
         val id = garment.assetId.lowercase()
         val label = garment.label
-        val isV5Catalog = catalogVersion.contains("v5", ignoreCase = true)
+        val isV5Catalog = catalogVersion.contains("v5", ignoreCase = true) ||
+            catalogVersion.contains("ecommerce", ignoreCase = true)
         return when {
             id == "top-001" -> GarmentVisualMeta(
                 shortName = "炭黑重磅短袖",
@@ -153,8 +154,8 @@ object GarmentUiCatalog {
                 GarmentVisualMeta(
                     shortName = "藏青连帽卫衣",
                     miniName = "藏青卫衣",
-                    fabricNote = "2DGS 实拍三维重建 · 连帽抽绳卫衣",
-                    styleTag = "2DGS 实拍",
+                    fabricNote = "3D 实拍重建 · 连帽抽绳卫衣",
+                    styleTag = "实拍 3D",
                     primaryColorArgb = 0xFF1D3258,
                     secondaryColorArgb = 0xFF12213B,
                     hasWeavePattern = true
@@ -180,12 +181,12 @@ object GarmentUiCatalog {
                 hasWeavePattern = true
             )
             id == "top-003" -> GarmentVisualMeta(
-                shortName = "实拍挂版卫衣 T",
-                miniName = "挂版卫衣",
-                fabricNote = "2DGS 点云实拍重建 · 立体肌理",
-                styleTag = "2DGS 实拍",
-                primaryColorArgb = 0xFF495463,
-                secondaryColorArgb = 0xFF2F3845,
+                shortName = "雾霾蓝牛津纺衬衫",
+                miniName = "雾霾蓝衬衫",
+                fabricNote = "长绒棉牛津纺 · 挺括微肌理",
+                styleTag = "通勤衬衫",
+                primaryColorArgb = 0xFF6B8299,
+                secondaryColorArgb = 0xFF4F6478,
                 hasWeavePattern = true
             )
             id == "top-004" -> GarmentVisualMeta(
@@ -216,12 +217,12 @@ object GarmentUiCatalog {
                 hasWeavePattern = true
             )
             id == "bottom-003" -> GarmentVisualMeta(
-                shortName = "深咖直筒西裤",
-                miniName = "深咖西裤",
+                shortName = "炭灰休闲西裤",
+                miniName = "炭灰西裤",
                 fabricNote = "垂坠精纺斜纹 · 修饰腿型廓形",
                 styleTag = "质感通勤",
-                primaryColorArgb = 0xFF52463E,
-                secondaryColorArgb = 0xFF362E29,
+                primaryColorArgb = 0xFF4B4F56,
+                secondaryColorArgb = 0xFF33373D,
                 hasWeavePattern = true
             )
             id == "bottom-004" -> GarmentVisualMeta(
