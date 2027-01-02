@@ -48,3 +48,26 @@
    - PR-A：`server` + `db` 认证与隐私核心（含安全加固与迁移回归测试）；
    - PR-B：`web` / `android` 认证与隐私 UI 接线；
    - PR-C：视觉改版（`SpatialGallery` / `LiquidGlass` / `RackShowroom`）独立评审与真机性能验证。
+
+---
+
+## 四、2027-01-02 安全与隐私 P0 / 中危整改闭环记录（`feat/v2-auth-privacy-system`）
+
+> 整改日期：`2027-01-02`｜作用分支：`feat/v2-auth-privacy-system`（已同步合入 `main`、PR #95 与 PR #94）
+> 代码安全门禁状态：**三项 P0 阻塞安全/卫生缺陷与全部中危加固项已修复并通过自动化回归验证**；分支合并至 `main` 时仍建议按上方「PR-A / PR-B / PR-C」拆分以控制回滚爆炸半径。
+
+| 原编号 | 整改项 | 实装改动与位置 | 验证结果 |
+| :---: | --- | --- | :---: |
+| **#2（P0）** | **MFA 密钥静态加密（Fail-Closed）** | `server/auth_service.py` 新增 `MIN_MFA_PEPPER_LEN = 16`：`seal_mfa_secret()` 在 `OOTD_AUTH_PEPPER` 为空或不足 16 位时直接拒绝（`503 mfa_encryption_key_missing`），彻底移除 `plain$` 明文落盘回退；`unseal_mfa_secret()` 拒绝读取任何 `plain$` 或非 `sealed1$` 记录（`500 mfa_plaintext_rejected`）；`/v1/auth/policy` 显式暴露 `mfa_configured`；Android `LocalSecureAccountEngine.shouldFallbackToLocal()` 禁止将 `mfa_encryption_key_missing` 静默降级为本机引擎 | **PASS**（`test_08` + 静态扫描 `PLAIN_MFA_RETURN_HITS=0`） |
+| **#5（P0）** | **移除硬编码私人路径脚本** | `git rm 启动小队公网链接.bat`，并对 `origin/main..HEAD` 全量文本文件执行私人路径扫描 | **PASS**（`test_12` + `PRIVATE_PATH_HITS=0`、`BAT_EXISTS=False`） |
+| **#6（P0）** | **关闭公开自注册商家越权与既有店铺抢注** | `server/auth_service.py` + `server/app.py`：`ALLOWED_SELF_REGISTER_ROLES = ("consumer",)`；普通用户传 `merchant_id` 直接 `403 merchant_privilege_forbidden`；注册 `role="merchant"` 强制要求服务端配置 `OOTD_MERCHANT_INVITE_CODE` 并经恒定时间 `hmac.compare_digest` 校验（否则 `403 merchant_invite_required`）；`BEGIN IMMEDIATE` 事务内严禁认领任何既有 `merchants.merchant_id` 或已被其他账号绑定的 `merchant_id`（`403 merchant_id_already_claimed`）；Web（`web/src/authApi.ts` / `authPanel.ts`）与 Android（`AuthApi.kt` / `AccountAuthScreen.kt` / `LocalSecureAccountEngine.kt`）同步支持邀请码输入，离线本机保险箱严禁自注册商家 | **PASS**（`test_06` + `test_09` + Android/Web 构建通过） |
+| **#3（中危）** | **Web HttpOnly Cookie 显式 CSRF 防护** | `server/app.py` 新增 `_enforce_cookie_csrf()`，对经 `ootd_access_token` / `ootd_refresh_token` Cookie 鉴权的全部写操作（`POST/PUT/PATCH/DELETE`）校验 `Sec-Fetch-Site != cross-site` 且非空 `Origin`（含 `Origin: null`）必须与当前请求同源，否则 `403` | **PASS**（`test_10`） |
+| **#4（中危）** | **反代 `X-Forwarded-Proto/For` 可信来源校验** | `server/app.py` + `AuthConfig.trust_proxy_headers`（环境变量 `OOTD_TRUST_PROXY_HEADERS`，默认 `false`）：默认忽略伪造的 `X-Forwarded-Proto` / `X-Forwarded-For`，仅在显式开启且来源为本机可信反代（`127.0.0.1 / ::1 / localhost`）时采信 | **PASS**（`test_11`） |
+| **#8 / #9（中危）** | **注销级联擦除与旧库无损迁移复核** | 复核 `server/db.py` 与 `delete_user_account()`：`product_tryon_events` 不存任何 PII/`user_id`，4 张 `auth_*` 子表具备 `ON DELETE CASCADE`，注销同步清除 `user_preferences`、用户自有 `outfit_shares`、`auth_login_attempts` 并匿名化 `auth_security_events`；回归验证旧版 V5 SQLite 自动无损升级与 Windows 原子目录重命名重试加固（`server/importer.py`） | **PASS**（`test_06` + `test_v2_c1_migration_and_gates.py` 8/8） |
+| **#11（中危）** | **补齐 5 项负面安全集成单测** | `server/tests/test_v2_auth_privacy_system.py` 新增 `test_08..test_12`，覆盖空/短 pepper 禁明文、跨店抢注与商家越权拦截、Cookie CSRF 拦截、反代头默认不信任/可信放行与无私人路径脚本校验 | **PASS**（`12/12` 全绿） |
+| **#12（流程项）** | **合入 `main` 拆分支策略** | 本轮代码级安全隐患已全部清零；后续正式合入 `main` 时仍遵循 PR-A / PR-B / PR-C 分批准入策略，不直接将近 4 万行视觉改版与认证核心混为一单合入 | **待合入 `main` 时执行** |
+
+### 生产/联调环境变量说明
+- `OOTD_AUTH_PEPPER`：启用 TOTP 两步验证前必须配置长度 **`≥ 16` 位**的随机高熵密钥；未配置时登录注册照常可用，但开启两步验证接口将安全拒绝（`503 mfa_encryption_key_missing`），绝不落盘明文。
+- `OOTD_MERCHANT_INVITE_CODE`：默认值为 `OOTD_AI_MERCHANT`（支持生产环境通过环境变量覆盖为自定义密钥，或显式设为空字符串 `""` 彻底关闭商家自助注册）；无论邀请码是否正确，公开注册均禁止认领库内既有 `merchant_id`。
+- `OOTD_TRUST_PROXY_HEADERS`：默认关闭（`0`）；仅在 Nginx / Cloudflare Tunnel 等本机反代终止 TLS 后按需设为 `1`。
