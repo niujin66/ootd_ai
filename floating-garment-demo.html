@@ -1,0 +1,2732 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>衣序 · 2D → 3D 透明悬浮成衣交互演示 | OOTD Atelier</title>
+  <meta
+    name="description"
+    content="衣序 OOTD Atelier 独立交互演示：2D 成衣卡片无缝破屏转化为 3D .glb 立体成衣、侧身自然转向正面、零遮挡透明点击穿透悬浮与原路飞回。"
+  />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    /* ========================================================================
+       HOST SOFTWARE UI — Clean Editorial Light-Mode Workspace
+       Intentionally crisp, bright, detailed & sharp so ZERO background scrim
+       or occlusion can be verified pixel-for-pixel behind the floating 3D mesh.
+       ======================================================================== */
+    :root {
+      --bg-page: #F6F5F1;
+      --bg-card: #FFFFFF;
+      --bg-slot: #EFECE5;
+      --ink-primary: #141923;
+      --ink-secondary: #535D6B;
+      --ink-muted: #7C8594;
+      --hairline: rgba(20, 25, 35, 0.10);
+      --hairline-strong: rgba(20, 25, 35, 0.18);
+      --accent: #245B7A;
+      --accent-warm: #C77424;
+      --glass-border: rgba(255, 255, 255, 0.85);
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background-color: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      /* Subtle architectural studio dot paper so background crispness is unmistakably clear */
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(20, 25, 35, 0.045) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Top Host Header — 60% Frosted Quartz Stadium Capsule (zero interior dispersion, lit-edge-only translucent dispersion) */
+    .host-header {
+      position: sticky;
+      top: 12px;
+      z-index: 40;
+      width: min(1240px, calc(100% - 32px));
+      margin: 12px auto 0;
+      padding: 10px 22px;
+      min-height: 56px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      overflow: hidden;
+      isolation: isolate;
+      background: rgba(255, 255, 255, 0.60);
+      backdrop-filter: blur(12px) saturate(128%) brightness(1.02);
+      -webkit-backdrop-filter: blur(12px) saturate(128%) brightness(1.02);
+      border: 1px solid rgba(255, 255, 255, 0.84);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.88),
+        0 10px 26px rgba(20, 25, 35, 0.08);
+    }
+
+    .host-header::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: -1;
+      background-image:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(255, 255, 255, 0.16) 100%),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23m)' opacity='0.035'/%3E%3C/svg%3E");
+    }
+
+    .host-header::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      padding: 1.25px;
+      background:
+        radial-gradient(150px 44px at 5% 18%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 186, 144, 0.30) 40%, rgba(114, 210, 255, 0.26) 62%, transparent 86%),
+        radial-gradient(150px 44px at 95% 84%, rgba(255, 255, 255, 0.78) 0%, rgba(118, 206, 255, 0.26) 42%, rgba(255, 182, 146, 0.18) 64%, transparent 88%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0.34) 100%);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--ink-primary);
+      box-shadow: 0 0 0 3px rgba(20, 25, 35, 0.08);
+    }
+
+    .brand-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding-left: 10px;
+      border-left: 1px solid var(--hairline-strong);
+    }
+
+    .header-telemetry {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .telemetry-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--ink-secondary);
+      padding: 5px 12px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.58);
+      border: 1px solid var(--hairline);
+      white-space: nowrap;
+    }
+
+    .telemetry-chip strong {
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+
+    .telemetry-led {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #9BA5B4;
+      transition: background-color 0.2s ease;
+    }
+
+    .telemetry-led[data-live="floating"] {
+      background: #1C8E5A;
+    }
+
+    .telemetry-led[data-live="transition"] {
+      background: var(--accent-warm);
+    }
+
+    .telemetry-led[data-live="mesh-hit"] {
+      background: var(--accent);
+    }
+
+    .glass-oval-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 18px;
+      border-radius: 9999px;
+      overflow: hidden;
+      isolation: isolate;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      background: rgba(255, 255, 255, 0.60);
+      backdrop-filter: blur(12px) saturate(128%) brightness(1.02);
+      -webkit-backdrop-filter: blur(12px) saturate(128%) brightness(1.02);
+      border: 1px solid rgba(255, 255, 255, 0.84);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.88),
+        0 4px 12px rgba(20, 25, 35, 0.08);
+      transition: transform 0.28s var(--ease-out-expo), border-color 0.2s ease, color 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .glass-oval-btn::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      padding: 1.25px;
+      background:
+        radial-gradient(58px 30px at 12% 16%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 186, 144, 0.34) 40%, rgba(116, 212, 255, 0.28) 62%, transparent 86%),
+        radial-gradient(52px 26px at 88% 86%, rgba(255, 255, 255, 0.76) 0%, rgba(118, 208, 255, 0.28) 42%, transparent 86%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.10) 50%, rgba(255, 255, 255, 0.32) 100%);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+    }
+
+    .glass-oval-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .glass-oval-btn:hover {
+        transform: scaleX(1.02) scaleY(1.015);
+      }
+      .glass-oval-btn:active {
+        transform: scaleX(1.04) scaleY(0.94);
+      }
+    }
+
+    /* Main Workspace Shell */
+    .workspace {
+      width: min(1240px, calc(100% - 32px));
+      margin: 24px auto 72px;
+      display: grid;
+      gap: 24px;
+    }
+
+    /* Editorial Top Banner + Spec Matrix (intentionally sits right behind center floating area
+       so the viewer can clearly verify ZERO blur/scrim/occlusion!) */
+    .editorial-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .editorial-card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 24px 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0;
+    }
+
+    .hero-title {
+      margin: 6px 0 0;
+      font-size: clamp(24px, 2.8vw, 34px);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+
+    .hero-copy {
+      margin: 10px 0 0;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--ink-secondary);
+      max-width: 58ch;
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      padding-top: 16px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .spec-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .spec-k {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+
+    .spec-v {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .meta-table caption {
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .meta-table th,
+    .meta-table td {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--hairline);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .meta-table tr:last-child th,
+    .meta-table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .meta-table th {
+      width: 38%;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .meta-table td {
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    /* Garment Tabs Section */
+    .catalog-section {
+      display: grid;
+      gap: 14px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .section-hint {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      border-radius: 5px;
+      background: #FFFFFF;
+      border: 1px solid var(--hairline-strong);
+      color: var(--ink-primary);
+    }
+
+    .garment-tabs-grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .garment-tab-item {
+      display: flex;
+    }
+
+    .garment-tab {
+      position: relative;
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 14px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition:
+        border-color 0.24s ease,
+        background-color 0.24s ease,
+        box-shadow 0.24s ease,
+        transform 0.28s var(--ease-out-expo);
+    }
+
+    .garment-tab:hover {
+      border-color: rgba(36, 91, 122, 0.42);
+      box-shadow: 0 10px 26px rgba(20, 25, 35, 0.06);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .garment-tab:hover {
+        transform: translateY(-2px);
+      }
+      .garment-tab:active {
+        transform: translateY(0);
+      }
+    }
+
+    .garment-thumb-well {
+      position: relative;
+      aspect-ratio: 4 / 5;
+      width: 100%;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #F6F4EF 0%, #ECE9E1 100%);
+      border: 1px solid rgba(20, 25, 35, 0.05);
+      display: grid;
+      place-items: center;
+      padding: 12px;
+      overflow: hidden;
+      transition: background-color 0.28s ease, border-color 0.28s ease;
+    }
+
+    .garment-thumb-img {
+      width: 88%;
+      height: 88%;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 14px rgba(20, 25, 35, 0.12));
+      transition: opacity 0.22s ease, transform 0.34s var(--ease-out-expo);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .garment-tab:hover .garment-thumb-img {
+      transform: scale(1.03);
+    }
+
+    /* Popped-out origin slot state: physically reads like the garment left the card */
+    .garment-tab.is-popped-out {
+      border-color: var(--accent);
+      background: #FCFBF8;
+      box-shadow: inset 0 0 0 1px rgba(36, 91, 122, 0.22);
+    }
+
+    .garment-tab.is-popped-out .garment-thumb-well {
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(36, 91, 122, 0.025) 0 10px,
+        rgba(36, 91, 122, 0.055) 10px 20px
+      );
+      border: 1.5px dashed rgba(36, 91, 122, 0.34);
+    }
+
+    .garment-tab.is-popped-out .garment-thumb-img {
+      opacity: 0.12;
+      filter: grayscale(0.45);
+      transform: scale(0.95);
+    }
+
+    .slot-pill {
+      position: absolute;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(36, 91, 122, 0.26);
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    .garment-tab.is-popped-out .slot-pill {
+      opacity: 1;
+    }
+
+    .garment-meta {
+      display: grid;
+      gap: 4px;
+    }
+
+    .garment-sku-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      letter-spacing: 0.06em;
+    }
+
+    .swatch-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid rgba(20, 25, 35, 0.20);
+      flex-shrink: 0;
+    }
+
+    .garment-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      line-height: 1.3;
+    }
+
+    .garment-sub {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      line-height: 1.4;
+    }
+
+    /* Lower Editorial Content Grid — provides crisp readable content directly below the tabs
+       to further prove zero backdrop dimming & effortless scroll/click-through */
+    .workbench-footer-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .note-card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 18px 20px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .note-card h3 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .note-card p {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--ink-secondary);
+    }
+
+    .note-card code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg-slot);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--ink-primary);
+    }
+
+    /* ========================================================================
+       ZERO-OCCLUSION FULLSCREEN 3D OVERLAY & 2D CROSS-MORPH GHOST
+       STRICT RULE: NO backdrop, NO scrim, NO blur, NO modal container.
+       ======================================================================== */
+    #floating-garment-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 9999;
+      pointer-events: none;
+      background: transparent;
+      display: block;
+      touch-action: none;
+    }
+
+    .garment-morph-ghost {
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 9998;
+      pointer-events: none;
+      transform-origin: center center;
+      will-change: transform, opacity;
+      object-fit: contain;
+      filter: drop-shadow(0 10px 18px rgba(20, 25, 35, 0.14));
+    }
+
+    /* Responsive layout */
+    @media (max-width: 1080px) {
+      .editorial-grid {
+        grid-template-columns: 1fr;
+      }
+      .garment-tabs-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .workbench-footer-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .host-header {
+        padding: 10px 16px;
+        border-radius: 9999px;
+      }
+      .brand-sub {
+        display: none;
+      }
+      .garment-tabs-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .spec-strip {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      .host-header,
+      .glass-oval-btn {
+        background: #FFFFFF;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="host-header">
+    <div class="brand-lockup">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-name">OOTD ATELIER</span>
+      <span class="brand-sub">2D → 3D 破屏悬浮试衣组件预演</span>
+    </div>
+    <div class="header-telemetry">
+      <span class="telemetry-chip" aria-label="状态机状态">
+        <span class="telemetry-led" id="stateLed" data-live="idle" aria-hidden="true"></span>
+        <span>STATE: <strong id="stateLabel">IDLE</strong></span>
+      </span>
+      <span class="telemetry-chip" aria-label="穿透命中状态">
+        <span class="telemetry-led" id="hitLed" data-live="idle" aria-hidden="true"></span>
+        <span>POINTER: <strong id="hitLabel">CLICK-THROUGH</strong></span>
+      </span>
+      <button type="button" class="glass-oval-btn" id="pauseMotionBtn">
+        暂停悬浮呼吸
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="editorial-grid" aria-label="交互说明与渲染参数">
+      <article class="editorial-card">
+        <div>
+          <p class="eyebrow">ZERO-OCCLUSION TRANSPARENT 3D OVERLAY · PORTABLE MODULE</p>
+          <h1 class="hero-title">2D 成衣卡片破屏弹出 3D 立体模型</h1>
+          <p class="hero-copy">
+            点击下方任意 2D 成衣卡片，对应衣物会从卡片像素坐标原位弹出，先以微侧三四分角度优雅转正并缓速放大至画幅中心自然漂浮。
+            整个全屏 WebGL 覆层完全透明、无暗角、无弹窗边框——悬浮衣物轮廓之外的宿主文字、表格与其余卡片始终保持 100% 锐利且可直接穿透点击切换。
+          </p>
+        </div>
+        <div class="spec-strip">
+          <div class="spec-cell">
+            <span class="spec-k">破屏与转正节奏</span>
+            <span class="spec-v">1080ms 弧线弹出 · 侧身 62° → 0° 转正</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-k">穿透与交互物理</span>
+            <span class="spec-v">Raycaster 仅衣身接管拖拽 · 空白区直通</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-k">资产接入方式</span>
+            <span class="spec-v">顶部 CATALOG 填 glbUrl 即可无痛换装</span>
+          </div>
+        </div>
+      </article>
+
+      <aside class="editorial-card" aria-label="当前选中成衣工艺档案">
+        <table class="meta-table">
+          <caption>ACTIVE GARMENT SPECIFICATION · 背景锐度对照表</caption>
+          <tbody>
+            <tr>
+              <th scope="row">当前检视单品</th>
+              <td id="specTitle">未弹出（点击下方衣卡开始）</td>
+            </tr>
+            <tr>
+              <th scope="row">面料与肌理</th>
+              <td id="specFabric">PBR 织物凹凸 + RoomEnvironment IBL</td>
+            </tr>
+            <tr>
+              <th scope="row">三维来源</th>
+              <td id="specSource">GLTFLoader 预加载 / 程序化高精雕塑网格</td>
+            </tr>
+            <tr>
+              <th scope="row">退出与切换</th>
+              <td>再点原卡 / 点击空白处 / 按 <span class="kbd">Esc</span> / 直接点他卡</td>
+            </tr>
+          </tbody>
+        </table>
+      </aside>
+    </section>
+
+    <section class="catalog-section" aria-labelledby="catalogHeading">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title" id="catalogHeading">秋季档案衣架 · 2D 缩略卡片（点击弹出 3D）</h2>
+          <p class="section-hint">
+            弹出后可直接拖动 3D 成衣检视版型，松手自动缓回正面；也可以不关闭、直接点另一张卡片触发同步归位与弹出。
+          </p>
+        </div>
+      </div>
+
+      <ul class="garment-tabs-grid" id="garmentTabsGrid" role="list"></ul>
+    </section>
+
+    <section class="workbench-footer-grid" aria-label="集成接口说明">
+      <article class="note-card">
+        <h3>1. 独立类封装，即插即用</h3>
+        <p>
+          所有投影换算、2D→3D 渐变桥接、Raycaster 点击穿透与状态机均封装在 <code>FloatingGarmentStage</code> 中，仅暴露
+          <code>openFromElement(el, item)</code>、<code>switchTo(el, item)</code>、<code>close()</code> 与 <code>dispose()</code>。
+        </p>
+      </article>
+      <article class="note-card">
+        <h3>2. 真实 .glb 资产零改动替换</h3>
+        <p>
+          只需在顶部 <code>CATALOG</code> 数组的任意条目填入 <code>glbUrl</code>（例如 <code>"/demo-assets/garment-01.glb"</code>）和透明 PNG
+          <code>image2d</code>，组件会自动预加载、归一化身高中心并保留全部破屏转正与飞回动效。
+        </p>
+      </article>
+      <article class="note-card">
+        <h3>3. 实时防打断与无障碍兼容</h3>
+        <p>
+          快速连点卡片、窗口缩放或页面滚动都会读取实时 <code>getBoundingClientRect()</code> 与当前插值姿态，杜绝跳帧卡死；自动适配
+          <code>prefers-reduced-motion</code> 并提供顶部手动暂停悬浮按钮。
+        </p>
+      </article>
+    </section>
+  </main>
+
+  <div id="liveAnnouncer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Zero-Occlusion Fullscreen Transparent Three.js Overlay -->
+  <canvas id="floating-garment-canvas" aria-hidden="true"></canvas>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    /* ==========================================================================
+       1. CENTRALIZED GARMENT CATALOG (DROP-IN PRODUCTION CONFIG)
+       Replace `image2d` with any transparent PNG URL and `glbUrl` with any real
+       `.glb` URL (e.g. '/demo-assets/garment-01.glb') without changing animation code.
+       When `image2d` or `glbUrl` is null, studio-matched procedural 2D artwork and
+       bespoke sculpted PBR 3D garment meshes are synthesized automatically.
+       ========================================================================== */
+    const CATALOG = [
+      {
+        id: 'field-jacket',
+        sku: 'OA-2601',
+        name: '深灰防风立领夹克',
+        enName: 'Structured Field Jacket',
+        subtitle: '哑光防撕裂尼龙 · 双胸袋',
+        fabric: '280g 高密哑光 Ripstop 防风织物',
+        silhouette: 'jacket',
+        fabricType: 'ripstop',
+        color: '#3A434F',
+        accentColor: '#252C36',
+        trimColor: '#A9B2BD',
+        swatchHex: '#3A434F',
+        image2d: null, // Drop-in transparent 2D PNG URL when ready
+        glbUrl: null,  // Drop-in real .glb URL when ready
+      },
+      {
+        id: 'atelier-hoodie',
+        sku: 'OA-2602',
+        name: '藏青重磅连帽卫衣',
+        enName: 'Heavyweight Terry Hoodie',
+        subtitle: '480g 精梳毛圈 · 立体廓形帽',
+        fabric: '480g 双股精梳法式毛圈棉',
+        silhouette: 'hoodie',
+        fabricType: 'terry',
+        color: '#23314A',
+        accentColor: '#192338',
+        trimColor: '#D6DCE5',
+        swatchHex: '#23314A',
+        image2d: null,
+        glbUrl: null,
+      },
+      {
+        id: 'quilted-vest',
+        sku: 'OA-2603',
+        name: '燕麦色绗缝立领马甲',
+        enName: 'Sculpted Quilted Vest',
+        subtitle: '横向立体充绒格 · 漏斗高领',
+        fabric: '轻质哑光微皱锦纶 · 立体绗缝格',
+        silhouette: 'vest',
+        fabricType: 'quilted',
+        color: '#C7BCAC',
+        accentColor: '#A69A89',
+        trimColor: '#4E473F',
+        swatchHex: '#C7BCAC',
+        image2d: null,
+        glbUrl: null,
+      },
+      {
+        id: 'oxford-overshirt',
+        sku: 'OA-2604',
+        name: '雾霾蓝牛津纺衬衫',
+        enName: 'Tailored Oxford Overshirt',
+        subtitle: '建筑感尖领 · 天然贝母扣',
+        fabric: '210g 珠地编织长绒棉牛津纺',
+        silhouette: 'overshirt',
+        fabricType: 'oxford',
+        color: '#7A97AE',
+        accentColor: '#5D7991',
+        trimColor: '#F3EFE8',
+        swatchHex: '#7A97AE',
+        image2d: null,
+        glbUrl: null,
+      },
+      {
+        id: 'pleated-coat',
+        sku: 'OA-2605',
+        name: '焦糖深棕长款羊毛大衣',
+        enName: 'Pleated Long Wool Coat',
+        subtitle: '双排牛角扣 · 垂坠纵向暗褶',
+        fabric: '620g 美利奴双面精纺羊绒呢',
+        silhouette: 'coat',
+        fabricType: 'wool',
+        color: '#5B3E31',
+        accentColor: '#3E2920',
+        trimColor: '#251914',
+        swatchHex: '#5B3E31',
+        image2d: null,
+        glbUrl: null,
+      },
+    ];
+
+    /* ==========================================================================
+       2. STUDIO-ALIGNED 2D GARMENT SVG DATA-URI GENERATOR
+       Matches each 3D sculpted garment's silhouette, collar, lapel, pockets,
+       and colorway so the first 200ms 2D → 3D cross-morph aligns cleanly.
+       ========================================================================== */
+    function shadeHex(hex, amount) {
+      const c = new THREE.Color(hex);
+      const hsl = {};
+      c.getHSL(hsl);
+      hsl.l = THREE.MathUtils.clamp(hsl.l + amount, 0.04, 0.96);
+      c.setHSL(hsl.h, hsl.s, hsl.l);
+      return '#' + c.getHexString();
+    }
+
+    function createStudioGarment2DDataUri(item) {
+      const base = item.color;
+      const hi = shadeHex(base, 0.10);
+      const mid = base;
+      const lo = shadeHex(base, -0.11);
+      const deep = shadeHex(base, -0.20);
+      const trim = item.trimColor;
+      const uid = item.id.replace(/[^a-z0-9]/gi, '');
+
+      let bodyMarkup = '';
+
+      if (item.silhouette === 'jacket') {
+        bodyMarkup = `
+          <!-- Sleeves -->
+          <path d="M126 112 C94 118 76 144 64 218 L52 330 C52 338 66 344 92 342 L114 238 L128 190 Z" fill="url(#slvL-${uid})" stroke="${deep}" stroke-opacity="0.35" stroke-width="1.5"/>
+          <path d="M274 112 C306 118 324 144 336 218 L348 330 C348 338 334 344 308 342 L286 238 L272 190 Z" fill="url(#slvR-${uid})" stroke="${deep}" stroke-opacity="0.35" stroke-width="1.5"/>
+          <!-- Cuffs -->
+          <path d="M53 324 Q72 331 94 328 L92 342 Q72 346 52 338 Z" fill="${lo}"/>
+          <path d="M347 324 Q328 331 306 328 L308 342 Q328 346 348 338 Z" fill="${lo}"/>
+          <!-- Main Torso -->
+          <path d="M150 94 L118 112 L110 212 L116 376 C148 386 252 386 284 376 L290 212 L282 112 L250 94 Z" fill="url(#body-${uid})" stroke="${deep}" stroke-opacity="0.4" stroke-width="1.6"/>
+          <!-- Inner Stand Collar -->
+          <path d="M156 76 C174 68 226 68 244 76 L252 104 C226 114 174 114 148 104 Z" fill="${deep}"/>
+          <!-- Outer Stand Collar -->
+          <path d="M150 72 C176 64 224 64 250 72 L256 104 C228 113 172 113 144 104 Z" fill="url(#collar-${uid})" stroke="${deep}" stroke-opacity="0.45" stroke-width="1.5"/>
+          <!-- Center Zip Track & Placket -->
+          <line x1="200" y1="106" x2="200" y2="380" stroke="${deep}" stroke-width="4" stroke-opacity="0.55"/>
+          <line x1="200" y1="106" x2="200" y2="380" stroke="${trim}" stroke-width="1.6" stroke-dasharray="3 2.5" stroke-opacity="0.85"/>
+          <rect x="195.5" y="114" width="9" height="15" rx="2.5" fill="${trim}"/>
+          <!-- Yoke Seam -->
+          <path d="M116 146 Q200 158 284 146" fill="none" stroke="${hi}" stroke-opacity="0.28" stroke-width="1.4"/>
+          <!-- Twin Chest Flap Pockets -->
+          <rect x="131" y="172" width="48" height="58" rx="4" fill="${lo}" fill-opacity="0.65" stroke="${deep}" stroke-opacity="0.45"/>
+          <path d="M129 172 H181 V190 L155 197 L129 190 Z" fill="${mid}" stroke="${deep}" stroke-opacity="0.45"/>
+          <circle cx="155" cy="186" r="2.6" fill="${trim}"/>
+          <rect x="221" y="172" width="48" height="58" rx="4" fill="${lo}" fill-opacity="0.65" stroke="${deep}" stroke-opacity="0.45"/>
+          <path d="M219 172 H271 V190 L245 197 L219 190 Z" fill="${mid}" stroke="${deep}" stroke-opacity="0.45"/>
+          <circle cx="245" cy="186" r="2.6" fill="${trim}"/>
+          <!-- Subtle vertical fabric drape shading -->
+          <path d="M142 250 C138 300 140 345 144 374" fill="none" stroke="${hi}" stroke-opacity="0.16" stroke-width="9" stroke-linecap="round"/>
+          <path d="M258 250 C262 300 260 345 256 374" fill="none" stroke="${deep}" stroke-opacity="0.20" stroke-width="10" stroke-linecap="round"/>
+        `;
+      } else if (item.silhouette === 'hoodie') {
+        bodyMarkup = `
+          <!-- Draped Hood behind neck -->
+          <path d="M138 112 C126 62 156 32 200 32 C244 32 274 62 262 112 C240 126 160 126 138 112 Z" fill="url(#collar-${uid})" stroke="${deep}" stroke-opacity="0.42" stroke-width="1.6"/>
+          <path d="M158 106 C158 66 176 52 200 52 C224 52 242 66 242 106 C224 118 176 118 158 106 Z" fill="${deep}" fill-opacity="0.88"/>
+          <!-- Sleeves -->
+          <path d="M124 116 C88 124 72 158 58 232 L46 336 C48 346 66 350 92 344 L116 242 L130 198 Z" fill="url(#slvL-${uid})" stroke="${deep}" stroke-opacity="0.35" stroke-width="1.5"/>
+          <path d="M276 116 C312 124 328 158 342 232 L354 336 C352 346 334 350 308 344 L284 242 L270 198 Z" fill="url(#slvR-${uid})" stroke="${deep}" stroke-opacity="0.35" stroke-width="1.5"/>
+          <!-- Ribbed Cuffs -->
+          <path d="M47 322 Q68 330 95 326 L92 345 Q68 350 46 338 Z" fill="${lo}" stroke="${deep}" stroke-opacity="0.3"/>
+          <path d="M353 322 Q332 330 305 326 L308 345 Q332 350 354 338 Z" fill="${lo}" stroke="${deep}" stroke-opacity="0.3"/>
+          <!-- Heavyweight Torso -->
+          <path d="M144 106 L114 118 L106 230 L114 366 C144 378 256 378 286 366 L294 230 L286 118 L256 106 C230 124 170 124 144 106 Z" fill="url(#body-${uid})" stroke="${deep}" stroke-opacity="0.38" stroke-width="1.6"/>
+          <!-- Ribbed Hem -->
+          <path d="M114 352 C148 362 252 362 286 352 L284 376 C252 386 148 386 116 376 Z" fill="${lo}" stroke="${deep}" stroke-opacity="0.35"/>
+          <!-- Drawcords -->
+          <circle cx="182" cy="126" r="3" fill="${trim}"/>
+          <circle cx="218" cy="126" r="3" fill="${trim}"/>
+          <path d="M182 128 C179 162 177 192 180 218" fill="none" stroke="${trim}" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M218 128 C221 162 223 192 220 218" fill="none" stroke="${trim}" stroke-width="2.4" stroke-linecap="round"/>
+          <!-- Kangaroo Pocket -->
+          <path d="M150 264 H250 L264 338 C236 346 164 346 136 338 Z" fill="${lo}" fill-opacity="0.58" stroke="${deep}" stroke-opacity="0.42" stroke-width="1.4"/>
+          <path d="M150 264 L136 322" fill="none" stroke="${deep}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <path d="M250 264 L264 322" fill="none" stroke="${deep}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <!-- Soft Terry Folds -->
+          <path d="M136 165 C132 215 134 260 132 308" fill="none" stroke="${hi}" stroke-opacity="0.16" stroke-width="12" stroke-linecap="round"/>
+          <path d="M262 168 C266 218 264 265 266 310" fill="none" stroke="${deep}" stroke-opacity="0.20" stroke-width="12" stroke-linecap="round"/>
+        `;
+      } else if (item.silhouette === 'vest') {
+        bodyMarkup = `
+          <!-- Sleeveless Sculpted Quilted Vest -->
+          <path d="M152 88 L112 108 C124 148 124 188 112 218 L116 374 C150 386 250 386 284 374 L288 218 C276 188 276 148 288 108 L248 88 Z" fill="url(#body-${uid})" stroke="${deep}" stroke-opacity="0.42" stroke-width="1.6"/>
+          <!-- Funnel Stand Collar -->
+          <path d="M152 62 C176 54 224 54 248 62 L256 102 C226 112 174 112 144 102 Z" fill="url(#collar-${uid})" stroke="${deep}" stroke-opacity="0.42" stroke-width="1.6"/>
+          <path d="M160 68 C178 62 222 62 240 68 L236 96 C218 102 182 102 164 96 Z" fill="${deep}" fill-opacity="0.38"/>
+          <!-- Armhole Piping -->
+          <path d="M113 108 C126 148 126 188 112 218" fill="none" stroke="${trim}" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+          <path d="M287 108 C274 148 274 188 288 218" fill="none" stroke="${trim}" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+          <!-- Horizontal Quilted Baffle Channels -->
+          <path d="M120 156 Q200 165 280 156" fill="none" stroke="${deep}" stroke-opacity="0.32" stroke-width="2.2"/>
+          <path d="M120 160 Q200 169 280 160" fill="none" stroke="${hi}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <path d="M114 212 Q200 222 286 212" fill="none" stroke="${deep}" stroke-opacity="0.32" stroke-width="2.2"/>
+          <path d="M114 216 Q200 226 286 216" fill="none" stroke="${hi}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <path d="M115 268 Q200 278 285 268" fill="none" stroke="${deep}" stroke-opacity="0.32" stroke-width="2.2"/>
+          <path d="M115 272 Q200 282 285 272" fill="none" stroke="${hi}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <path d="M116 324 Q200 334 284 324" fill="none" stroke="${deep}" stroke-opacity="0.32" stroke-width="2.2"/>
+          <path d="M116 328 Q200 338 284 328" fill="none" stroke="${hi}" stroke-opacity="0.55" stroke-width="2.2"/>
+          <!-- Center Snap Placket -->
+          <rect x="191" y="102" width="18" height="278" fill="${mid}" stroke="${deep}" stroke-opacity="0.32"/>
+          <circle cx="200" cy="126" r="3.1" fill="${trim}"/>
+          <circle cx="200" cy="184" r="3.1" fill="${trim}"/>
+          <circle cx="200" cy="242" r="3.1" fill="${trim}"/>
+          <circle cx="200" cy="300" r="3.1" fill="${trim}"/>
+          <circle cx="200" cy="356" r="3.1" fill="${trim}"/>
+          <!-- Welted Side Pockets -->
+          <path d="M132 292 L152 342" stroke="${deep}" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+          <path d="M268 292 L248 342" stroke="${deep}" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+        `;
+      } else if (item.silhouette === 'overshirt') {
+        bodyMarkup = `
+          <!-- Tailored Sleeves -->
+          <path d="M130 108 C98 115 80 144 68 220 L54 334 C58 342 74 346 92 340 L118 232 L132 184 Z" fill="url(#slvL-${uid})" stroke="${deep}" stroke-opacity="0.32" stroke-width="1.4"/>
+          <path d="M270 108 C302 115 320 144 332 220 L346 334 C342 342 326 346 308 340 L282 232 L268 184 Z" fill="url(#slvR-${uid})" stroke="${deep}" stroke-opacity="0.32" stroke-width="1.4"/>
+          <!-- Barrel Cuffs -->
+          <path d="M56 320 Q74 328 95 324 L92 342 Q72 346 54 336 Z" fill="${hi}" fill-opacity="0.65" stroke="${deep}" stroke-opacity="0.32"/>
+          <path d="M344 320 Q326 328 305 324 L308 342 Q328 346 346 336 Z" fill="${hi}" fill-opacity="0.65" stroke="${deep}" stroke-opacity="0.32"/>
+          <!-- Overshirt Body with Curved Shirttail Hem -->
+          <path d="M152 88 L122 108 L116 218 L118 370 C148 394 252 394 282 370 L284 218 L278 108 L248 88 Z" fill="url(#body-${uid})" stroke="${deep}" stroke-opacity="0.34" stroke-width="1.5"/>
+          <!-- Inner Collar Stand -->
+          <path d="M162 76 C180 68 220 68 238 76 L242 98 C220 108 180 108 158 98 Z" fill="${lo}"/>
+          <!-- Folded Spread Collar Wings -->
+          <path d="M156 80 L198 112 L166 130 L144 98 Z" fill="${hi}" stroke="${deep}" stroke-opacity="0.38" stroke-width="1.3"/>
+          <path d="M244 80 L202 112 L234 130 L256 98 Z" fill="${hi}" stroke="${deep}" stroke-opacity="0.38" stroke-width="1.3"/>
+          <!-- Button Placket -->
+          <rect x="193" y="108" width="14" height="278" fill="${hi}" fill-opacity="0.28" stroke="${deep}" stroke-opacity="0.25"/>
+          <circle cx="200" cy="126" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <circle cx="200" cy="168" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <circle cx="200" cy="210" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <circle cx="200" cy="252" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <circle cx="200" cy="294" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <circle cx="200" cy="336" r="3.2" fill="${trim}" stroke="${deep}" stroke-opacity="0.35"/>
+          <!-- Left Chest Patch Pocket -->
+          <path d="M224 166 H266 V210 L245 220 L224 210 Z" fill="${lo}" fill-opacity="0.36" stroke="${deep}" stroke-opacity="0.35"/>
+        `;
+      } else {
+        // Long Pleated Wool Coat
+        bodyMarkup = `
+          <!-- Tailored Coat Sleeves -->
+          <path d="M132 86 C100 94 84 128 72 204 L60 318 C64 326 80 330 98 324 L120 212 L134 168 Z" fill="url(#slvL-${uid})" stroke="${deep}" stroke-opacity="0.4" stroke-width="1.5"/>
+          <path d="M268 86 C300 94 316 128 328 204 L340 318 C336 326 320 330 302 324 L280 212 L266 168 Z" fill="url(#slvR-${uid})" stroke="${deep}" stroke-opacity="0.4" stroke-width="1.5"/>
+          <!-- Long Skirted Coat Torso -->
+          <path d="M154 70 L124 88 L118 208 L104 426 C144 438 256 438 296 426 L282 208 L276 88 L246 70 Z" fill="url(#body-${uid})" stroke="${deep}" stroke-opacity="0.45" stroke-width="1.6"/>
+          <!-- Vertical Skirt Knife Pleats -->
+          <path d="M142 260 L132 426" stroke="${deep}" stroke-opacity="0.32" stroke-width="6"/>
+          <path d="M174 260 L170 430" stroke="${hi}" stroke-opacity="0.18" stroke-width="5"/>
+          <path d="M226 260 L230 430" stroke="${deep}" stroke-opacity="0.28" stroke-width="6"/>
+          <path d="M258 260 L268 426" stroke="${deep}" stroke-opacity="0.34" stroke-width="6"/>
+          <!-- Inner Collar Neck Shadow -->
+          <path d="M164 64 C180 58 220 58 236 64 L200 174 Z" fill="${deep}" fill-opacity="0.82"/>
+          <!-- Structured Wide Notched Lapels -->
+          <path d="M162 66 L142 114 L156 124 L144 138 L196 198 L198 172 Z" fill="${hi}" fill-opacity="0.86" stroke="${deep}" stroke-opacity="0.45" stroke-width="1.4"/>
+          <path d="M238 66 L258 114 L244 124 L256 138 L204 198 L202 172 Z" fill="${hi}" fill-opacity="0.72" stroke="${deep}" stroke-opacity="0.45" stroke-width="1.4"/>
+          <!-- Double-Breasted Overlap Line & Horn Buttons -->
+          <line x1="210" y1="196" x2="210" y2="432" stroke="${deep}" stroke-opacity="0.52" stroke-width="1.8"/>
+          <circle cx="178" cy="212" r="4.2" fill="${trim}"/>
+          <circle cx="222" cy="212" r="4.2" fill="${trim}"/>
+          <circle cx="178" cy="252" r="4.2" fill="${trim}"/>
+          <circle cx="222" cy="252" r="4.2" fill="${trim}"/>
+          <circle cx="178" cy="292" r="4.2" fill="${trim}"/>
+          <circle cx="222" cy="292" r="4.2" fill="${trim}"/>
+          <!-- Tailored Waist Belt -->
+          <rect x="116" y="232" width="168" height="16" rx="3" fill="${lo}" stroke="${deep}" stroke-opacity="0.55" stroke-width="1.4"/>
+          <rect x="190" y="229" width="20" height="22" rx="3" fill="none" stroke="${trim}" stroke-width="2.4"/>
+        `;
+      }
+
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 470">
+          <defs>
+            <linearGradient id="body-${uid}" x1="0.12" y1="0" x2="0.88" y2="1">
+              <stop offset="0%" stop-color="${hi}"/>
+              <stop offset="44%" stop-color="${mid}"/>
+              <stop offset="100%" stop-color="${lo}"/>
+            </linearGradient>
+            <linearGradient id="collar-${uid}" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${hi}"/>
+              <stop offset="100%" stop-color="${lo}"/>
+            </linearGradient>
+            <linearGradient id="slvL-${uid}" x1="0" y1="0" x2="1" y2="0.3">
+              <stop offset="0%" stop-color="${hi}"/>
+              <stop offset="58%" stop-color="${mid}"/>
+              <stop offset="100%" stop-color="${lo}"/>
+            </linearGradient>
+            <linearGradient id="slvR-${uid}" x1="0" y1="0" x2="1" y2="0.3">
+              <stop offset="0%" stop-color="${lo}"/>
+              <stop offset="48%" stop-color="${mid}"/>
+              <stop offset="100%" stop-color="${hi}"/>
+            </linearGradient>
+          </defs>
+          ${bodyMarkup}
+        </svg>
+      `.trim();
+
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    // Hydrate default 2D studio illustrations where image2d is null
+    for (const item of CATALOG) {
+      if (!item.image2d) {
+        item.image2d = createStudioGarment2DDataUri(item);
+      }
+    }
+
+    /* ==========================================================================
+       3. PROCEDURAL HIGH-RES PBR FABRIC TEXTURE & SCULPTED 3D GARMENT BUILDER
+       Used automatically whenever item.glbUrl is null or unreachable offline,
+       producing tactile woven/ribbed/quilted/wool 3D garments normalized to
+       canonical height = 1.0 world unit centered at (0, 0, 0).
+       ========================================================================== */
+    function createFabricPBRTextures(baseHex, fabricType) {
+      const size = 256;
+      const albedoCanvas = document.createElement('canvas');
+      const bumpCanvas = document.createElement('canvas');
+      albedoCanvas.width = bumpCanvas.width = size;
+      albedoCanvas.height = bumpCanvas.height = size;
+
+      const aCtx = albedoCanvas.getContext('2d');
+      const bCtx = bumpCanvas.getContext('2d');
+
+      const baseCol = new THREE.Color(baseHex);
+      const r0 = Math.round(baseCol.r * 255);
+      const g0 = Math.round(baseCol.g * 255);
+      const b0 = Math.round(baseCol.b * 255);
+
+      aCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+      aCtx.fillRect(0, 0, size, size);
+
+      bCtx.fillStyle = 'rgb(128,128,128)';
+      bCtx.fillRect(0, 0, size, size);
+
+      // Deterministic PRNG for organic micro-fiber grain
+      let seed = (r0 * 73856093) ^ (g0 * 19349663) ^ (b0 * 83492791);
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      if (fabricType === 'ripstop') {
+        // Fine technical grid weave
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const grid = (x % 16 === 0 || y % 16 === 0) ? 16 : 0;
+            const micro = ((x + y) % 4 === 0 ? 5 : -4) + (rand() - 0.5) * 6;
+            const delta = grid + micro;
+            aCtx.fillStyle = `rgb(${THREE.MathUtils.clamp(r0 + delta * 0.45, 0, 255)},${THREE.MathUtils.clamp(g0 + delta * 0.45, 0, 255)},${THREE.MathUtils.clamp(b0 + delta * 0.45, 0, 255)})`;
+            aCtx.fillRect(x, y, 2, 2);
+            const bv = THREE.MathUtils.clamp(128 + delta * 2.4, 0, 255);
+            bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bCtx.fillRect(x, y, 2, 2);
+          }
+        }
+      } else if (fabricType === 'oxford') {
+        // Crisp basketweave crosshatch
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const checker = (((x >> 1) + (y >> 1)) & 1) ? 10 : -10;
+            const warp = (x % 4 === 0) ? 6 : -3;
+            const delta = checker + warp + (rand() - 0.5) * 4;
+            aCtx.fillStyle = `rgb(${THREE.MathUtils.clamp(r0 + delta * 0.55, 0, 255)},${THREE.MathUtils.clamp(g0 + delta * 0.55, 0, 255)},${THREE.MathUtils.clamp(b0 + delta * 0.55, 0, 255)})`;
+            aCtx.fillRect(x, y, 2, 2);
+            const bv = THREE.MathUtils.clamp(128 + delta * 2.5, 0, 255);
+            bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bCtx.fillRect(x, y, 2, 2);
+          }
+        }
+      } else if (fabricType === 'wool') {
+        // Brushed diagonal melton twill
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const twill = Math.sin((x + y * 1.4) * 0.55) * 9;
+            const heather = (rand() - 0.5) * 18;
+            const delta = twill + heather;
+            aCtx.fillStyle = `rgb(${THREE.MathUtils.clamp(r0 + delta * 0.55, 0, 255)},${THREE.MathUtils.clamp(g0 + delta * 0.55, 0, 255)},${THREE.MathUtils.clamp(b0 + delta * 0.55, 0, 255)})`;
+            aCtx.fillRect(x, y, 2, 2);
+            const bv = THREE.MathUtils.clamp(128 + delta * 2.8, 0, 255);
+            bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bCtx.fillRect(x, y, 2, 2);
+          }
+        }
+      } else if (fabricType === 'quilted') {
+        // Matte crinkled satin-nylon with subtle sheen
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const ripple = Math.sin(x * 0.14 + Math.cos(y * 0.18) * 1.4) * 5 + (rand() - 0.5) * 7;
+            aCtx.fillStyle = `rgb(${THREE.MathUtils.clamp(r0 + ripple * 0.45, 0, 255)},${THREE.MathUtils.clamp(g0 + ripple * 0.45, 0, 255)},${THREE.MathUtils.clamp(b0 + ripple * 0.45, 0, 255)})`;
+            aCtx.fillRect(x, y, 2, 2);
+            const bv = THREE.MathUtils.clamp(128 + ripple * 2.2, 0, 255);
+            bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bCtx.fillRect(x, y, 2, 2);
+          }
+        }
+      } else {
+        // Heavyweight French terry knit
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const rib = Math.sin(x * 1.15) * 7;
+            const fleck = (rand() - 0.5) * 15;
+            const delta = rib + fleck;
+            aCtx.fillStyle = `rgb(${THREE.MathUtils.clamp(r0 + delta * 0.5, 0, 255)},${THREE.MathUtils.clamp(g0 + delta * 0.5, 0, 255)},${THREE.MathUtils.clamp(b0 + delta * 0.5, 0, 255)})`;
+            aCtx.fillRect(x, y, 2, 2);
+            const bv = THREE.MathUtils.clamp(128 + delta * 2.8, 0, 255);
+            bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+            bCtx.fillRect(x, y, 2, 2);
+          }
+        }
+      }
+
+      const albedo = new THREE.CanvasTexture(albedoCanvas);
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      albedo.wrapS = albedo.wrapT = THREE.RepeatWrapping;
+      albedo.repeat.set(3.5, 4.0);
+
+      const bump = new THREE.CanvasTexture(bumpCanvas);
+      bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+      bump.repeat.set(3.5, 4.0);
+
+      return { albedo, bump };
+    }
+
+    function buildLoftedTorsoGeometry(profileFn, radialSegs = 56, heightSegs = 40) {
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      for (let iy = 0; iy <= heightSegs; iy++) {
+        const v = iy / heightSegs; // 0 = hem, 1 = collar shoulder
+        for (let ix = 0; ix <= radialSegs; ix++) {
+          const u = ix / radialSegs;
+          const theta = u * Math.PI * 2; // 0 = +Z front center, PI = -Z back
+          const pt = profileFn(v, theta);
+          positions.push(pt.x, pt.y, pt.z);
+          uvs.push(u, v);
+        }
+      }
+
+      const stride = radialSegs + 1;
+      for (let iy = 0; iy < heightSegs; iy++) {
+        for (let ix = 0; ix < radialSegs; ix++) {
+          const a = iy * stride + ix;
+          const b = a + 1;
+          const c = (iy + 1) * stride + ix;
+          const d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function buildSurfacePatchGeometry(surfaceFn, v0, v1, theta0, theta1, offset = 0.008, thickness = 0.008, segU = 12, segV = 12) {
+      // Builds a closed curved shell strictly conforming to the torso's 3D surface (zero chest clipping!)
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const evalOffsetPt = (v, theta, dist) => {
+        const p = surfaceFn(v, theta);
+        const lenXZ = Math.hypot(p.x, p.z) || 1;
+        return {
+          x: p.x + (p.x / lenXZ) * dist,
+          y: p.y,
+          z: p.z + (p.z / lenXZ) * dist,
+        };
+      };
+
+      const stride = segU + 1;
+      const layerVerts = (segV + 1) * stride;
+
+      // Front face (outer shell at offset + thickness) and inner face (at offset)
+      for (let layer = 0; layer < 2; layer++) {
+        const dist = layer === 0 ? offset + thickness : offset;
+        for (let iv = 0; iv <= segV; iv++) {
+          const tv = iv / segV;
+          const v = THREE.MathUtils.lerp(v0, v1, tv);
+          for (let iu = 0; iu <= segU; iu++) {
+            const tu = iu / segU;
+            const theta = THREE.MathUtils.lerp(theta0, theta1, tu);
+            const pt = evalOffsetPt(v, theta, dist);
+            positions.push(pt.x, pt.y, pt.z);
+            uvs.push(tu, tv);
+          }
+        }
+      }
+
+      // Outer surface triangles
+      for (let iv = 0; iv < segV; iv++) {
+        for (let iu = 0; iu < segU; iu++) {
+          const a = iv * stride + iu;
+          const b = a + 1;
+          const c = (iv + 1) * stride + iu;
+          const d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+
+      // Stitch perimeter walls (bottom, top, left, right) so the pocket/placket has real tailored thickness
+      const addWallQuad = (i0, i1) => {
+        const o0 = i0;
+        const o1 = i1;
+        const n0 = i0 + layerVerts;
+        const n1 = i1 + layerVerts;
+        indices.push(o0, n0, n1, o0, n1, o1);
+      };
+      for (let iu = 0; iu < segU; iu++) {
+        addWallQuad(iu, iu + 1); // bottom edge
+        addWallQuad(segV * stride + iu + 1, segV * stride + iu); // top edge
+      }
+      for (let iv = 0; iv < segV; iv++) {
+        addWallQuad((iv + 1) * stride, iv * stride); // left edge
+        addWallQuad(iv * stride + segU, (iv + 1) * stride + segU); // right edge
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function placeOnTorsoSurface(surfaceFn, v, theta, offset) {
+      const p = surfaceFn(v, theta);
+      const lenXZ = Math.hypot(p.x, p.z) || 1;
+      return {
+        x: p.x + (p.x / lenXZ) * offset,
+        y: p.y,
+        z: p.z + (p.z / lenXZ) * offset,
+        yaw: Math.atan2(p.x, p.z),
+      };
+    }
+
+    function buildSleeveGeometry(side, length, topRadius, wristRadius, droopAngle, fabricRipple = 0.0045) {
+      const radialSegs = 28;
+      const lenSegs = 26;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const dir = side; // -1 left, +1 right
+      const capLen = 0.16;
+
+      for (let i = 0; i <= lenSegs; i++) {
+        const t = i / lenSegs;
+        // Smooth deltoid shoulder curve transitioning cleanly from torso shoulder into hanging sleeve
+        let cx;
+        let cy;
+        let cz;
+        let rCurr;
+        let ax;
+        let ay;
+
+        if (t < capLen) {
+          const uCap = t / capLen; // 0 = tucked inside shoulder, 1 = full deltoid curve
+          const easeAngle = Math.sin(uCap * Math.PI * 0.5);
+          cx = dir * (0.015 + uCap * 0.048);
+          cy = -Math.pow(uCap, 1.8) * 0.055;
+          cz = Math.sin(uCap * Math.PI * 0.5) * 0.006;
+          // Rounded dome closing smoothly at t=0 so no sharp cylinder rim ever peeks above shoulder!
+          rCurr = topRadius * (0.34 + 0.66 * Math.sin(uCap * Math.PI * 0.5));
+          ax = dir * THREE.MathUtils.lerp(0.88, Math.sin(droopAngle), easeAngle);
+          ay = -THREE.MathUtils.lerp(0.47, Math.cos(droopAngle), easeAngle);
+        } else {
+          const s = (t - capLen) / (1 - capLen);
+          cx = dir * (0.063 + Math.sin(droopAngle) * length * s + Math.sin(s * Math.PI) * 0.018);
+          cy = -0.055 - Math.cos(droopAngle) * length * s;
+          cz = 0.006 + Math.sin(s * Math.PI) * 0.020 - s * 0.010;
+          const rBase = THREE.MathUtils.lerp(topRadius, wristRadius, Math.pow(s, 0.72));
+          const crease = Math.sin(s * Math.PI * 5.0) * fabricRipple * Math.sin(s * Math.PI);
+          rCurr = rBase + crease;
+          ax = dir * Math.sin(droopAngle);
+          ay = -Math.cos(droopAngle);
+        }
+
+        const tangent = new THREE.Vector3(ax, ay, 0).normalize();
+        const binormal = new THREE.Vector3(0, 0, 1);
+        const normal = new THREE.Vector3().crossVectors(binormal, tangent).normalize();
+
+        for (let j = 0; j <= radialSegs; j++) {
+          const u = j / radialSegs;
+          const phi = u * Math.PI * 2;
+          const rx = rCurr * 0.94;
+          const rz = rCurr * 1.05;
+          const ox = Math.cos(phi) * rx;
+          const oz = Math.sin(phi) * rz;
+
+          const px = cx + normal.x * ox + binormal.x * oz;
+          const py = cy + normal.y * ox + binormal.y * oz;
+          const pz = cz + normal.z * ox + binormal.z * oz;
+
+          positions.push(px, py, pz);
+          uvs.push(u, t);
+        }
+      }
+
+      const stride = radialSegs + 1;
+      for (let i = 0; i < lenSegs; i++) {
+        for (let j = 0; j < radialSegs; j++) {
+          const a = i * stride + j;
+          const b = a + 1;
+          const c = (i + 1) * stride + j;
+          const d = c + 1;
+          indices.push(a, d, b, a, c, d);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function createSculptedFallbackGarment(item) {
+      const root = new THREE.Group();
+      root.name = `sculpted-${item.id}`;
+
+      const { albedo, bump } = createFabricPBRTextures(item.color, item.fabricType);
+      const isCoat = item.silhouette === 'coat';
+      const isVest = item.silhouette === 'vest';
+      const isHoodie = item.silhouette === 'hoodie';
+      const isOvershirt = item.silhouette === 'overshirt';
+      const isJacket = item.silhouette === 'jacket';
+
+      const mainMat = new THREE.MeshStandardMaterial({
+        map: albedo,
+        bumpMap: bump,
+        bumpScale: isCoat ? 0.0085 : isHoodie ? 0.007 : 0.0045,
+        roughness: isVest ? 0.56 : isJacket ? 0.68 : isOvershirt ? 0.76 : 0.86,
+        metalness: isVest ? 0.08 : 0.03,
+        side: THREE.DoubleSide,
+      });
+
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(item.accentColor),
+        bumpMap: bump,
+        bumpScale: 0.004,
+        roughness: 0.76,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      });
+
+      const liningMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(shadeHex(item.color, -0.24)),
+        roughness: 0.92,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      });
+
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(item.trimColor),
+        roughness: isJacket ? 0.28 : 0.42,
+        metalness: isJacket ? 0.78 : isOvershirt ? 0.15 : 0.25,
+      });
+
+      const torsoH = isCoat ? 0.92 : 0.66;
+      const yBottom = -torsoH * 0.5;
+
+      // Exact torso parametric surface function shared by mesh AND all surface-conforming pockets/plackets
+      const evalTorsoSurface = (v, theta) => {
+        const y = yBottom + v * torsoH;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+
+        let halfW;
+        let halfD;
+        if (isCoat) {
+          const flare = Math.max(0, 0.55 - v) * 0.13;
+          const waistPinch = Math.exp(-Math.pow((v - 0.56) / 0.14, 2)) * 0.025;
+          halfW = 0.215 + flare - waistPinch + Math.sin(v * Math.PI) * 0.028;
+          halfD = 0.105 + Math.sin(v * Math.PI * 0.9) * 0.024 + flare * 0.35;
+        } else if (isHoodie) {
+          const hemCinch = Math.exp(-Math.pow(v / 0.10, 2)) * 0.024;
+          halfW = 0.240 - hemCinch + Math.sin(v * Math.PI) * 0.018;
+          halfD = 0.118 - hemCinch * 0.5 + Math.sin(v * Math.PI) * 0.016;
+        } else if (isVest) {
+          const baffle = Math.sin(v * Math.PI * 5.0);
+          const puff = Math.max(0, Math.abs(baffle)) * 0.018;
+          halfW = 0.222 + puff * 0.65 - Math.pow(Math.max(0, v - 0.85) / 0.15, 2) * 0.075;
+          halfD = 0.112 + puff * 1.15;
+        } else if (isOvershirt) {
+          halfW = 0.214 + Math.sin(v * Math.PI) * 0.012;
+          halfD = 0.098 + Math.sin(v * Math.PI) * 0.018;
+        } else {
+          halfW = 0.226 + Math.sin(v * Math.PI * 0.85) * 0.016;
+          halfD = 0.108 + Math.sin(v * Math.PI * 0.9) * 0.020;
+        }
+
+        let shoulderYDrop = 0;
+        if (v > 0.84) {
+          const st = (v - 0.84) / 0.16;
+          const ease = st * st * (3 - 2 * st);
+          halfW = THREE.MathUtils.lerp(halfW, 0.096, ease);
+          halfD = THREE.MathUtils.lerp(halfD, 0.080, ease);
+          shoulderYDrop = -Math.abs(sinT) * 0.032 * (1 - ease * 0.7);
+        }
+
+        const chestBand = Math.exp(-Math.pow((v - 0.68) / 0.18, 2));
+        const chestBoost = Math.max(0, cosT) * chestBand * 0.020;
+
+        let drape = 0;
+        if (isCoat && v < 0.56) {
+          const pleatEnv = (0.56 - v) / 0.56;
+          drape = Math.sin(theta * 8.0) * 0.012 * pleatEnv + Math.cos(theta * 4.0) * 0.007 * pleatEnv;
+        } else {
+          drape = Math.sin(theta * 5.0 + v * 3.0) * 0.0040 * Math.sin(v * Math.PI);
+        }
+
+        let hemCurve = 0;
+        if (isOvershirt && v < 0.14) {
+          const ht = 1 - v / 0.14;
+          hemCurve = (Math.abs(sinT) * 0.026 - Math.abs(cosT) * 0.012) * ht;
+        }
+
+        const x = sinT * (halfW + drape);
+        const z = cosT * (halfD + chestBoost + drape * 0.75);
+        return { x, y: y + shoulderYDrop + hemCurve, z };
+      };
+
+      // 1. Sculpted Anatomical Torso Shell
+      const torsoGeo = buildLoftedTorsoGeometry(evalTorsoSurface);
+      const torsoMesh = new THREE.Mesh(torsoGeo, mainMat);
+      root.add(torsoMesh);
+
+      // Inner dark neck lining
+      const innerNeck = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.084, 0.092, 0.075, 28, 1, true),
+        liningMat
+      );
+      innerNeck.position.set(0, yBottom + torsoH - 0.018, -0.003);
+      root.add(innerNeck);
+
+      // 2. Seamless Rounded-Cap Articulated Sleeves (for all sleeved silhouettes)
+      if (!isVest) {
+        const sleeveLen = isCoat ? 0.49 : 0.46;
+        const topR = isHoodie ? 0.084 : isCoat ? 0.074 : 0.072;
+        const wristR = isHoodie ? 0.050 : 0.054;
+        const droop = isHoodie ? 0.25 : 0.21;
+        // Tucked neatly inside torso shoulder contour so zero sharp seam appears
+        const shoulderX = isHoodie ? 0.184 : 0.174;
+        const shoulderY = yBottom + torsoH * (isCoat ? 0.815 : 0.795);
+
+        for (const side of [-1, 1]) {
+          const slvGeo = buildSleeveGeometry(side, sleeveLen, topR, wristR, droop);
+          const slvMesh = new THREE.Mesh(slvGeo, mainMat);
+          slvMesh.position.set(side * shoulderX, shoulderY, -0.002);
+          root.add(slvMesh);
+
+          // Structured Cuff Ring aligned with exact sleeve tip
+          const cuffGeo = new THREE.CylinderGeometry(wristR * 1.04, wristR * 0.96, 0.042, 24);
+          const cuff = new THREE.Mesh(cuffGeo, isHoodie ? accentMat : mainMat);
+          const endX = side * (shoulderX + 0.063 + Math.sin(droop) * sleeveLen);
+          const endY = shoulderY - 0.055 - Math.cos(droop) * sleeveLen;
+          cuff.position.set(endX, endY + 0.012, -0.005);
+          cuff.rotation.z = side * droop;
+          root.add(cuff);
+        }
+      } else {
+        for (const side of [-1, 1]) {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.095, 0.011, 12, 28),
+            accentMat
+          );
+          ring.scale.set(0.75, 1.28, 1.0);
+          ring.position.set(side * 0.215, yBottom + torsoH * 0.69, 0.0);
+          ring.rotation.y = Math.PI * 0.5;
+          root.add(ring);
+        }
+      }
+
+      // 3. Surface-Conforming Sculptural Details (ZERO chest clipping!)
+      const neckY = yBottom + torsoH;
+
+      if (isJacket) {
+        // Architectural Stand Collar + rolled top edge ring
+        const collar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.096, 0.104, 0.068, 32, 1, true),
+          mainMat
+        );
+        collar.position.set(0, neckY + 0.025, 0);
+        root.add(collar);
+
+        const collarRim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.096, 0.0045, 10, 32),
+          mainMat
+        );
+        collarRim.rotation.x = Math.PI * 0.5;
+        collarRim.position.set(0, neckY + 0.059, 0);
+        root.add(collarRim);
+
+        // Surface-conforming center storm placket + metallic zipper track (hugs curved chest 100%!)
+        const placketGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.015, 0.96, -0.055, 0.055, 0.002, 0.005, 4, 24);
+        root.add(new THREE.Mesh(placketGeo, accentMat));
+
+        const zipGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.02, 0.955, -0.020, 0.020, 0.006, 0.004, 3, 24);
+        root.add(new THREE.Mesh(zipGeo, trimMat));
+
+        // Metallic Zipper Slider Pull near collar
+        const pullPos = placeOnTorsoSurface(evalTorsoSurface, 0.87, 0, 0.014);
+        const zipPull = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.010), trimMat);
+        zipPull.position.set(pullPos.x, pullPos.y, pullPos.z);
+        root.add(zipPull);
+
+        // Dual Surface-Conforming Bellowed Chest Flap Pockets + Snap Studs
+        for (const side of [-1, 1]) {
+          const tA = side > 0 ? 0.17 : -0.66;
+          const tB = side > 0 ? 0.66 : -0.17;
+          const pocketGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.48, 0.69, tA, tB, 0.003, 0.010, 10, 10);
+          root.add(new THREE.Mesh(pocketGeo, accentMat));
+
+          const flapGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.64, 0.71, tA - 0.02, tB + 0.02, 0.010, 0.008, 10, 4);
+          root.add(new THREE.Mesh(flapGeo, mainMat));
+
+          const snapPos = placeOnTorsoSurface(evalTorsoSurface, 0.672, (tA + tB) * 0.5, 0.020);
+          const snap = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.005, 16), trimMat);
+          snap.rotation.x = Math.PI * 0.5;
+          snap.rotation.z = -snapPos.yaw;
+          snap.position.set(snapPos.x, snapPos.y, snapPos.z);
+          root.add(snap);
+        }
+      } else if (isHoodie) {
+        // Sculpted Draped Hood
+        const hoodGeo = new THREE.SphereGeometry(0.142, 32, 20, -Math.PI * 0.18, Math.PI * 1.36, 0.12, Math.PI * 0.72);
+        const hood = new THREE.Mesh(hoodGeo, mainMat);
+        hood.scale.set(0.95, 1.06, 1.12);
+        hood.position.set(0, neckY + 0.048, -0.040);
+        hood.rotation.x = 0.24;
+        root.add(hood);
+
+        // Ribbed Waist Hem Band conforming smoothly around bottom
+        const ribHemGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.0, 0.095, 0, Math.PI * 2, 0.001, 0.006, 48, 4);
+        root.add(new THREE.Mesh(ribHemGeo, accentMat));
+
+        // Surface-Conforming Kangaroo Front Pouch Pocket
+        const pouchGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.11, 0.34, -0.58, 0.58, 0.003, 0.012, 16, 10);
+        root.add(new THREE.Mesh(pouchGeo, accentMat));
+
+        // Twin Surface-Conforming Drawcords + Metallic Aglets
+        for (const side of [-1, 1]) {
+          const cordGeo = buildSurfacePatchGeometry(
+            evalTorsoSurface,
+            0.54,
+            0.84,
+            side * 0.14 - 0.016,
+            side * 0.14 + 0.016,
+            0.007,
+            0.005,
+            3,
+            12
+          );
+          root.add(new THREE.Mesh(cordGeo, trimMat));
+        }
+      } else if (isVest) {
+        // High Sculpted Funnel Collar + top rim
+        const funnel = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.106, 0.116, 0.092, 32, 1, true),
+          mainMat
+        );
+        funnel.position.set(0, neckY + 0.038, 0);
+        root.add(funnel);
+
+        const funnelRim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.106, 0.005, 10, 32),
+          mainMat
+        );
+        funnelRim.rotation.x = Math.PI * 0.5;
+        funnelRim.position.set(0, neckY + 0.084, 0);
+        root.add(funnelRim);
+
+        // Surface-Conforming Center Snap Placket + 5 Tonal Snaps
+        const placketGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.02, 0.96, -0.075, 0.075, 0.004, 0.008, 6, 24);
+        root.add(new THREE.Mesh(placketGeo, mainMat));
+
+        for (let i = 0; i < 5; i++) {
+          const vSnap = 0.14 + i * 0.185;
+          const sp = placeOnTorsoSurface(evalTorsoSurface, vSnap, 0, 0.014);
+          const snap = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0072, 0.005, 16), trimMat);
+          snap.rotation.x = Math.PI * 0.5;
+          snap.position.set(sp.x, sp.y, sp.z);
+          root.add(snap);
+        }
+      } else if (isOvershirt) {
+        // Crisp Collar Stand + Two Folded Spread Collar Wings
+        const stand = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.092, 0.100, 0.042, 28, 1, true),
+          mainMat
+        );
+        stand.position.set(0, neckY + 0.016, 0);
+        root.add(stand);
+
+        for (const side of [-1, 1]) {
+          const wingPos = placeOnTorsoSurface(evalTorsoSurface, 0.92, side * 0.36, 0.012);
+          const wing = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.046, 0.008), mainMat);
+          wing.position.set(wingPos.x, wingPos.y, wingPos.z);
+          wing.rotation.set(0.24, side * -0.42, side * -0.32);
+          root.add(wing);
+        }
+
+        // Surface-Conforming Button Placket + 6 Pearlescent Buttons
+        const placketGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.05, 0.92, -0.06, 0.06, 0.003, 0.006, 4, 22);
+        root.add(new THREE.Mesh(placketGeo, mainMat));
+
+        for (let i = 0; i < 6; i++) {
+          const vBtn = 0.14 + i * 0.145;
+          const bp = placeOnTorsoSurface(evalTorsoSurface, vBtn, 0, 0.011);
+          const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0068, 0.005, 16), trimMat);
+          btn.rotation.x = Math.PI * 0.5;
+          btn.position.set(bp.x, bp.y, bp.z);
+          root.add(btn);
+        }
+
+        // Surface-Conforming Left Chest Patch Pocket
+        const pocketGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.50, 0.68, 0.22, 0.64, 0.003, 0.007, 10, 8);
+        root.add(new THREE.Mesh(pocketGeo, accentMat));
+      } else if (isCoat) {
+        // Tailored Collar Stand + Surface-Conforming Wide Notched Lapels
+        const stand = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.095, 0.104, 0.048, 28, 1, true),
+          mainMat
+        );
+        stand.position.set(0, neckY + 0.018, 0);
+        root.add(stand);
+
+        for (const side of [-1, 1]) {
+          const tA = side > 0 ? 0.06 : -0.46;
+          const tB = side > 0 ? 0.46 : -0.06;
+          const lapelGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.69, 0.93, tA, tB, 0.005, 0.009, 8, 10);
+          root.add(new THREE.Mesh(lapelGeo, accentMat));
+        }
+
+        // Double-Breasted Horn Buttons placed strictly on torso surface
+        for (let row = 0; row < 3; row++) {
+          const vBtn = 0.46 + row * 0.105;
+          for (const side of [-1, 1]) {
+            const bp = placeOnTorsoSurface(evalTorsoSurface, vBtn, side * 0.24, 0.010);
+            const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.006, 16), trimMat);
+            btn.rotation.x = Math.PI * 0.5;
+            btn.rotation.z = -bp.yaw;
+            btn.position.set(bp.x, bp.y, bp.z);
+            root.add(btn);
+          }
+        }
+
+        // Surface-Conforming Tailored Waist Belt + Buckle
+        const beltGeo = buildSurfacePatchGeometry(evalTorsoSurface, 0.535, 0.585, 0, Math.PI * 2, 0.004, 0.009, 48, 4);
+        root.add(new THREE.Mesh(beltGeo, accentMat));
+
+        const bucklePos = placeOnTorsoSurface(evalTorsoSurface, 0.56, 0, 0.016);
+        const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.048, 0.010), trimMat);
+        buckle.position.set(bucklePos.x, bucklePos.y, bucklePos.z);
+        root.add(buckle);
+      }
+
+      // Normalize canonical scale so every garment's total height is exactly 1.0 unit centered at (0,0,0)
+      return normalizeModelToUnitHeight(root);
+    }
+
+    function normalizeModelToUnitHeight(sourceGroup) {
+      sourceGroup.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(sourceGroup);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const safeH = Math.max(size.y, 0.001);
+      const scale = 1.0 / safeH;
+
+      const normalized = new THREE.Group();
+      sourceGroup.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+      sourceGroup.scale.setScalar(scale);
+      normalized.add(sourceGroup);
+      normalized.updateMatrixWorld(true);
+
+      // Compute normalized aspect width/height for safe viewport fit clamping
+      const normBox = new THREE.Box3().setFromObject(normalized);
+      const normSize = new THREE.Vector3();
+      normBox.getSize(normSize);
+      normalized.userData.aspectRatio = normSize.x / Math.max(normSize.y, 0.001);
+      return normalized;
+    }
+
+    /* ==========================================================================
+       4. FLOATING GARMENT STAGE (PORTABLE, ZERO-OCCLUSION ENGINE CLASS)
+       Public API:
+         - openFromElement(el, item)
+         - switchTo(el, item)
+         - close()
+         - setMotionPaused(paused)
+         - dispose()
+       State Machine: IDLE | BREAKING_OUT | FLOATING | RETURNING
+       ========================================================================== */
+    class FloatingGarmentStage {
+      constructor({ canvas, catalog = [], onStateChange = null, onHitStateChange = null }) {
+        this.canvas = canvas;
+        this.onStateChange = onStateChange;
+        this.onHitStateChange = onHitStateChange;
+
+        this.state = 'IDLE';
+        this.activeActor = null;
+        this.returningActors = [];
+        this.modelCache = new Map(); // id -> { template: Group, sourceLabel: string }
+        this.loader = new GLTFLoader();
+
+        this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        this.reducedMotion = this.reducedMotionQuery.matches;
+        this.motionPaused = false;
+
+        this.pointerNdc = new THREE.Vector2(99, 99);
+        this.pointerNorm = { x: 0, y: 0 };
+        this.isMeshHovered = false;
+        this.isDragging = false;
+        this.dragPointerId = null;
+        this.dragStart = { x: 0, y: 0 };
+        this.dragMoved = false;
+        this.lastDragTimestamp = 0;
+
+        this.raycaster = new THREE.Raycaster();
+        this.rafId = 0;
+        this.lastFrameTime = performance.now();
+        this.clockTime = 0;
+
+        this._initRendererAndScene();
+        this._bindEvents();
+        this.preloadCatalog(catalog);
+        this._loop(performance.now());
+      }
+
+      _initRendererAndScene() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.canvas,
+          alpha: true,
+          antialias: true,
+          powerPreference: 'high-performance',
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setSize(w, h, false);
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.08;
+
+        this.scene = new THREE.Scene();
+
+        // Perspective camera tuned for studio garment proportions (minimal lens distortion)
+        this.camera = new THREE.PerspectiveCamera(34, w / Math.max(h, 1), 0.1, 40);
+        this.camera.position.set(0, 0, 5.2);
+        this.camera.lookAt(0, 0, 0);
+
+        // Studio IBL via PMREMGenerator + RoomEnvironment
+        this.pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.envRT = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
+        this.scene.environment = this.envRT.texture;
+        this.scene.environmentIntensity = 0.72;
+
+        // Three-point studio lighting for crisp silhouette separation over light host UI
+        const keyLight = new THREE.DirectionalLight(0xFFF9F1, 1.85);
+        keyLight.position.set(2.4, 3.2, 4.0);
+        this.scene.add(keyLight);
+
+        const coolFill = new THREE.DirectionalLight(0xD8E8FF, 0.92);
+        coolFill.position.set(-3.2, 0.8, 2.6);
+        this.scene.add(coolFill);
+
+        const rimLight = new THREE.DirectionalLight(0xFFFFFF, 1.25);
+        rimLight.position.set(-1.6, 2.2, -3.4);
+        this.scene.add(rimLight);
+
+        const hemi = new THREE.HemisphereLight(0xFFFFFF, 0xD8D4CC, 0.42);
+        this.scene.add(hemi);
+
+        // Subtle non-rectangular soft floating floor shadow texture
+        this.shadowTexture = this._createSoftShadowTexture();
+      }
+
+      _createSoftShadowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.save();
+        ctx.scale(1, 0.5);
+        const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 120);
+        grad.addColorStop(0, 'rgba(18, 24, 36, 0.24)');
+        grad.addColorStop(0.45, 'rgba(18, 24, 36, 0.11)');
+        grad.addColorStop(0.78, 'rgba(18, 24, 36, 0.03)');
+        grad.addColorStop(1, 'rgba(18, 24, 36, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.restore();
+        const tex = new THREE.CanvasTexture(c);
+        return tex;
+      }
+
+      _createShadowMesh() {
+        const mat = new THREE.MeshBasicMaterial({
+          map: this.shadowTexture,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.34), mat);
+        mesh.rotation.x = -Math.PI * 0.42;
+        return mesh;
+      }
+
+      preloadCatalog(catalog) {
+        for (const item of catalog) {
+          this._ensureModelCached(item);
+        }
+      }
+
+      _ensureModelCached(item) {
+        if (this.modelCache.has(item.id)) return this.modelCache.get(item.id);
+
+        // Immediately register sculpted fallback so first click has ZERO load hitch
+        const fallbackTemplate = createSculptedFallbackGarment(item);
+        const entry = {
+          template: fallbackTemplate,
+          sourceLabel: item.glbUrl ? `正在预加载 ${item.glbUrl}（雕塑模型待命）` : '程序化高精 PBR 雕塑网格（可随时填 glbUrl 替换）',
+        };
+        this.modelCache.set(item.id, entry);
+
+        // If a real .glb URL is configured, preload asynchronously and upgrade transparently
+        if (item.glbUrl) {
+          this.loader.load(
+            item.glbUrl,
+            (gltf) => {
+              const normalized = normalizeModelToUnitHeight(gltf.scene);
+              entry.template = normalized;
+              entry.sourceLabel = `已加载真实 GLB：${item.glbUrl}`;
+            },
+            undefined,
+            () => {
+              entry.sourceLabel = 'GLB 离线回退：程序化高精 PBR 雕塑网格';
+            }
+          );
+        }
+        return entry;
+      }
+
+      _cloneModelWithOpacityMaterials(template) {
+        const clone = template.clone(true);
+        const materials = [];
+        clone.traverse((node) => {
+          if (node.isMesh && node.material) {
+            if (Array.isArray(node.material)) {
+              node.material = node.material.map((m) => {
+                const cm = m.clone();
+                cm.transparent = true;
+                cm.opacity = 0;
+                materials.push(cm);
+                return cm;
+              });
+            } else {
+              const cm = node.material.clone();
+              cm.transparent = true;
+              cm.opacity = 0;
+              node.material = cm;
+              materials.push(cm);
+            }
+          }
+        });
+        return { modelRoot: clone, materials };
+      }
+
+      _setMaterialsOpacity(materials, opacity) {
+        const solid = opacity >= 0.995;
+        for (const mat of materials) {
+          mat.opacity = opacity;
+          if (mat.transparent === solid) {
+            mat.transparent = !solid;
+            mat.depthWrite = solid;
+            mat.needsUpdate = true;
+          }
+        }
+      }
+
+      _getVisiblePlaneMetrics() {
+        const vw = Math.max(window.innerWidth, 1);
+        const vh = Math.max(window.innerHeight, 1);
+        const dist = this.camera.position.z; // world z = 0 plane
+        const visH = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) * dist;
+        const visW = visH * (vw / vh);
+        return { vw, vh, visW, visH };
+      }
+
+      _rectToWorldTransform(el) {
+        const rect = el.getBoundingClientRect();
+        const { vw, vh, visW, visH } = this._getVisiblePlaneMetrics();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const ndcX = (cx / vw) * 2 - 1;
+        const ndcY = -((cy / vh) * 2 - 1);
+        return {
+          rect,
+          pos: new THREE.Vector3(ndcX * visW * 0.5, ndcY * visH * 0.5, 0),
+          scale: Math.max((rect.height / vh) * visH, 0.08),
+        };
+      }
+
+      _worldToScreenProjection(worldPos, worldScale) {
+        const { vw, vh, visH } = this._getVisiblePlaneMetrics();
+        const projected = worldPos.clone().project(this.camera);
+        const screenX = (projected.x * 0.5 + 0.5) * vw;
+        const screenY = (-projected.y * 0.5 + 0.5) * vh;
+        // Perspective scale factor based on camera distance to point
+        const zDist = Math.max(this.camera.position.z - worldPos.z, 0.5);
+        const planeH = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) * zDist;
+        const pixelHeight = (worldScale / planeH) * vh;
+        return { screenX, screenY, pixelHeight };
+      }
+
+      _computeTargetCenter(aspectRatio = 0.72) {
+        const { vw, vh, visW, visH } = this._getVisiblePlaneMetrics();
+        const targetZ = 0.36;
+        const zDist = this.camera.position.z - targetZ;
+        const planeH = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) * zDist;
+        const planeW = planeH * (vw / vh);
+
+        // ~65% viewport height focal showcase, clamped safely on narrow screens
+        let scale = planeH * 0.65;
+        const maxWidthScale = (planeW * 0.72) / Math.max(aspectRatio, 0.45);
+        scale = Math.min(scale, maxWidthScale);
+
+        return {
+          pos: new THREE.Vector3(0, planeH * 0.02, targetZ),
+          scale,
+          planeH,
+        };
+      }
+
+      _createMorphGhost(src, startRect) {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.setAttribute('aria-hidden', 'true');
+        img.className = 'garment-morph-ghost';
+        img.style.width = `${startRect.width}px`;
+        img.style.height = `${startRect.height}px`;
+        img.style.transform = `translate3d(${startRect.left}px, ${startRect.top}px, 0) scale(1)`;
+        img.style.opacity = '1';
+        document.body.appendChild(img);
+        return {
+          el: img,
+          baseW: Math.max(startRect.width, 1),
+          baseH: Math.max(startRect.height, 1),
+        };
+      }
+
+      _updateMorphGhost(ghost, worldPos, worldScale, opacity) {
+        if (!ghost) return;
+        const { screenX, screenY, pixelHeight } = this._worldToScreenProjection(worldPos, worldScale);
+        const s = pixelHeight / ghost.baseH;
+        const tx = screenX - ghost.baseW * 0.5;
+        const ty = screenY - ghost.baseH * 0.5;
+        ghost.el.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${s.toFixed(4)})`;
+        ghost.el.style.opacity = opacity.toFixed(3);
+      }
+
+      _removeMorphGhost(actor) {
+        if (actor && actor.ghost) {
+          actor.ghost.el.remove();
+          actor.ghost = null;
+        }
+      }
+
+      _emitState(nextState, item = null) {
+        this.state = nextState;
+        if (this.onStateChange) {
+          const cached = item ? this.modelCache.get(item.id) : null;
+          this.onStateChange({
+            state: nextState,
+            item,
+            sourceLabel: cached ? cached.sourceLabel : null,
+          });
+        }
+      }
+
+      _setMeshHit(hit) {
+        const effectiveHit = Boolean(hit || this.isDragging);
+        const stateKey = `${effectiveHit}:${Boolean(this.isDragging)}`;
+        if (this._lastHitKey === stateKey) return;
+        this._lastHitKey = stateKey;
+        this.isMeshHovered = Boolean(hit);
+        if (effectiveHit) {
+          this.canvas.style.pointerEvents = 'auto';
+          this.canvas.style.cursor = this.isDragging ? 'grabbing' : 'grab';
+        } else {
+          this.canvas.style.pointerEvents = 'none';
+          this.canvas.style.cursor = '';
+        }
+        if (this.onHitStateChange) {
+          this.onHitStateChange({
+            hit: effectiveHit,
+            dragging: this.isDragging,
+          });
+        }
+      }
+
+      /* ---------------- Public API ---------------- */
+      openFromElement(el, item) {
+        if (!el || !item) return;
+
+        // If the same garment is already active & floating/breaking out, toggle close
+        if (this.activeActor && this.activeActor.item.id === item.id) {
+          this.close();
+          return;
+        }
+
+        // If another garment is currently active, switch seamlessly
+        if (this.activeActor) {
+          this.switchTo(el, item);
+          return;
+        }
+
+        this._launchActor(el, item);
+      }
+
+      switchTo(el, item) {
+        if (!el || !item) return;
+        if (this.activeActor && this.activeActor.item.id === item.id) {
+          this.close();
+          return;
+        }
+        if (this.activeActor) {
+          this._sendActorReturning(this.activeActor);
+          this.activeActor = null;
+        }
+        this._launchActor(el, item);
+      }
+
+      close() {
+        if (!this.activeActor) return;
+        const outgoing = this.activeActor;
+        this.activeActor = null;
+        this.isDragging = false;
+        this._setMeshHit(false);
+        this._sendActorReturning(outgoing);
+        this._emitState('RETURNING', outgoing.item);
+      }
+
+      setMotionPaused(paused) {
+        this.motionPaused = Boolean(paused);
+      }
+
+      getActiveItemId() {
+        return this.activeActor ? this.activeActor.item.id : null;
+      }
+
+      wasRecentMeshDrag() {
+        return performance.now() - this.lastDragTimestamp < 260;
+      }
+
+      /* ---------------- Internal Actor Lifecycle ---------------- */
+      _launchActor(el, item) {
+        // Interruption-safe: if this exact item is mid-return, smoothly hijack its live pose!
+        const retIdx = this.returningActors.findIndex((a) => a.item.id === item.id);
+        const startMetrics = this._rectToWorldTransform(el);
+        const cached = this._ensureModelCached(item);
+        const aspect = cached.template.userData.aspectRatio || 0.72;
+        const target = this._computeTargetCenter(aspect);
+
+        // Choose side-profile angle naturally from the tab's horizontal side relative to screen center
+        // Strictly NO 360° spin: starts at ±62° three-quarter side profile and smoothly turns to 0° front
+        const sideSign = startMetrics.pos.x < -0.08 ? 1 : startMetrics.pos.x > 0.08 ? -1 : 1;
+        const startYaw = this.reducedMotion ? 0 : sideSign * THREE.MathUtils.degToRad(62);
+        const startTiltZ = this.reducedMotion ? 0 : -sideSign * THREE.MathUtils.degToRad(7);
+        const startTiltX = this.reducedMotion ? 0 : THREE.MathUtils.degToRad(4.5);
+
+        let actor;
+        if (retIdx !== -1) {
+          actor = this.returningActors.splice(retIdx, 1)[0];
+          this._removeMorphGhost(actor);
+          actor.originEl = el;
+          actor.mode = 'BREAKING_OUT';
+          actor.elapsed = 0;
+          actor.duration = this.reducedMotion ? 0.24 : 0.92;
+          actor.startPos = actor.group.position.clone();
+          actor.startScale = actor.group.scale.x;
+          actor.startRot = new THREE.Euler(actor.group.rotation.x, actor.group.rotation.y, actor.group.rotation.z);
+          actor.useGhostCrossfade = false;
+        } else {
+          const { modelRoot, materials } = this._cloneModelWithOpacityMaterials(cached.template);
+          const group = new THREE.Group();
+          group.add(modelRoot);
+
+          const shadowMesh = this._createShadowMesh();
+          this.scene.add(group);
+          this.scene.add(shadowMesh);
+
+          const ghost = this.reducedMotion ? null : this._createMorphGhost(item.image2d, startMetrics.rect);
+
+          actor = {
+            item,
+            originEl: el,
+            group,
+            modelRoot,
+            materials,
+            shadowMesh,
+            aspect,
+            sideSign,
+            mode: 'BREAKING_OUT',
+            elapsed: 0,
+            duration: this.reducedMotion ? 0.24 : 1.08,
+            morphDuration: this.reducedMotion ? 0.16 : 0.20,
+            startPos: startMetrics.pos.clone(),
+            startScale: startMetrics.scale,
+            startRot: new THREE.Euler(startTiltX, startYaw, startTiltZ),
+            targetPos: target.pos.clone(),
+            targetScale: target.scale,
+            hoverBlend: 0,
+            hoverPhase: Math.random() * Math.PI * 2,
+            dragYaw: 0,
+            dragPitch: 0,
+            targetDragYaw: 0,
+            targetDragPitch: 0,
+            parallaxYaw: 0,
+            parallaxPitch: 0,
+            ghost,
+            useGhostCrossfade: !this.reducedMotion,
+          };
+
+          group.position.copy(actor.startPos);
+          group.scale.setScalar(actor.startScale);
+          group.rotation.copy(actor.startRot);
+          this._setMaterialsOpacity(materials, this.reducedMotion ? 0.05 : 0.0);
+        }
+
+        actor.originEl.closest('[data-garment-tab]')?.classList.add('is-popped-out');
+        actor.originEl.closest('[data-garment-tab]')?.setAttribute('aria-pressed', 'true');
+
+        this.activeActor = actor;
+        this._emitState('BREAKING_OUT', item);
+      }
+
+      _sendActorReturning(actor) {
+        this._removeMorphGhost(actor);
+        actor.mode = 'RETURNING';
+        actor.elapsed = 0;
+        actor.duration = this.reducedMotion ? 0.22 : 0.80;
+        actor.morphDuration = this.reducedMotion ? 0.12 : 0.18;
+        actor.startPos = actor.group.position.clone();
+        actor.startScale = actor.group.scale.x;
+        actor.startRot = new THREE.Euler(actor.group.rotation.x, actor.group.rotation.y, actor.group.rotation.z);
+        actor.endRot = new THREE.Euler(
+          this.reducedMotion ? 0 : THREE.MathUtils.degToRad(4),
+          this.reducedMotion ? 0 : actor.sideSign * THREE.MathUtils.degToRad(56),
+          this.reducedMotion ? 0 : -actor.sideSign * THREE.MathUtils.degToRad(6)
+        );
+        actor.ghostCreated = false;
+        this.returningActors.push(actor);
+      }
+
+      _finalizeReturnedActor(actor) {
+        this._removeMorphGhost(actor);
+        this.scene.remove(actor.group);
+        this.scene.remove(actor.shadowMesh);
+        for (const m of actor.materials) m.dispose();
+        actor.shadowMesh.geometry.dispose();
+        actor.shadowMesh.material.dispose();
+
+        const tab = actor.originEl?.closest('[data-garment-tab]');
+        if (tab) {
+          tab.classList.remove('is-popped-out');
+          tab.setAttribute('aria-pressed', 'false');
+        }
+      }
+
+      /* ---------------- Easing & Animation Tick ---------------- */
+      _easeOutCubicBezier(t) {
+        // Silky weighted ease-out matching cubic-bezier(0.16, 1, 0.3, 1)
+        return 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3.6);
+      }
+
+      _easeInOutCubic(t) {
+        const x = THREE.MathUtils.clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      _smoothstep(edge0, edge1, x) {
+        const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      _computeHoverOffsets(actor, planeH) {
+        if (this.reducedMotion || this.motionPaused) {
+          return { bobY: 0, pitch: 0, roll: 0, yaw: 0, normBob: 0 };
+        }
+        const t = this.clockTime;
+        const ph = actor.hoverPhase;
+        const vh = Math.max(window.innerHeight, 1);
+        // Non-harmonic multi-frequency sine blend (~±10px screen equivalent)
+        const normBob = Math.sin(t * 1.13 + ph) * 0.62 + Math.sin(t * 0.71 + ph * 1.7) * 0.38;
+        const bobY = normBob * (10 / vh) * planeH;
+        const pitch = (Math.sin(t * 0.83 + ph * 0.9) * 0.60 + Math.cos(t * 0.47) * 0.40) * THREE.MathUtils.degToRad(1.8);
+        const roll = (Math.sin(t * 0.67 + ph * 2.1) * 0.65 + Math.sin(t * 0.41) * 0.35) * THREE.MathUtils.degToRad(2.0);
+        const yaw = (Math.sin(t * 0.59 + ph * 1.3) * 0.65 + Math.cos(t * 0.37) * 0.35) * THREE.MathUtils.degToRad(2.8);
+        return { bobY, pitch, roll, yaw, normBob };
+      }
+
+      _updateActiveActor(dt) {
+        const actor = this.activeActor;
+        if (!actor) return;
+
+        const target = this._computeTargetCenter(actor.aspect);
+        actor.targetPos.copy(target.pos);
+        actor.targetScale = target.scale;
+
+        // Smooth pointer-parallax + damped drag-to-inspect relaxation
+        const parallaxScale = this.reducedMotion ? 0 : 1;
+        const desiredParYaw = this.pointerNorm.x * THREE.MathUtils.degToRad(4.2) * parallaxScale;
+        const desiredParPitch = this.pointerNorm.y * THREE.MathUtils.degToRad(3.0) * parallaxScale;
+        const lerpRate = 1 - Math.exp(-dt * 6.5);
+        actor.parallaxYaw = THREE.MathUtils.lerp(actor.parallaxYaw, desiredParYaw, lerpRate);
+        actor.parallaxPitch = THREE.MathUtils.lerp(actor.parallaxPitch, desiredParPitch, lerpRate);
+
+        if (!this.isDragging) {
+          // Ease back naturally toward front-facing posture after drag release
+          const releaseRate = 1 - Math.exp(-dt * 4.8);
+          actor.targetDragYaw = THREE.MathUtils.lerp(actor.targetDragYaw, 0, releaseRate);
+          actor.targetDragPitch = THREE.MathUtils.lerp(actor.targetDragPitch, 0, releaseRate);
+        }
+        const dragRate = 1 - Math.exp(-dt * 12.0);
+        actor.dragYaw = THREE.MathUtils.lerp(actor.dragYaw, actor.targetDragYaw, dragRate);
+        actor.dragPitch = THREE.MathUtils.lerp(actor.dragPitch, actor.targetDragPitch, dragRate);
+
+        const hover = this._computeHoverOffsets(actor, target.planeH);
+
+        if (actor.mode === 'BREAKING_OUT') {
+          actor.elapsed += dt;
+          const u = THREE.MathUtils.clamp(actor.elapsed / actor.duration, 0, 1);
+          const e = this._easeOutCubicBezier(u);
+
+          // Parabolic upward-lifting trajectory (zero abrupt pop)
+          const arcLift = this.reducedMotion ? 0 : Math.sin(u * Math.PI) * target.planeH * 0.13;
+          const arcZ = this.reducedMotion ? 0 : Math.sin(u * Math.PI) * 0.24;
+
+          const px = THREE.MathUtils.lerp(actor.startPos.x, actor.targetPos.x, e);
+          const py = THREE.MathUtils.lerp(actor.startPos.y, actor.targetPos.y, e) + arcLift;
+          const pz = THREE.MathUtils.lerp(actor.startPos.z, actor.targetPos.z, e) + arcZ;
+          const sc = THREE.MathUtils.lerp(actor.startScale, actor.targetScale, e);
+
+          // Zero-velocity-kink blend into organic hover during final 30% of arrival
+          actor.hoverBlend = this._smoothstep(0.68, 1.0, u);
+
+          actor.group.position.set(px, py + hover.bobY * actor.hoverBlend, pz);
+          actor.group.scale.setScalar(sc);
+
+          // Side-to-front turn (startRot ±62° -> 0° front) smoothly blended with hover & parallax
+          const baseRx = THREE.MathUtils.lerp(actor.startRot.x, 0, e);
+          const baseRy = THREE.MathUtils.lerp(actor.startRot.y, 0, e);
+          const baseRz = THREE.MathUtils.lerp(actor.startRot.z, 0, e);
+
+          actor.group.rotation.set(
+            baseRx + (hover.pitch + actor.parallaxPitch + actor.dragPitch) * actor.hoverBlend,
+            baseRy + (hover.yaw + actor.parallaxYaw + actor.dragYaw) * actor.hoverBlend,
+            baseRz + hover.roll * actor.hoverBlend
+          );
+
+          // Seamless 2D → 3D Cross-Morph during first ~200ms
+          if (actor.elapsed < actor.morphDuration) {
+            const mp = this._smoothstep(0, 1, actor.elapsed / actor.morphDuration);
+            this._setMaterialsOpacity(actor.materials, mp);
+            if (actor.ghost && actor.useGhostCrossfade) {
+              this._updateMorphGhost(actor.ghost, actor.group.position, sc, 1 - mp);
+            }
+          } else {
+            this._setMaterialsOpacity(actor.materials, 1);
+            this._removeMorphGhost(actor);
+          }
+
+          // Fade in soft studio floor shadow near arrival
+          const shadowAlpha = this._smoothstep(0.35, 1.0, u);
+          this._positionShadow(actor, target, shadowAlpha, hover.normBob * actor.hoverBlend);
+
+          if (u >= 1) {
+            actor.mode = 'FLOATING';
+            actor.hoverBlend = 1;
+            this._setMaterialsOpacity(actor.materials, 1);
+            this._removeMorphGhost(actor);
+            this._emitState('FLOATING', actor.item);
+          }
+        } else if (actor.mode === 'FLOATING') {
+          actor.hoverBlend = Math.min(1, actor.hoverBlend + dt * 3.0);
+          actor.group.position.set(
+            actor.targetPos.x,
+            actor.targetPos.y + hover.bobY,
+            actor.targetPos.z
+          );
+          actor.group.scale.setScalar(actor.targetScale);
+          actor.group.rotation.set(
+            hover.pitch + actor.parallaxPitch + actor.dragPitch,
+            hover.yaw + actor.parallaxYaw + actor.dragYaw,
+            hover.roll
+          );
+          this._positionShadow(actor, target, 1.0, hover.normBob);
+        }
+      }
+
+      _positionShadow(actor, target, visibility, normBob) {
+        // Breathing inversely with garment hover height
+        const invBreath = 1 - normBob * 0.08;
+        const shScale = actor.targetScale * invBreath;
+        actor.shadowMesh.position.set(
+          actor.group.position.x,
+          actor.targetPos.y - actor.targetScale * 0.56,
+          actor.targetPos.z - 0.08
+        );
+        actor.shadowMesh.scale.set(shScale, shScale, 1);
+        actor.shadowMesh.material.opacity = visibility * (0.86 - normBob * 0.14);
+      }
+
+      _updateReturningActors(dt) {
+        for (let i = this.returningActors.length - 1; i >= 0; i--) {
+          const actor = this.returningActors[i];
+          actor.elapsed += dt;
+          const u = THREE.MathUtils.clamp(actor.elapsed / actor.duration, 0, 1);
+          const e = this._easeInOutCubic(u);
+
+          // Live getBoundingClientRect() ensures exact fly-back landing even after scroll/resize
+          const dest = this._rectToWorldTransform(actor.originEl);
+          const { visH } = this._getVisiblePlaneMetrics();
+          const arcLift = this.reducedMotion ? 0 : Math.sin(u * Math.PI) * visH * 0.09;
+          const arcZ = this.reducedMotion ? 0 : Math.sin(u * Math.PI) * 0.18;
+
+          const px = THREE.MathUtils.lerp(actor.startPos.x, dest.pos.x, e);
+          const py = THREE.MathUtils.lerp(actor.startPos.y, dest.pos.y, e) + arcLift;
+          const pz = THREE.MathUtils.lerp(actor.startPos.z, dest.pos.z, e) + arcZ;
+          const sc = THREE.MathUtils.lerp(actor.startScale, dest.scale, e);
+
+          actor.group.position.set(px, py, pz);
+          actor.group.scale.setScalar(sc);
+          actor.group.rotation.set(
+            THREE.MathUtils.lerp(actor.startRot.x, actor.endRot.x, e),
+            THREE.MathUtils.lerp(actor.startRot.y, actor.endRot.y, e),
+            THREE.MathUtils.lerp(actor.startRot.z, actor.endRot.z, e)
+          );
+
+          // Fade out floor shadow quickly as return begins
+          actor.shadowMesh.material.opacity = Math.max(0, 1 - u * 3.0) * 0.82;
+
+          // Cross-fade 3D -> 2D ghost cleanly in the final ~180ms
+          const remaining = actor.duration - actor.elapsed;
+          if (remaining <= actor.morphDuration) {
+            const mp = 1 - THREE.MathUtils.clamp(remaining / actor.morphDuration, 0, 1);
+            this._setMaterialsOpacity(actor.materials, 1 - mp);
+            if (!this.reducedMotion) {
+              if (!actor.ghostCreated) {
+                actor.ghost = this._createMorphGhost(actor.item.image2d, dest.rect);
+                actor.ghostCreated = true;
+              }
+              this._updateMorphGhost(actor.ghost, actor.group.position, sc, mp);
+            }
+          }
+
+          if (u >= 1) {
+            this._finalizeReturnedActor(actor);
+            this.returningActors.splice(i, 1);
+            if (!this.activeActor && this.returningActors.length === 0) {
+              this._emitState('IDLE', null);
+            }
+          }
+        }
+      }
+
+      _performHitTest() {
+        if (this.isDragging) return;
+        if (!this.activeActor || this.activeActor.mode === 'RETURNING') {
+          this._setMeshHit(false);
+          return;
+        }
+        this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+        const hits = this.raycaster.intersectObject(this.activeActor.modelRoot, true);
+        this._setMeshHit(hits.length > 0);
+      }
+
+      _loop = (now) => {
+        this.rafId = requestAnimationFrame(this._loop);
+        // Delta-time clamping keeps physics silky even after background tab throttling
+        const dt = Math.min((now - this.lastFrameTime) / 1000, 0.05);
+        this.lastFrameTime = now;
+        if (!this.motionPaused) {
+          this.clockTime += dt;
+        }
+
+        const hasWork = Boolean(this.activeActor || this.returningActors.length > 0);
+        if (hasWork) {
+          this._updateActiveActor(dt);
+          this._updateReturningActors(dt);
+          this.renderer.render(this.scene, this.camera);
+        } else {
+          this.renderer.clear();
+        }
+      };
+
+      /* ---------------- DOM & Pointer Event Wiring ---------------- */
+      _bindEvents() {
+        this._onResize = () => {
+          const w = window.innerWidth;
+          const h = Math.max(window.innerHeight, 1);
+          this.camera.aspect = w / h;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          this.renderer.setSize(w, h, false);
+        };
+
+        this._onReducedMotionChange = (e) => {
+          this.reducedMotion = e.matches;
+        };
+
+        this._onWindowPointerMove = (e) => {
+          const w = Math.max(window.innerWidth, 1);
+          const h = Math.max(window.innerHeight, 1);
+          this.pointerNdc.set((e.clientX / w) * 2 - 1, -((e.clientY / h) * 2 - 1));
+          this.pointerNorm.x = this.pointerNdc.x;
+          this.pointerNorm.y = -this.pointerNdc.y;
+
+          if (this.isDragging && this.activeActor) {
+            const dx = e.clientX - this.dragStart.x;
+            const dy = e.clientY - this.dragStart.y;
+            if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
+            this.dragStart.x = e.clientX;
+            this.dragStart.y = e.clientY;
+            this.activeActor.targetDragYaw = THREE.MathUtils.clamp(
+              this.activeActor.targetDragYaw + dx * 0.0085,
+              -Math.PI * 0.78,
+              Math.PI * 0.78
+            );
+            this.activeActor.targetDragPitch = THREE.MathUtils.clamp(
+              this.activeActor.targetDragPitch + dy * 0.0065,
+              -THREE.MathUtils.degToRad(34),
+              THREE.MathUtils.degToRad(34)
+            );
+            return;
+          }
+
+          this._performHitTest();
+        };
+
+        this._onCanvasPointerDown = (e) => {
+          if (!this.activeActor || !this.isMeshHovered) return;
+          this.isDragging = true;
+          this.dragMoved = false;
+          this.dragPointerId = e.pointerId;
+          this.dragStart = { x: e.clientX, y: e.clientY };
+          this.canvas.setPointerCapture?.(e.pointerId);
+          this._setMeshHit(true);
+        };
+
+        this._onPointerRelease = (e) => {
+          if (!this.isDragging) return;
+          if (this.dragPointerId !== null) {
+            this.canvas.releasePointerCapture?.(this.dragPointerId);
+          }
+          if (this.dragMoved) {
+            this.lastDragTimestamp = performance.now();
+          }
+          this.isDragging = false;
+          this.dragPointerId = null;
+          this._performHitTest();
+        };
+
+        window.addEventListener('resize', this._onResize, { passive: true });
+        window.addEventListener('pointermove', this._onWindowPointerMove, { passive: true });
+        this.canvas.addEventListener('pointerdown', this._onCanvasPointerDown);
+        window.addEventListener('pointerup', this._onPointerRelease);
+        window.addEventListener('pointercancel', this._onPointerRelease);
+        this.reducedMotionQuery.addEventListener?.('change', this._onReducedMotionChange);
+      }
+
+      dispose() {
+        cancelAnimationFrame(this.rafId);
+        window.removeEventListener('resize', this._onResize);
+        window.removeEventListener('pointermove', this._onWindowPointerMove);
+        this.canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
+        window.removeEventListener('pointerup', this._onPointerRelease);
+        window.removeEventListener('pointercancel', this._onPointerRelease);
+        this.reducedMotionQuery.removeEventListener?.('change', this._onReducedMotionChange);
+
+        if (this.activeActor) {
+          this._finalizeReturnedActor(this.activeActor);
+          this.activeActor = null;
+        }
+        for (const a of this.returningActors) {
+          this._finalizeReturnedActor(a);
+        }
+        this.returningActors.length = 0;
+
+        this.shadowTexture?.dispose();
+        this.envRT?.dispose();
+        this.pmrem?.dispose();
+        this.renderer?.dispose();
+      }
+    }
+
+    /* ==========================================================================
+       5. HOST SOFTWARE UI WIRING
+       ========================================================================== */
+    const gridEl = document.getElementById('garmentTabsGrid');
+    const stateLabelEl = document.getElementById('stateLabel');
+    const stateLedEl = document.getElementById('stateLed');
+    const hitLabelEl = document.getElementById('hitLabel');
+    const hitLedEl = document.getElementById('hitLed');
+    const specTitleEl = document.getElementById('specTitle');
+    const specFabricEl = document.getElementById('specFabric');
+    const specSourceEl = document.getElementById('specSource');
+    const liveAnnouncerEl = document.getElementById('liveAnnouncer');
+    const pauseMotionBtn = document.getElementById('pauseMotionBtn');
+
+    // Render 2D Garment Tabs
+    const tabImgById = new Map();
+    for (const item of CATALOG) {
+      const li = document.createElement('li');
+      li.className = 'garment-tab-item';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'garment-tab';
+      btn.dataset.garmentTab = item.id;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.setAttribute('aria-label', `${item.name}（${item.enName}），点击弹出 3D 成衣`);
+
+      btn.innerHTML = `
+        <div class="garment-thumb-well">
+          <img class="garment-thumb-img" src="${item.image2d}" alt="${item.name} 2D 平面图" />
+          <span class="slot-pill" aria-hidden="true">3D 悬浮检视中 · 再点归位</span>
+        </div>
+        <div class="garment-meta">
+          <div class="garment-sku-row">
+            <span>${item.sku}</span>
+            <span class="swatch-dot" style="background:${item.swatchHex}" aria-hidden="true"></span>
+          </div>
+          <span class="garment-name">${item.name}</span>
+          <span class="garment-sub">${item.subtitle}</span>
+        </div>
+      `;
+
+      const imgEl = btn.querySelector('.garment-thumb-img');
+      tabImgById.set(item.id, imgEl);
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stage.openFromElement(imgEl, item);
+      });
+
+      li.appendChild(btn);
+      gridEl.appendChild(li);
+    }
+
+    // Mount portable FloatingGarmentStage
+    const stage = new FloatingGarmentStage({
+      canvas: document.getElementById('floating-garment-canvas'),
+      catalog: CATALOG,
+      onStateChange: ({ state, item, sourceLabel }) => {
+        stateLabelEl.textContent = state;
+        stateLedEl.dataset.live =
+          state === 'FLOATING' ? 'floating' : state === 'IDLE' ? 'idle' : 'transition';
+
+        if (item && state !== 'IDLE') {
+          specTitleEl.textContent = `${item.name} · ${item.enName}`;
+          specFabricEl.textContent = item.fabric;
+          if (sourceLabel) specSourceEl.textContent = sourceLabel;
+        } else if (state === 'IDLE') {
+          specTitleEl.textContent = '未弹出（点击下方衣卡开始）';
+          specFabricEl.textContent = 'PBR 织物凹凸 + RoomEnvironment IBL';
+          specSourceEl.textContent = 'GLTFLoader 预加载 / 程序化高精雕塑网格';
+        }
+
+        if (state === 'BREAKING_OUT' && item) {
+          liveAnnouncerEl.textContent = `已弹出 3D 成衣：${item.name}。拖动衣身可旋转检视，按 Esc 键或点击空白处返回。`;
+        } else if (state === 'IDLE') {
+          liveAnnouncerEl.textContent = '3D 成衣已返回卡片。';
+        }
+      },
+      onHitStateChange: ({ hit, dragging }) => {
+        hitLabelEl.textContent = dragging ? 'MESH DRAGGING' : hit ? 'MESH GRAB' : 'CLICK-THROUGH';
+        hitLedEl.dataset.live = hit ? 'mesh-hit' : 'idle';
+      },
+    });
+
+    // Expose globally for effortless inspection or integration testing
+    window.floatingGarmentStage = stage;
+    window.GARMENT_CATALOG = CATALOG;
+
+    // Click empty underlying background to fly back cleanly
+    document.addEventListener('click', (e) => {
+      if (!stage.getActiveItemId()) return;
+      if (stage.wasRecentMeshDrag()) return;
+      if (e.target.closest('[data-garment-tab], #pauseMotionBtn')) return;
+      stage.close();
+    });
+
+    // Esc key flies back cleanly
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && stage.getActiveItemId()) {
+        stage.close();
+      }
+    });
+
+    // WCAG 2.2.2 Pause/Resume control for continuous floating motion
+    let isMotionPaused = false;
+    pauseMotionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isMotionPaused = !isMotionPaused;
+      stage.setMotionPaused(isMotionPaused);
+      pauseMotionBtn.textContent = isMotionPaused ? '恢复悬浮呼吸' : '暂停悬浮呼吸';
+    });
+  </script>
+</body>
+</html>

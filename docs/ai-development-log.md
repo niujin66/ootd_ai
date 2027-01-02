@@ -96,3 +96,44 @@
   - 完善 [`reconstruction/reconstruct_garment_v9.py`](../reconstruction/reconstruct_garment_v9.py)（V9.1 遮挡保护、Lab 色彩平衡与 Open3D 射线烘焙提速）并同步修复 [`reconstruction/reconstruct_head_v9.py`](../reconstruction/reconstruct_head_v9.py) 训练/预览与扩边切片细节；
   - 更新 [`docs/first-week.md`](first-week.md) 与 [`README.md`](../README.md) 明确 11/27–12/7「拼装写实全身（V9 真人头 + 固定裤鞋 + 3 独立上衣 `fixture-face-04`）+ Demo UI 化 + 共享后端」全员分工。
 - 实测与验证范围：`top-003` V9.1 隔离实测在前腹消坑与色温一致性上显著改善（`7.91 MB`、`100,000` 面、`32.439 dB`、`export_glb_guard.py check` 通过）；V9 头部去毛衣裁剪并按 `frame-03130` 对齐 `person-001` 尺度后为 `3.36 MB`（`41,357` 面、四视角朝向准确、零禁用扩展）；代码与文档全量回归后同步推送 `origin/main`。
+
+## 2026-12-30：空间画廊重构、破框第 0 帧真 3D 悬浮、60% 液态玻璃与全端脱敏口语化（`feat/v2-auth-privacy-system`）
+
+- 任务：在扩展预研分支 `feat/v2-auth-privacy-system` 上完成 Android 端统一「空间画廊（Spatial Gallery）」交互与视觉重构、60% 雾面石英 AGSL 液态玻璃升级、Android/Web 双端「破框第 0 帧真 3D 悬浮细看」与单重缓动对齐、官网下载页 100% 脱敏重做（浅橡木双开衣柜门 + 悬空成衣 + 开发者折叠区），以及全端文案「去 AI 味、说人话」。
+- 本轮主要落地：
+  - **Android 空间画廊与单引擎 3D 管线**：将底部悬浮玻璃坞收拢为 3 入口（画廊 / 搭配集 / 我的），主屏统一至 `SpatialGalleryScreen.kt`（并拆分为 `SpatialGalleryTopBars.kt`、`SpatialGalleryBottomCards.kt`、`SpatialGarmentGrid.kt`、`SpatialBodySheet.kt`、`GoOutAndCompareOverlays.kt`、`PhysicalInertiaRack.kt`、`FloatingGarmentOverlay.kt`）；全 App 严守唯一 `FilamentTryOnStage(SurfaceType.TextureSurface)` 实例，补通 `LiquidGlassBackdropHost` 实时 AGSL 折射模糊，调优浅橡木圆台 PBR 贴图与画廊景深背景（`NordicGalleryStageBackdrop.kt`），并落地「人台 ⇄ 衣架」1350ms 柔和环绕、出门四档天气光影与早晚温差时间轴、纯净舞台 1:1 零重影尺码对比工作台。
+  - **破框第 0 帧真 3D 悬浮与单重缓动修复**：新增视口 `.glb` 原始字节 LRU 预热（`GlbByteWarmupCache.kt`）与 `awaitFirstDown` 按下抢跑；砍掉 Android 140ms 延迟与 2D 纸片半空跳变，移除 Web 假雕塑与 `createMorphGhost`；修复 Android 端外层 `Animatable` 与内层 `computePose` 双重缓动叠加问题，强制线性时间输入 `LinearEasing` 并精确对齐 `floating-garment-demo.html` 节奏（弹出 `1120ms`、`1-(1-u)^3.6`、侧身 `±62° → 0°` `1-(1-u)^3.0`、收回 `800ms` `easeInOutCubic`、双向纵深背景微退 `0.96f / 0.97` + `44%` 黑幕 + 点衣物外仅收回绝不连弹）；人台自动旋转放慢至 `22s`/圈、回正 `0.90s`。
+  - **官网下载页与全端文案重构**：彻底删除旧版暴露内部建模的 7 张 PNG，替换为 16 张脱敏 WebP 与浅橡木双开柜门，手机切图放慢至 `860ms`（6500ms 轮播）、甩卡 `760ms`；将全端导航、按钮、提示、对比与语音播报改为直白自然中文，技术介绍统一「用 [技术] + [用途]」，工程师部署项收进底部 `<details>` 折叠区；原版 `mascot_bunny.png` / `mascot-bunny.png` 零修改。
+- 验证范围：
+  - Android：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache` 全量通过（**33 suites / 170 tests / 0 failures / 0 errors**，7 项为既有需远端服务跳过用例；App Kotlin 编译 **0 警告**）；
+  - Web：`cd web && npm run build`（`tsc --noEmit && vite build`）**0 报错**（909ms）；
+  - 静态红线检查：`download/` 目录 `.glb` 数量 `0`，禁用黑话/套话全端命中 `0`，`SpatialGalleryScreen.kt` 唯一 `FilamentTryOnStage` 且 `destroyModel` 回收完整；
+  - 真机待复测项：Android 真机 60fps 环绕帧率、20 次连续切衣显存 PSS 与真机 AGSL 玻璃观感。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。
+
+## 2026-12-30 晚：五档建筑落地窗气象动画、真 3D 悬浮相机修复与 V5 8-SKU 资产自动同步（`feat/v2-auth-privacy-system`）
+
+- 任务：升级「出门」模式三层景深建筑落地窗与 5 档天气动画（新增 `SNOWY` 下雪、API 33+ `LIQUID_RAINDROP_GLASS_AGSL` 液态雨珠折射与陀螺仪视差）；将悬浮 3D 成衣升级为静止容器真 3D 世界坐标飞行、同步 `boundingBox` 预归一化、背面棚拍轮廓光与呼吸柔影；修复悬浮成衣飞出过大溢出屏幕及模拟器清理缓存后回退早期模型问题。
+- 根因定位与修复：
+  - **悬浮成衣过大根因**：反编译 `SceneView 4.67.0` 帧循环确认其在 `renderer.render(view)` **之前**调用 `cameraManipulator.getTransform()` 写入相机矩阵，而 `onFrame` 在渲染**之后**回调，导致此前在 `onFrame` 设置的 `z=5.2` 悬浮相机每帧被 `3.16 m` 人台相机覆盖，使按 `z=5.2` 计算的缩放被放大 2× 以上。在 `TurntableCameraManipulator` 新增 `floatingCameraOverride` 与 `onBeforeRenderFloatingFrame` 钩子，直接读取 Filament `Camera.getFieldOfViewInDegrees(VERTICAL)`，按 `hypot(spanX, spanZ)` 计算旋转外接宽并将竖屏悬浮占比调至高 `≤ 46%`、宽 `≤ 66%`，彻底消除溢出。
+  - **人台与衣物回退旧版根因**：重装清空远端缓存后应用回退到 `.gitignore` 内的旧版 `assets/local-demo/`（`fixture-face-03b`）。在 `android/app/build.gradle.kts` 新增 `syncLatestLocalDemoAssets` Gradle 任务，构建前自动校验并同步 `shared-models/fullbody-2dgs-v5-ecommerce-8sku/` 与 `v23-visual-fixes/` 4 件终验修复件（未拉取 LFS 实体时自动跳过）；同步更新 `GarmentUiCatalog.kt`、`GarmentThumbnail.kt` 对 `ecommerce-v2-8sku` 目录版本的识别，并在 `MainActivity.kt` 防止旧缓存反向覆盖新版 8-SKU 资产。
+- 验证范围：
+  - Android 全量单测与构建：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache` 全绿通过（**33 suites / 175 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
+  - 模拟器实机视觉验证（`Pixel_10_Pro_XL` API 37 宿主 GPU RTX 5060）：冷启动 V5 协调人台与浅橡木圆台正常显示，衣架态及宫格态触发 3D 悬浮细看均完整舒适居中、四周留白充裕，运行期间 `Filament / AndroidRuntime / libc` 零报错零闪退。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。
+
+## 2027-01-02：认证与隐私分支 P0/中危安全整改与全端回归验收（`feat/v2-auth-privacy-system`）
+
+- 任务：对照 [`docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md`](v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md) 逐项修复三项 P0 阻塞安全/卫生问题及多项中危安全项，补齐负面安全单测，完成 Server / Web / Android 全端回归验证并同步推送分支。
+- 本轮主要改动：
+  - **MFA 静态加密 Fail-Closed（P0 #2）**：修改 `server/auth_service.py`，新增 `MIN_MFA_PEPPER_LEN = 16`，`seal_mfa_secret()` 在 `OOTD_AUTH_PEPPER` 缺失或过短时直接返回 `503 mfa_encryption_key_missing`（彻底删除 `plain$` 明文回退），`unseal_mfa_secret()` 拒绝任何 `plain$` 或非 `sealed1$` 记录（`500 mfa_plaintext_rejected`）；Android `LocalSecureAccountEngine.shouldFallbackToLocal()` 避免将 `mfa_encryption_key_missing` 误降级到本机引擎。
+  - **封堵公开自注册商家越权与既有店铺抢注（P0 #6）**：修改 `server/auth_service.py` 与 `server/app.py`，公开自注册严格限定 `consumer`；注册 `merchant` 须经服务端 `OOTD_MERCHANT_INVITE_CODE` 恒定时间比对，并在 `BEGIN IMMEDIATE` 事务内禁止认领任何已存在的 `merchants.merchant_id` 或已被其他账号绑定的 `merchant_id`；同步在 Web（`web/src/authApi.ts` / `authPanel.ts`）与 Android（`AuthApi.kt` / `AccountAuthScreen.kt` / `LocalSecureAccountEngine.kt`）接入邀请码输入框并禁止离线保险箱自建商家角色。
+  - **清除本机私人路径脚本（P0 #5）**：删除含本机用户路径的 `启动小队公网链接.bat`，全分支文本扫描确认零私人路径残留。
+  - **Web Cookie CSRF、可信反代头与 Windows 原子重命名加固（中危 #3/#4/#9）**：在 `server/app.py` 为 HttpOnly Cookie 写请求增加 `Sec-Fetch-Site` 与同源 `Origin` 校验，默认关闭反代 `X-Forwarded-Proto/For` 信任（需 `OOTD_TRUST_PROXY_HEADERS=1` 且来自 loopback）；在 `server/importer.py` 为目录重命名补充短暂 `PermissionError` 重试以消除 Windows 实时扫描偶发 `[WinError 5]` 冲突。
+  - **负面安全单测与审查报告闭环**：在 `server/tests/test_v2_auth_privacy_system.py` 新增 `test_08..test_12` 5 项负面用例，并在 `docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md` 追加 `2027-01-02` 整改闭环表。
+- 验证范围：
+  - Server 核心认证/隐私/RBAC/安全/迁移/公开分享回归：`test_v2_auth_privacy_system.py`（12/12）+ `test_v22_rbac_share_ai.py`（3/3）+ `test_v2_security_and_fit_upgrade.py`（6/6）+ `test_server.py`（27/27）+ `test_v2_c1_migration_and_gates.py`（8/8）+ `test_v23_lfs_and_auth_preflight.py`（3/3）+ `test_wave0_1_hardening.py`（5/5）+ `test_v231_public_share_adaptation.py`（7/7），合计 **71/71 全绿零失败**；
+  - Web：`npm run test:unit`（**7/7**）+ `npm run build`（`tsc --noEmit && vite build`，0 报错）；
+  - Android：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache`（**33 suites / 176 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
+  - 静态卫生扫描：`PRIVATE_PATH_HITS=0`、`PLAIN_MFA_RETURN_HITS=0`、`BAT_EXISTS=False`。
+- 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。

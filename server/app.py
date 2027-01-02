@@ -2857,6 +2857,103 @@ def create_app(
             raise HTTPException(404, f"重建任务不存在：{job_id}")
         return job
 
+    # ---------------- Same-Origin Static Hosting (Web Fitting Room + Download Portal + Demo GLBs) ----------------
+    # Only serves explicit front-end routes outside `/v1/*`, keeping every backend API & 404 contract intact.
+    web_dist_dir = (REPO_DIR / "web" / "dist").resolve()
+    download_site_dir = (REPO_DIR / "download").resolve()
+    demo_candidates = [
+        REPO_DIR / "shared-models" / "fullbody-2dgs-v5-final",
+        REPO_DIR / "outputs" / "fullbody-2dgs-v5-final",
+        REPO_DIR / "android" / "app" / "src" / "main" / "assets" / "local-demo",
+    ]
+    demo_assets_dir = next(
+        (p.resolve() for p in demo_candidates if (p / "manifest.json").is_file()),
+        demo_candidates[0].resolve(),
+    )
+
+    _STATIC_MIME = {
+        ".html": "text/html; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".glb": "model/gltf-binary",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".svg": "image/svg+xml",
+        ".woff2": "font/woff2",
+        ".ico": "image/x-icon",
+    }
+
+    def _serve_safe_static(root_dir: Path, rel_path: str) -> FileResponse:
+        clean = (rel_path or "").lstrip("/").replace("\\", "/")
+        target = (root_dir / clean).resolve()
+        try:
+            target.relative_to(root_dir)
+        except ValueError:
+            raise HTTPException(404, "静态资源不存在")
+        if not target.is_file():
+            raise HTTPException(404, "静态资源不存在")
+        mime = _STATIC_MIME.get(target.suffix.lower(), "application/octet-stream")
+        headers = {"Cache-Control": "no-cache" if target.suffix.lower() in (".html", ".json", ".js", ".css") else "public, max-age=3600"}
+        return FileResponse(target, media_type=mime, headers=headers)
+
+    @app.get("/", include_in_schema=False)
+    def serve_root_download_portal(request: Request):
+        # 公开只读 3D 穿搭分享链接（?share=...）仍兼容直达 Web 3D 试衣分享页
+        if "share" in request.query_params and (web_dist_dir / "index.html").is_file():
+            return _serve_safe_static(web_dist_dir, "index.html")
+        return _serve_safe_static(download_site_dir, "index.html")
+
+    @app.get("/styles.css", include_in_schema=False)
+    def serve_download_root_css():
+        return _serve_safe_static(download_site_dir, "styles.css")
+
+    @app.get("/app.js", include_in_schema=False)
+    def serve_download_root_js():
+        return _serve_safe_static(download_site_dir, "app.js")
+
+    @app.get("/floating-garment-demo.html", include_in_schema=False)
+    def serve_floating_garment_demo():
+        return _serve_safe_static(REPO_DIR, "floating-garment-demo.html")
+
+    @app.get("/assets/{file_path:path}", include_in_schema=False)
+    def serve_shared_static_assets(file_path: str):
+        # 优先提供下载官网摄影与吉祥物素材，同时兼容 Web 3D 工作台打包产物（文件名互不冲突）
+        clean = (file_path or "").lstrip("/").replace("\\", "/")
+        dl_candidate = (download_site_dir / "assets" / clean).resolve()
+        try:
+            dl_candidate.relative_to(download_site_dir / "assets")
+            if dl_candidate.is_file():
+                return _serve_safe_static(download_site_dir / "assets", clean)
+        except ValueError:
+            pass
+        return _serve_safe_static(web_dist_dir / "assets", clean)
+
+    @app.get("/studio", include_in_schema=False)
+    @app.get("/studio/", include_in_schema=False)
+    def serve_3d_studio_workbench():
+        if not (web_dist_dir / "index.html").is_file():
+            raise HTTPException(404, "Web 3D 工作台尚未构建，请先运行 npm run build")
+        return _serve_safe_static(web_dist_dir, "index.html")
+
+    @app.get("/demo-assets/{file_path:path}", include_in_schema=False)
+    def serve_demo_glb_assets(file_path: str):
+        return _serve_safe_static(demo_assets_dir, file_path)
+
+    @app.get("/download", include_in_schema=False)
+    def redirect_download_index():
+        return RedirectResponse(url="/", status_code=307)
+
+    @app.get("/download/", include_in_schema=False)
+    def serve_download_index():
+        return _serve_safe_static(download_site_dir, "index.html")
+
+    @app.get("/download/{file_path:path}", include_in_schema=False)
+    def serve_download_static(file_path: str):
+        return _serve_safe_static(download_site_dir, file_path)
+
     return app
 
 
