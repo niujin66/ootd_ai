@@ -12,7 +12,7 @@
         <div class="brand-cluster">
           <strong class="brand-name">衣序</strong>
           <span class="brand-divider" aria-hidden="true"></span>
-          <span class="brand-tag">商家 3D 上新工作台</span>
+          <span class="brand-tag">3D 试衣工作室</span>
         </div>
 
         <div class="bar-actions">
@@ -27,8 +27,8 @@
             <button type="button" class="seg-btn" data-backdrop="obsidian">暗调画廊</button>
           </div>
 
-          <button type="button" id="openUploadBtn" class="btn btn-outline">+ 上传衣物/模型</button>
-          <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成 OOTD 海报</button>
+          <button type="button" id="openUploadBtn" class="btn btn-outline">+ 上传</button>
+          <button type="button" id="snapshotBtn" class="btn btn-ink-pill">生成海报</button>
           <button type="button" id="openServerBtn" class="btn btn-ghost" aria-label="数据源与技术口径设置">
             <span id="sourceDot" class="status-dot is-local" aria-hidden="true"></span>
             <span id="sourceLabel">设置</span>
@@ -139,43 +139,69 @@
 
               <div class="merchant-kpi-grid" aria-label="商家轻量数据看板">
                 <div class="merchant-kpi-card">
-                  <span class="kpi-label">已上架</span>
                   <strong id="kpiPublished" class="kpi-val is-blue">0</strong>
+                  <span class="kpi-label">已上架</span>
                 </div>
                 <div class="merchant-kpi-card">
-                  <span class="kpi-label">草稿 / 下架</span>
                   <strong id="kpiDraftOffline" class="kpi-val">0</strong>
+                  <span class="kpi-label">草稿/下架</span>
                 </div>
                 <div class="merchant-kpi-card">
-                  <span class="kpi-label">累计试穿</span>
                   <strong id="kpiTryons" class="kpi-val">0</strong>
+                  <span class="kpi-label">累计试穿</span>
                 </div>
                 <div class="merchant-kpi-card">
-                  <span class="kpi-label">待建档任务</span>
                   <strong id="kpiPendingJobs" class="kpi-val">0</strong>
+                  <span class="kpi-label">待建档</span>
                 </div>
               </div>
 
-              <!-- 步骤 1：1 分钟环拍视频 3D 建档 -->
-              <div class="merchant-step-card" id="merchantScanCard">
+              <!-- 商家工作台清爽分段子页签（默认直达商品库） -->
+              <div class="merchant-subtabs" role="tablist" aria-label="商家工作台功能切换">
+                <button type="button" class="merchant-subtab-btn is-active" role="tab" aria-selected="true" data-merchant-subtab="products">商品库</button>
+                <button type="button" class="merchant-subtab-btn" role="tab" aria-selected="false" data-merchant-subtab="form">录入 / 编辑</button>
+                <button type="button" class="merchant-subtab-btn" role="tab" aria-selected="false" data-merchant-subtab="scan">视频建档</button>
+              </div>
+
+              <!-- 商品库上下架管理（默认首屏可见） -->
+              <div class="merchant-step-card" id="merchantProductsCard">
                 <div class="merchant-step-head">
                   <div class="merchant-step-title-wrap">
-                    <span class="step-num">1</span>
+                    <h3>店铺商品库</h3>
+                    <span id="merchantProductCount" class="muted-note">0 件</span>
+                  </div>
+                  <button type="button" id="merchantQuickNewBtn" class="btn-chip-action is-primary">+ 新建商品</button>
+                </div>
+
+                <div class="filter-tabs merchant-status-tabs" role="tablist" aria-label="商品状态筛选">
+                  <button type="button" class="filter-btn is-active" data-merchant-filter="all">全部</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="published">已上架</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="draft">草稿</button>
+                  <button type="button" class="filter-btn" data-merchant-filter="offline">已下架</button>
+                </div>
+
+                <div id="merchantProductList" class="merchant-product-list"></div>
+              </div>
+
+              <!-- 视频 3D 建档 -->
+              <div class="merchant-step-card" id="merchantScanCard" hidden>
+                <div class="merchant-step-head">
+                  <div class="merchant-step-title-wrap">
                     <h3>1 分钟环拍视频 3D 建档</h3>
                   </div>
-                  <button type="button" id="jumpPhotoGlbBtn" class="text-action">照片 / GLB →</button>
+                  <button type="button" id="jumpPhotoGlbBtn" class="text-action">照片 / 模型 →</button>
                 </div>
 
                 <div id="scanRemoteNotice" class="scan-notice-box" hidden>
-                  <span>GPU 视频建档需连接远端服务；本地可先在下方直接录入已有 3D 商品演示上架。</span>
+                  <span>视频自动建模需连接云端服务；当前可在「录入 / 编辑」页使用已有 3D 款式演示上架。</span>
                   <button type="button" id="scanOpenServerBtn" class="text-action">连接服务 →</button>
                 </div>
 
                 <div class="field">
                   <span>建档类型</span>
                   <div id="scanModeGroup" class="template-grid">
-                    <button type="button" class="template-btn is-active" data-scan-mode="garment">商品成衣 (2DGS)</button>
-                    <button type="button" class="template-btn" data-scan-mode="head">真人头模 (2DGS)</button>
+                    <button type="button" class="template-btn is-active" data-scan-mode="garment">服装 3D 建档</button>
+                    <button type="button" class="template-btn" data-scan-mode="head">真人头像建档</button>
                   </div>
                 </div>
 
@@ -205,7 +231,7 @@
 
                 <label class="sync-checkbox">
                   <input id="scanFastChk" type="checkbox" checked />
-                  <span>快速建档模式（48 帧 / 8,000 步 2DGS）</span>
+                  <span>快速建档模式（约 2–3 分钟出模）</span>
                 </label>
 
                 <div id="scanProgressCard" class="scan-progress-card" hidden>
@@ -213,7 +239,7 @@
                     <span id="scanStageText">准备中</span>
                     <div class="scan-progress-right">
                       <strong id="scanProgressPct">0%</strong>
-                      <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消重建任务</button>
+                      <button type="button" id="cancelScanJobBtn" class="btn btn-ghost btn-xs" hidden>取消建模任务</button>
                     </div>
                   </div>
                   <div class="scan-progress-track">
@@ -225,16 +251,15 @@
                 <div id="scanUploadErr" class="form-error" hidden></div>
 
                 <button type="button" id="submitScanJobBtn" class="btn btn-brand-blue btn-block">
-                  上传视频并启动 2DGS 重建
+                  上传视频，开始 3D 建模
                 </button>
               </div>
 
-              <!-- 步骤 2：商品 SKU / 价格 / 面料 / 尺码表录入 -->
-              <div class="merchant-step-card" id="merchantFormCard">
+              <!-- 商品录入 / 编辑与可视化尺码表 -->
+              <div class="merchant-step-card" id="merchantFormCard" hidden>
                 <div class="merchant-step-head">
                   <div class="merchant-step-title-wrap">
-                    <span class="step-num">2</span>
-                    <h3 id="merchantFormTitle">录入商品 SKU 与尺码表</h3>
+                    <h3 id="merchantFormTitle">录入新商品与尺码表</h3>
                   </div>
                   <button type="button" id="merchantCancelEditBtn" class="text-action" hidden>取消编辑</button>
                 </div>
@@ -242,7 +267,7 @@
                 <div class="merchant-form">
                   <div class="input-row">
                     <label class="field">
-                      <span>商品 SKU 编号</span>
+                      <span>商品款号（SKU）</span>
                       <input id="merchantProductIdInput" type="text" maxlength="64" placeholder="如 sku-hoodie-001" />
                     </label>
                     <label class="field">
@@ -252,14 +277,14 @@
                   </div>
 
                   <label class="field">
-                    <span>关联 3D 成衣资产（选中即圆台预览）</span>
+                    <span>关联 3D 款式（选中即圆台预览）</span>
                     <select id="merchantAssetSelect" class="remote-person-select"></select>
                   </label>
 
                   <div class="input-row">
                     <label class="field">
                       <span>品牌 / 系列</span>
-                      <input id="merchantBrandInput" type="text" maxlength="80" placeholder="OOTD Atelier" />
+                      <input id="merchantBrandInput" type="text" maxlength="80" placeholder="麓南原创" />
                     </label>
                     <label class="field">
                       <span>面料成分</span>
@@ -279,43 +304,27 @@
 
                   <div class="field">
                     <div class="size-head-row">
-                      <span>平铺尺码表 JSON</span>
+                      <span>平铺尺码表（cm）</span>
                       <div class="size-preset-row" role="group" aria-label="尺码表预设模板">
                         <button type="button" class="size-preset-btn" data-size-preset="inner_top">上衣模板</button>
                         <button type="button" class="size-preset-btn is-active" data-size-preset="outerwear">外套模板</button>
                         <button type="button" class="size-preset-btn" data-size-preset="bottom">裤装模板</button>
                       </div>
                     </div>
-                    <textarea id="merchantSizeChartInput" class="merchant-textarea" rows="6" spellcheck="false"></textarea>
+                    <div id="merchantSizeTableWrap" class="merchant-size-table-wrap"></div>
+                    <details class="merchant-json-details">
+                      <summary>高级：直接编辑尺码 JSON</summary>
+                      <textarea id="merchantSizeChartInput" class="merchant-textarea" rows="5" spellcheck="false"></textarea>
+                    </details>
                   </div>
 
                   <div id="merchantFormErr" class="form-error" hidden></div>
 
                   <div class="merchant-form-btns">
                     <button type="button" id="merchantSaveDraftBtn" class="btn btn-outline">存为草稿</button>
-                    <button type="button" id="merchantSavePublishBtn" class="btn btn-brand-blue">保存并立即上架</button>
+                    <button type="button" id="merchantSavePublishBtn" class="btn btn-brand-blue">保存并上架</button>
                   </div>
                 </div>
-              </div>
-
-              <!-- 步骤 3：商品库上下架管理 -->
-              <div class="merchant-step-card">
-                <div class="merchant-step-head">
-                  <div class="merchant-step-title-wrap">
-                    <span class="step-num">3</span>
-                    <h3>商品库上下架管理</h3>
-                  </div>
-                  <span id="merchantProductCount" class="muted-note">0 件商品</span>
-                </div>
-
-                <div class="filter-tabs merchant-status-tabs" role="tablist" aria-label="商品状态筛选">
-                  <button type="button" class="filter-btn is-active" data-merchant-filter="all">全部</button>
-                  <button type="button" class="filter-btn" data-merchant-filter="published">已上架</button>
-                  <button type="button" class="filter-btn" data-merchant-filter="draft">草稿</button>
-                  <button type="button" class="filter-btn" data-merchant-filter="offline">已下架</button>
-                </div>
-
-                <div id="merchantProductList" class="merchant-product-list"></div>
               </div>
             </section>
 
@@ -384,7 +393,7 @@
                     <h2 id="v2BodyGenTitle">在线生成专属全身人台</h2>
                     <button type="button" id="v2CloseBodyGenX" class="icon-close-btn" aria-label="关闭">✕</button>
                   </div>
-                  <p class="muted-note">按身高、体重与三围实时生成（约 20ms，parametric-deform；若服务器已配 SMPL-X 权重则自动升级）。</p>
+                  <p class="muted-note">输入身高、体重与三围即可实时生成专属试衣人台（参数化标准人台，仅供参考）。</p>
                   <div class="input-row">
                     <label class="field"><span>身高 (cm)</span><input id="v2BodyHeight" type="number" min="140" max="210" step="0.5" value="175" required /></label>
                     <label class="field"><span>体重 (kg)</span><input id="v2BodyWeight" type="number" min="35" max="150" step="0.5" value="66" required /></label>
