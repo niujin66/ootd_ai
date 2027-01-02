@@ -123,6 +123,92 @@ CREATE TABLE IF NOT EXISTS product_tryon_events (
     product_id       TEXT NOT NULL,
     created_at       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS auth_users (
+    user_id              TEXT PRIMARY KEY,
+    account_norm         TEXT NOT NULL UNIQUE,
+    account_display      TEXT NOT NULL,
+    account_type         TEXT NOT NULL DEFAULT 'username',
+    display_name         TEXT NOT NULL DEFAULT '',
+    role                 TEXT NOT NULL DEFAULT 'consumer',
+    merchant_id          TEXT,
+    password_hash        TEXT NOT NULL,
+    password_updated_at  TEXT NOT NULL,
+    mfa_enabled          INTEGER NOT NULL DEFAULT 0,
+    mfa_totp_secret      TEXT NOT NULL DEFAULT '',
+    mfa_pending_secret   TEXT NOT NULL DEFAULT '',
+    mfa_last_totp_step   INTEGER NOT NULL DEFAULT 0,
+    status               TEXT NOT NULL DEFAULT 'active',
+    failed_login_count   INTEGER NOT NULL DEFAULT 0,
+    lockout_until        REAL NOT NULL DEFAULT 0.0,
+    privacy_json         TEXT NOT NULL DEFAULT '{}',
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    last_login_at        TEXT
+);
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    session_id          TEXT PRIMARY KEY,
+    family_id           TEXT NOT NULL,
+    user_id             TEXT NOT NULL,
+    access_token_hash   TEXT NOT NULL UNIQUE,
+    refresh_token_hash  TEXT NOT NULL UNIQUE,
+    device_label        TEXT NOT NULL DEFAULT '未知设备',
+    client_type         TEXT NOT NULL DEFAULT 'web',
+    ip_masked           TEXT NOT NULL DEFAULT '',
+    created_at          TEXT NOT NULL,
+    last_seen_at        TEXT NOT NULL,
+    last_seen_ts        REAL NOT NULL DEFAULT 0.0,
+    access_expires_at   REAL NOT NULL,
+    refresh_expires_at  REAL NOT NULL,
+    revoked_at          TEXT,
+    revoke_reason       TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS auth_refresh_history (
+    refresh_token_hash  TEXT PRIMARY KEY,
+    session_id          TEXT NOT NULL,
+    family_id           TEXT NOT NULL,
+    user_id             TEXT NOT NULL,
+    rotated_at          TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS auth_mfa_challenges (
+    challenge_hash  TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    device_label    TEXT NOT NULL DEFAULT '',
+    client_type     TEXT NOT NULL DEFAULT 'web',
+    ip_masked       TEXT NOT NULL DEFAULT '',
+    use_cookie      INTEGER NOT NULL DEFAULT 0,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    expires_at      REAL NOT NULL,
+    created_at      TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS auth_recovery_codes (
+    code_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL,
+    code_hash   TEXT NOT NULL,
+    used_at     TEXT,
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES auth_users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS auth_login_attempts (
+    attempt_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_norm  TEXT NOT NULL,
+    ip_hash       TEXT NOT NULL,
+    succeeded     INTEGER NOT NULL DEFAULT 0,
+    created_ts    REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_security_events (
+    event_id       TEXT PRIMARY KEY,
+    user_id        TEXT,
+    event_type     TEXT NOT NULL,
+    severity       TEXT NOT NULL DEFAULT 'info',
+    summary        TEXT NOT NULL,
+    device_label   TEXT NOT NULL DEFAULT '',
+    ip_masked      TEXT NOT NULL DEFAULT '',
+    metadata_json  TEXT NOT NULL DEFAULT '{}',
+    created_at     TEXT NOT NULL
+);
 """
 
 # Indexes created AFTER column migrations so legacy V5 DBs lacking
@@ -134,6 +220,18 @@ CREATE INDEX IF NOT EXISTS idx_merchant_products_status_merchant
     ON merchant_products(listing_status, merchant_id);
 CREATE INDEX IF NOT EXISTS idx_merchant_products_asset_ref
     ON merchant_products(person_id, catalog_version, asset_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_revoked
+    ON auth_sessions(user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_family
+    ON auth_sessions(family_id);
+CREATE INDEX IF NOT EXISTS idx_auth_refresh_history_family
+    ON auth_refresh_history(family_id);
+CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_acct_ts
+    ON auth_login_attempts(account_norm, created_ts);
+CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_ip_ts
+    ON auth_login_attempts(ip_hash, created_ts);
+CREATE INDEX IF NOT EXISTS idx_auth_security_events_user_created
+    ON auth_security_events(user_id, created_at);
 """
 
 _VERSION_MIGRATION_COLUMNS = (
