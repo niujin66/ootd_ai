@@ -8,6 +8,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -24,6 +38,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -32,15 +47,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.ootd.ai.ui.theme.OotdAccentIndigo
+import com.ootd.ai.accessibility.BlindModeController
+import com.ootd.ai.accessibility.HapticCue
 import com.ootd.ai.data.ActiveAssets
+import com.ootd.ai.data.AppSettingsState
+import com.ootd.ai.data.AppSettingsStore
+import com.ootd.ai.data.AuthSessionStore
 import com.ootd.ai.data.CatalogApi
+import com.ootd.ai.data.LocalSecureAccountEngine
 import com.ootd.ai.data.CustomAssetStore
 import com.ootd.ai.data.GarmentOption
 import com.ootd.ai.data.LocalAssetRepository
@@ -50,10 +73,15 @@ import com.ootd.ai.data.RemotePerson
 import com.ootd.ai.data.ServerEndpointPrefs
 import com.ootd.ai.data.runCatchingNotCancelling
 import com.ootd.ai.data.toActiveAssets
+import com.ootd.ai.ui.AccountAuthScreen
+import com.ootd.ai.ui.AccountCenterTab
+import com.ootd.ai.ui.BlindAssistantScreen
 import com.ootd.ai.ui.CaptureGuideScreen
 import com.ootd.ai.ui.HomeScreen
 import com.ootd.ai.ui.LayeredOutfitState
 import com.ootd.ai.ui.LookbookScreen
+import com.ootd.ai.ui.ProfileScreen
+import com.ootd.ai.ui.SettingsScreen
 import com.ootd.ai.ui.StoreScreen
 import com.ootd.ai.ui.TryOnLaunchConfig
 import com.ootd.ai.ui.TryOnScreen
@@ -61,6 +89,8 @@ import com.ootd.ai.ui.WardrobeScreen
 import com.ootd.ai.ui.components.OotdBookmarkIcon
 import com.ootd.ai.ui.components.OotdCompassIcon
 import com.ootd.ai.ui.components.OotdHangerIcon
+import com.ootd.ai.ui.components.OotdPersonIcon
+import com.ootd.ai.ui.components.OotdShopBagIcon
 import com.ootd.ai.ui.theme.AndroidTheme
 import com.ootd.ai.ui.theme.OotdChampagneSoft
 import com.ootd.ai.ui.theme.OotdHairline
@@ -83,13 +113,25 @@ internal sealed interface AppRoute {
     data object MainShell : AppRoute
     data class TryOn(val config: TryOnLaunchConfig = TryOnLaunchConfig()) : AppRoute
     data object CaptureGuide : AppRoute
+    data class AccountAuth(val initialTab: AccountCenterTab = AccountCenterTab.OVERVIEW) : AppRoute
+    data object Settings : AppRoute
+    data object BlindAssistant : AppRoute
 }
+
+/**
+ * 旗舰级丝滑阻尼曲线（近似 iOS / 鸿蒙原生推屏缓动）：起手跟手迅速、收尾柔和贴停。
+ */
+private val OotdSilkyEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private fun AppRoute.isHeavySurface(): Boolean =
+    this is AppRoute.TryOn || this is AppRoute.CaptureGuide
 
 internal enum class MainTab(val title: String) {
     HOME("灵感"),
     STORE("发现"),
     WARDROBE("衣橱"),
-    LOOKBOOK("搭配")
+    LOOKBOOK("搭配"),
+    MINE("我的")
 }
 
 class AppShellViewModel : ViewModel() {
@@ -103,15 +145,59 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AndroidTheme {
-                OotdAppRoot()
-            }
+            OotdAppRoot()
         }
     }
 }
 
 @Composable
 private fun OotdAppRoot() {
+    val context = LocalContext.current
+    val settingsStore = remember(context) { AppSettingsStore(context) }
+    var appSettings by remember { mutableStateOf(settingsStore.load()) }
+    val blindController = remember(context) { BlindModeController(context) }
+    DisposableEffect(blindController) {
+        onDispose { blindController.shutdown() }
+    }
+    LaunchedEffect(appSettings.blindSpeechRate) {
+        blindController.setSpeechRate(appSettings.blindSpeechRate)
+    }
+
+    fun updateSettings(next: AppSettingsState) {
+        val blindJustEnabled = !appSettings.blindModeEnabled && next.blindModeEnabled
+        val blindJustDisabled = appSettings.blindModeEnabled && !next.blindModeEnabled
+        appSettings = next
+        settingsStore.save(next)
+        if (blindJustEnabled) {
+            blindController.setSpeechRate(next.blindSpeechRate)
+            blindController.vibrate(HapticCue.SUCCESS, next.blindHapticLevel)
+            blindController.speak("盲人语音穿搭模式已开启，高对比大字号和触觉反馈已生效。你可以随时点击进入语音穿搭台。", flush = true)
+        } else if (blindJustDisabled) {
+            blindController.stopSpeaking()
+        }
+    }
+
+    AndroidTheme(
+        darkTheme = appSettings.effectiveDarkTheme,
+        highContrast = appSettings.effectiveHighContrast,
+        fontScaleMultiplier = appSettings.effectiveFontScale
+    ) {
+        OotdAppContent(
+            appSettings = appSettings,
+            settingsStore = settingsStore,
+            blindController = blindController,
+            onUpdateSettings = ::updateSettings
+        )
+    }
+}
+
+@Composable
+private fun OotdAppContent(
+    appSettings: AppSettingsState,
+    settingsStore: AppSettingsStore,
+    blindController: BlindModeController,
+    onUpdateSettings: (AppSettingsState) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val shellVm = remember(context) {
@@ -129,6 +215,8 @@ private fun OotdAppRoot() {
     val lookbookStore = remember(context) { OutfitLookbookStore(context) }
     val localRepo = remember(context) { LocalAssetRepository(context) }
     val customStore = remember(context) { CustomAssetStore(context) }
+    val authStore = remember(context) { AuthSessionStore(context) }
+    var authSession by remember { mutableStateOf(authStore.load()) }
 
     var activeAssets by remember { mutableStateOf<ActiveAssets?>(null) }
     var customThumbMap by remember { mutableStateOf(customStore.thumbnailFileMap()) }
@@ -328,7 +416,47 @@ private fun OotdAppRoot() {
         }
     }
 
-    when (val r = route) {
+    AnimatedContent(
+        targetState = route,
+        modifier = Modifier.fillMaxSize(),
+        contentKey = { it::class },
+        transitionSpec = {
+            when {
+                // 3D 试衣间与相机采集页承载 SurfaceView/CameraX，用轻缩放+淡入淡出避免原生图层横移拖影
+                targetState.isHeavySurface() || initialState.isHeavySurface() -> ContentTransform(
+                    targetContentEnter = fadeIn(tween(240, easing = OotdSilkyEasing)) +
+                        scaleIn(tween(260, easing = OotdSilkyEasing), initialScale = 0.965f),
+                    initialContentExit = fadeOut(tween(190)),
+                    targetContentZIndex = if (targetState.isHeavySurface()) 1f else 0f,
+                    sizeTransform = null
+                )
+                // 返回主页壳层：当前二级页在上层向右滑出，主页从左侧 20% 视差回弹就位
+                targetState is AppRoute.MainShell -> ContentTransform(
+                    targetContentEnter = slideInHorizontally(
+                        animationSpec = tween(300, easing = OotdSilkyEasing)
+                    ) { -(it * 0.20f).toInt() } + fadeIn(tween(240, easing = OotdSilkyEasing)),
+                    initialContentExit = slideOutHorizontally(
+                        animationSpec = tween(300, easing = OotdSilkyEasing)
+                    ) { (it * 0.96f).toInt() } + fadeOut(tween(220, easing = OotdSilkyEasing)),
+                    targetContentZIndex = -1f,
+                    sizeTransform = null
+                )
+                // 推入二级页（设置 / 登录与安全中心 / 盲人语音穿搭台）：右侧滑入覆盖 + 背景左移视差
+                else -> ContentTransform(
+                    targetContentEnter = slideInHorizontally(
+                        animationSpec = tween(320, easing = OotdSilkyEasing)
+                    ) { (it * 0.96f).toInt() } + fadeIn(tween(220, easing = OotdSilkyEasing)),
+                    initialContentExit = slideOutHorizontally(
+                        animationSpec = tween(320, easing = OotdSilkyEasing)
+                    ) { -(it * 0.20f).toInt() } + fadeOut(tween(240, easing = OotdSilkyEasing)),
+                    targetContentZIndex = 1f,
+                    sizeTransform = null
+                )
+            }
+        },
+        label = "AppRouteSilkyTransition"
+    ) { r ->
+    when (r) {
         is AppRoute.TryOn -> TryOnScreen(
             onBack = {
                 route = AppRoute.MainShell
@@ -350,51 +478,162 @@ private fun OotdAppRoot() {
             onReconstructSucceeded = { pid, aid -> handleReconstructSucceeded(pid, aid) }
         )
 
-        is AppRoute.MainShell -> Scaffold(
+        is AppRoute.AccountAuth -> {
+            val ep = ServerEndpointPrefs.load(context, BuildConfig.OOTD_API_BASE_URL, BuildConfig.OOTD_API_TOKEN)
+            AccountAuthScreen(
+                initialBaseUrl = ep.baseUrl,
+                accountMode = appSettings.accountMode,
+                initialTab = r.initialTab,
+                sessionStore = authStore,
+                onBack = {
+                    route = AppRoute.MainShell
+                    refreshShellSnapshot(selectedPersonId)
+                },
+                onOpenSettings = {
+                    route = AppRoute.Settings
+                },
+                onSpeakCue = { msg ->
+                    if (appSettings.blindModeEnabled && appSettings.blindAutoAnnounce) {
+                        blindController.speak(msg, flush = true)
+                    }
+                },
+                onSessionChanged = { next ->
+                    authSession = next
+                    if (next != null && next.baseUrl != LocalSecureAccountEngine.LOCAL_BASE_URL) {
+                        ServerEndpointPrefs.save(
+                            context,
+                            rawUrl = next.baseUrl,
+                            rawToken = next.session.accessToken,
+                            defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                            defaultToken = BuildConfig.OOTD_API_TOKEN
+                        )
+                    } else if (next == null) {
+                        ServerEndpointPrefs.save(
+                            context,
+                            rawUrl = ep.baseUrl,
+                            rawToken = "",
+                            defaultUrl = BuildConfig.OOTD_API_BASE_URL,
+                            defaultToken = BuildConfig.OOTD_API_TOKEN
+                        )
+                    }
+                }
+            )
+        }
+
+        is AppRoute.Settings -> SettingsScreen(
+            settings = appSettings,
+            settingsStore = settingsStore,
+            onUpdateSettings = onUpdateSettings,
+            onBack = { route = AppRoute.MainShell },
+            onOpenBlindAssistant = { route = AppRoute.BlindAssistant },
+            onOpenPrivacyCenter = { route = AppRoute.AccountAuth(AccountCenterTab.PRIVACY) },
+            onTestBlindVoice = { rate ->
+                blindController.setSpeechRate(rate)
+                blindController.vibrate(HapticCue.TAP, appSettings.blindHapticLevel)
+                blindController.speak("你好，这是衣序盲人语音助手当前语速试听。配色协调、摸衣找衣一目了然。", flush = true)
+            }
+        )
+
+        is AppRoute.BlindAssistant -> BlindAssistantScreen(
+            availableGarments = activeAssets?.garments.orEmpty(),
+            settings = appSettings,
+            controller = blindController,
+            onUpdateSpeechRate = { rate -> onUpdateSettings(appSettings.copy(blindSpeechRate = rate)) },
+            onOpenIn3DTryOn = { gids ->
+                route = AppRoute.TryOn(
+                    TryOnLaunchConfig(
+                        initialPersonId = selectedPersonId,
+                        initialGarmentIds = gids,
+                        openAiTab = false
+                    )
+                )
+            },
+            onBack = { route = AppRoute.MainShell }
+        )
+
+        is AppRoute.MainShell -> {
+            val navCs = androidx.compose.material3.MaterialTheme.colorScheme
+            Scaffold(
             modifier = Modifier.fillMaxSize(),
             bottomBar = {
                 Column {
                     HorizontalDivider(
-                        thickness = 1.dp,
-                        color = OotdHairline
+                        thickness = if (appSettings.effectiveHighContrast) 2.dp else 1.dp,
+                        color = navCs.outline
                     )
                     NavigationBar(
-                        containerColor = OotdPaper,
+                        containerColor = navCs.surface,
                         tonalElevation = 0.dp
                     ) {
                         MainTab.entries.forEach { tab ->
                             val selected = tab == currentTab
-                            val iconColor = if (selected) OotdAccentIndigo else OotdInkMuted
+                            val activeColor = if (appSettings.effectiveHighContrast || appSettings.effectiveDarkTheme) navCs.primary else OotdAccentIndigo
+                            val idleColor = navCs.onSurfaceVariant
+                            val iconColor by animateColorAsState(
+                                targetValue = if (selected) activeColor else idleColor,
+                                animationSpec = tween(220, easing = OotdSilkyEasing),
+                                label = "navIconColor"
+                            )
+                            val indicatorWidth by animateDpAsState(
+                                targetValue = if (selected) 24.dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                label = "navIndicatorWidth"
+                            )
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.08f else 1.0f,
+                                animationSpec = spring(dampingRatio = 0.58f, stiffness = 580f),
+                                label = "navIconScale"
+                            )
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    currentTab = tab
+                                    if (appSettings.blindModeEnabled) {
+                                        blindController.vibrate(HapticCue.SWITCH, appSettings.blindHapticLevel)
+                                        if (appSettings.blindAutoAnnounce) {
+                                            blindController.speak("已切换到${tab.title}页面", flush = true)
+                                        }
+                                    } else if (appSettings.hapticFeedbackEnabled) {
+                                        blindController.vibrate(HapticCue.TAP, "light")
+                                    }
+                                },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = OotdAccentIndigo,
-                                    selectedTextColor = OotdAccentIndigo,
+                                    selectedIconColor = activeColor,
+                                    selectedTextColor = activeColor,
                                     indicatorColor = Color.Transparent,
-                                    unselectedIconColor = OotdInkMuted,
-                                    unselectedTextColor = OotdInkMuted
+                                    unselectedIconColor = idleColor,
+                                    unselectedTextColor = idleColor
                                 ),
                                 icon = {
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                                         Box(
                                             modifier = Modifier
-                                                .width(20.dp)
-                                                .height(2.dp)
-                                                .background(if (selected) OotdAccentIndigo else Color.Transparent)
+                                                .width(indicatorWidth)
+                                                .height(2.5.dp)
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(if (selected) activeColor else Color.Transparent)
                                         )
                                         Spacer(Modifier.height(5.dp))
-                                        when (tab) {
-                                            MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
-                                            MainTab.STORE -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
-                                            MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
-                                            MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                        Box(
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                        ) {
+                                            when (tab) {
+                                                MainTab.HOME -> OotdCompassIcon(iconColor, Modifier.size(21.dp))
+                                                MainTab.STORE -> OotdShopBagIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                                MainTab.WARDROBE -> OotdHangerIcon(iconColor, Modifier.size(21.dp))
+                                                MainTab.LOOKBOOK -> OotdBookmarkIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                                MainTab.MINE -> OotdPersonIcon(iconColor, filled = selected, modifier = Modifier.size(21.dp))
+                                            }
                                         }
                                     }
                                 },
                                 label = {
                                     Text(
                                         text = tab.title,
+                                        color = iconColor,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                 }
@@ -410,12 +649,39 @@ private fun OotdAppRoot() {
                 }
             }
 
-            when (currentTab) {
+            AnimatedContent(
+                targetState = currentTab,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enterOffset: (Int) -> Int = { if (forward) (it * 0.16f).toInt() else -(it * 0.16f).toInt() }
+                    val exitOffset: (Int) -> Int = { if (forward) -(it * 0.12f).toInt() else (it * 0.12f).toInt() }
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            animationSpec = tween(280, easing = OotdSilkyEasing),
+                            initialOffsetX = enterOffset
+                        ) + fadeIn(tween(230, easing = OotdSilkyEasing)),
+                        initialContentExit = slideOutHorizontally(
+                            animationSpec = tween(220, easing = OotdSilkyEasing),
+                            targetOffsetX = exitOffset
+                        ) + fadeOut(tween(160)),
+                        sizeTransform = null
+                    )
+                },
+                label = "MainTabSilkyTransition"
+            ) { tab ->
+            when (tab) {
                 MainTab.HOME -> HomeScreen(
                     onEnterTryOn = { launchTryOnSafely(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
                     onEnterCaptureGuide = {
                         if (route is AppRoute.MainShell) route = AppRoute.CaptureGuide
                     },
+                    onOpenBlindAssistant = {
+                        if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
+                    },
+                    blindModeEnabled = appSettings.blindModeEnabled,
                     onLaunchTryOnWithConfig = { cfg -> launchTryOnSafely(cfg) },
                     onOpenWardrobe = { currentTab = MainTab.WARDROBE },
                     onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
@@ -426,7 +692,7 @@ private fun OotdAppRoot() {
                     assetsLoading = activeAssets == null && syncErr == null,
                     syncError = syncErr,
                     savedLookCount = lookbookOutfits.size,
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.STORE -> StoreScreen(
@@ -444,7 +710,7 @@ private fun OotdAppRoot() {
                             )
                         )
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.WARDROBE -> WardrobeScreen(
@@ -552,7 +818,7 @@ private fun OotdAppRoot() {
                         customStore.deleteItem(aid)
                         refreshShellSnapshot()
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.LOOKBOOK -> LookbookScreen(
@@ -575,9 +841,34 @@ private fun OotdAppRoot() {
                         lookbookOutfits = lookbookStore.deleteCustomOutfit(id)
                     },
                     onEnterTryOn = { route = AppRoute.TryOn(TryOnLaunchConfig(initialPersonId = selectedPersonId)) },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                MainTab.MINE -> ProfileScreen(
+                    authSession = authSession,
+                    settings = appSettings,
+                    garmentCount = activeAssets?.garments?.size ?: 0,
+                    savedLookCount = lookbookOutfits.size,
+                    onOpenLoginOrAccount = { tab ->
+                        if (route is AppRoute.MainShell) route = AppRoute.AccountAuth(tab)
+                    },
+                    onOpenSettings = {
+                        if (route is AppRoute.MainShell) route = AppRoute.Settings
+                    },
+                    onOpenBlindAssistant = {
+                        if (route is AppRoute.MainShell) route = AppRoute.BlindAssistant
+                    },
+                    onToggleBlindMode = { enabled ->
+                        onUpdateSettings(appSettings.copy(blindModeEnabled = enabled))
+                    },
+                    onOpenWardrobe = { currentTab = MainTab.WARDROBE },
+                    onOpenLookbook = { currentTab = MainTab.LOOKBOOK },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
+            }
         }
+        }
+    }
     }
 }
