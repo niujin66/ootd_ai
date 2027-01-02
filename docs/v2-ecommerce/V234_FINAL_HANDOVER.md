@@ -41,7 +41,15 @@
   4. Android 和 Web 个别商品名称统一；
   5. Android 状态栏原始状态恢复；
   6. Windows 后台任务资源释放（消除 `test_reconstruct_jobs_api.py` `ResourceWarning`）；
-  7. 认证与隐私系统拆分及安全整改（继续隔离 `feat/v2-auth-privacy-system`）；
+  7. ~~认证与隐私系统拆分及安全整改（继续隔离 `feat/v2-auth-privacy-system`）~~ → **已于 `2027-01-02` 完成整改并按 PR-A / PR-B / PR-C / PR-D 顺序独立验收集成至 `main @ 640721a`**；
   8. 真实商户调研；
   9. 真人试穿评价；
-  10. 正式签名包与真机压力验证。
+  10. 正式签名包与真机压力验证（V2.3.4 签名包已完成小米真机验收；V2.4 空间画廊新版待补签与补测）。
+
+---
+
+## 四、2027-01-02 主分支封板与 V2.4 拆分支合入移交摘要
+
+- **V2.3.4 封板已合入 `origin/main`**：PR #95（`541a39d`）与 PR #94（`b34a39c`）均已无冲突合入 `main`。
+- **V2.4 四分支拆合已合入 `origin/main @ 640721a`**：按 `PR-A (feat/v24-auth-server-core)` → `PR-B (feat/v24-auth-client-ui)` → `PR-C (feat/v24-spatial-gallery-ui)` → `PR-D (feat/v24-download-portal)` 依次以 `--no-ff` 合入，每层均可单独审查或 `git revert -m 1` 精准回滚。
+- **完整验收、测试矩阵、环境变量（含默认商家邀请码 `OOTD_AI_MERCHANT`）与剩余诚实边界**：详见 **[`V24_INTEGRATION_AND_RELEASE_REPORT.md`](V24_INTEGRATION_AND_RELEASE_REPORT.md)**。

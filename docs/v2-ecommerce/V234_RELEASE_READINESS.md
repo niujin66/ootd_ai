@@ -39,7 +39,7 @@
 | AI 搭配推荐与引导闭环 | `PASS` | 离线单测 `56/56 通过`；mock `54/54` & `20/20`；溯源 `12/27` 真实 `hy4-flash` `90/90`（P95 `3.74s`） |
 | **Android 真机与正式签名 APK 独立核验** | **`PASS`** | 2027-01-02 拆包与真机证据复核通过（`224B426B...54FBA9`、冷启 88ms/离线 86ms、2412 帧 1 卡顿 0.04%、P95 11ms、PSS 211.28 MiB、Graphics 59.48 MiB、0 报错；详见 `V234_ANDROID_DEVICE_ACCEPTANCE.md` 第三节；临时 ngrok 默认域名与 ProGuard 保留至 V2.4 #10） |
 | **一手商户访谈与真人试穿主观评价** | **`BLOCKED`** | 淘宝触达 6 家有效样本 `0`（`TOUCH-LOG.md`）；`simulated/` 均标 `SIMULATED` |
-| **认证与隐私分支（`f2ce118`）** | **`BLOCKED`** | 范围混杂且存在安全隐患，继续隔离至 V2.4 拆分支 |
+| **认证与隐私分支（`feat/v2-auth-privacy-system`）** | **`PASS`（2027-01-02 V2.4 拆分支已闭环）** | 三项 P0 与全部中危安全隐患已修复并补齐 `test_08..test_12`，默认商家邀请码 `OOTD_AI_MERCHANT`，已拆分为 PR-A/B/C/D 逐一过测合并至 `main @ 640721a`（详见 [`V24_INTEGRATION_AND_RELEASE_REPORT.md`](V24_INTEGRATION_AND_RELEASE_REPORT.md)） |
 
 ---
 
@@ -51,7 +51,7 @@
 4. Android 和 Web 个别商品名称统一（`bottom-003`「九分」、`top-002` `shortName`）。
 5. Android 状态栏原始状态恢复（`DisposableEffect` 保存进入前状态）。
 6. Windows 后台任务资源释放（消除 `test_reconstruct_jobs_api.py` `ResourceWarning` 与高负载时序抖动）。
-7. 认证与隐私系统拆分及安全整改（继续隔离 `feat/v2-auth-privacy-system`）。
+7. ~~认证与隐私系统拆分及安全整改（继续隔离 `feat/v2-auth-privacy-system`）~~ → **已于 `2027-01-02` 完成 P0/中危整改并拆分为 PR-A/B/C/D 合并至 `main @ 640721a`**（详见 [`V24_INTEGRATION_AND_RELEASE_REPORT.md`](V24_INTEGRATION_AND_RELEASE_REPORT.md) 与 [`V234_AUTH_PRIVACY_REVIEW.md`](V234_AUTH_PRIVACY_REVIEW.md) 第四节）。
 8. 真实商户调研（线下实体店/熟人转介 ≥ 3 份）。
 9. 真人试穿评价（≥ 5 名志愿者主观量表）。
 10. 正式签名包与真机压力验证（含 `versionCode/versionName`、ProGuard、真实 HTTPS 服务地址）。

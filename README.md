@@ -1,10 +1,19 @@
-# OOTD ATELIER · 衣序 2.0 / 2.2
+# OOTD ATELIER · 衣序 2.0 / 2.4
 
 **一句话定位**：面向中小服装商家与年轻消费者的 **B2B2C 三维电商试衣与跨店混搭平台**——商家低成本完成一次商品 3D 数字化上新，消费者按 S/M/L 标准人台或自定义五围人体免费逛店、360° 混搭新旧衣物、获取可解释尺码建议并分享搭配。
 
 > 核心商业价值（降退货、提转化、省棚拍成本）属于**待实地实验验证目标**；未采集真实用户与商家数据前，不作已验证结论宣称。
 
-## 衣序 2.2 分层叠穿与全项目集成验收（`feat/v2.2-integration-acceptance`）
+## 最新主干进展：V2.3.4 封板 + V2.4 拆分支合入（`main`，`2027-01-02`）
+
+- **主干按模块拆分支完成合入**：在无冲突合入 V2.3.4 封板基线（PR #95 `541a39d` + PR #94 `b34a39c`）后，已按安全审查建议拆分为 4 条独立分支逐一过测并以 `--no-ff` 合并至 `main`：
+  1. **PR-A（`feat/v24-auth-server-core` → `9ecbf81`）**：后端账号认证、隐私中心、TOTP 2FA（`OOTD_AUTH_PEPPER` ≥ 16 位 Fail-Closed，零明文回退）、商家入驻邀请码门禁（默认 `OOTD_AI_MERCHANT`，禁止抢注既有店铺）、HttpOnly Cookie CSRF 与反代头可信来源校验；
+  2. **PR-B（`feat/v24-auth-client-ui` → `0a7bd74`）**：Web 与 Android 端登录/注册邀请码、隐私协议与导出注销、系统设置与盲人高对比语音穿搭模式接线；
+  3. **PR-C（`feat/v24-spatial-gallery-ui` → `b419630`）**：Android 北欧空间画廊、60% 雾面石英 AGSL 液态玻璃、数字衣架展厅（48 PNG）、5 档建筑落地窗气象动画与破框第 0 帧真 3D 悬浮成衣（同步 Web 端 3D 悬浮）；
+  4. **PR-D（`feat/v24-download-portal` → `640721a`）**：100% 脱敏浅橡木双开衣柜官网下载页（`download/`，0 个 `.glb`）、`floating-garment-demo.html` 与同源静态托管路由。
+- **详细报告与验收总账**：见 **[`V24_INTEGRATION_AND_RELEASE_REPORT.md`](docs/v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md)** · **[`V234_AUTH_PRIVACY_REVIEW.md`](docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md)** · **[`V234_RELEASE_READINESS.md`](docs/v2-ecommerce/V234_RELEASE_READINESS.md)**。
+
+## 衣序 2.2 分层叠穿与全项目集成验收（历史里程碑）
 
 - **叠穿契约与缓存一致性（T01–T05）**：`server/app.py` 保留已校验内搭元数据并向 `adapt_garment_glb(inner_size_chart=...)` 透传服务端权威尺寸行；缓存升级 `cache-v2.2`（纳入内搭商品/版本/尺寸行/归属并 fail-closed）；12 组固定用例隔离 HTTP 实测实现 **12/12 冷热缓存与声明/下载/离线 GLB SHA 全一致**（`outputs/v22-integration/t05-after-fix`）。
 - **双端原子提交与三态冲突回滚（T06–T10）**：Web（`web/src/v2ConsumerBar.ts`）与 Android（`TryOnViewModel.kt`）均引入双快照状态机（`lastCommitted` vs `staged`），实现 `none / render`、`warning / render_with_warning`、`incompatible / keep_previous_and_prompt` 三按钮拦截与缺字段「叠穿尚未校验」提示；冲突/失败/取消不增加试穿计数。
@@ -39,10 +48,12 @@ Push-Location web; npx tsc --noEmit; npm run build; Pop-Location
 - **分区域服装自适应与统一穿模口径（`reconstruction/garment_adaptation/` + `POST /v1/garments/adapt`）**：按解剖区域平滑变形、区分全顶点与可见外表面两套穿模口径、阻尼多层碰撞修正与焊接法线重建，带磁盘缓存与过紧低可信告警。
 - **可解释尺码推荐（`server/fit_evaluator.py`）**：支持版型（`slim/regular/relaxed/oversized`）、面料弹性（`none/low/medium/high`）、穿衣偏好、备选码、风险提示与数据完整度。
 
-## 快速文档导航（衣序 2.0）
+## 快速文档导航（衣序 2.0 – 2.4）
 
 | 模块 | 文档入口 | 说明 |
 |---|---|---|
+| **V2.4 拆分支合入与全端验收总报告** | [V24_INTEGRATION_AND_RELEASE_REPORT.md](docs/v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md) · [V234_AUTH_PRIVACY_REVIEW.md](docs/v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md) | 2027-01-02 主干 6 步合入拓扑、安全 P0/中危闭环、默认商家邀请码 `OOTD_AI_MERCHANT`、全端测试矩阵与诚实边界 |
+| **V2.3.4 封板与真机独立核验** | [V234_RELEASE_READINESS.md](docs/v2-ecommerce/V234_RELEASE_READINESS.md) · [V234_ANDROID_DEVICE_ACCEPTANCE.md](docs/v2-ecommerce/V234_ANDROID_DEVICE_ACCEPTANCE.md) · [V234_FINAL_HANDOVER.md](docs/v2-ecommerce/V234_FINAL_HANDOVER.md) | V2.3.4 封板门禁、B-5 正式签名 APK + 小米真机拆包核验与移交回滚手册 |
 | **V2.2 封版评审与交付总报告** | [29-v22-release-review-and-delivery.md](docs/v2-ecommerce/29-v22-release-review-and-delivery.md) · [V22_INTEGRATION_TRACKER.md](docs/v2-ecommerce/V22_INTEGRATION_TRACKER.md) | T01–T30 状态总表、12 组对照、候选资产与阈值研究、PR 草稿、真机手册与 150s 演示脚本 |
 | **最新全仓审计与进度** | [05-current-technical-audit.md](docs/v2-ecommerce/05-current-technical-audit.md) · [DEVELOPMENT_TRACKER.md](docs/v2-ecommerce/DEVELOPMENT_TRACKER.md) | 架构图、28 条路由调用矩阵、P0/P1/P2 问题与验证证据 |
 | **8 件商品与 S/M/L 规格** | [04-v2-catalog-and-body-spec.md](docs/v2-ecommerce/04-v2-catalog-and-body-spec.md) · [catalog-v2-8products.json](docs/v2-ecommerce/catalog-v2-8products.json) | 单一事实源清单、尺码表与 `preset-standin` 口径说明 |

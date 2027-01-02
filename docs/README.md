@@ -8,6 +8,9 @@
 
 | 文档 | 更新日期 | 核心内容与用途 |
 |---|---|---|
+| **[v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md](v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md)** | `2027-01-02` | **V2.3.4 封板 + V2.4 拆分支合入、安全整改与全端验收总报告（最新主干口径）**：记录 PR #95/#94 与 PR-A/B/C/D 六步合入拓扑、默认商家邀请码 `OOTD_AI_MERCHANT`、全端测试实测矩阵、回滚方案与诚实能力边界 |
+| **[v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md](v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md)** | `2027-01-02` | **认证与隐私分支安全审查及 P0/中危整改闭环报告**：MFA Fail-Closed、RBAC 防抢注、Cookie CSRF、可信反代头与 12 项安全单测闭环记录 |
+| **[v2-ecommerce/V234_RELEASE_READINESS.md](v2-ecommerce/V234_RELEASE_READINESS.md)** | `2027-01-02` | **V2.3.4 封板集成就绪度总表**（配套 [Android 真机核验](v2-ecommerce/V234_ANDROID_DEVICE_ACCEPTANCE.md) · [Web 验收](v2-ecommerce/V234_WEB_ACCEPTANCE.md) · [视觉回归](v2-ecommerce/V234_VISUAL_REGRESSION.md) · [证据真实性审查](v2-ecommerce/V234_COMPETITION_EVIDENCE.md) · [移交手册](v2-ecommerce/V234_FINAL_HANDOVER.md)） |
 | **[sprint-tasks-20261221-v2-ecommerce.md](sprint-tasks-20261221-v2-ecommerce.md)** | `2026-12-23` | **二期 B2B2C 电商化 13 天冲刺任务分工书（目标 `2027-01-03` 基本完成）**：四岗实时进度总览、M1–M3 里程碑、8 件示范商品与多体型尺码、验证计划及范围红线 |
 | **[v2-ecommerce/01-wave0-1-audit.md](v2-ecommerce/01-wave0-1-audit.md)** | `2026-12-21` | **二期底座体检实测核实报告**：精确到行号的安全/显存/流式 IO/SQLite WAL/XSS/AI 矛盾与 GLB 死字节真相（配套 [演进方案](v2-ecommerce/02-b2b2c-roadmap.md) · [增量架构与数据协议](v2-ecommerce/03-b2b2c-architecture-protocol.md) · [8 件商品与 S/M/L 人台规格](v2-ecommerce/04-v2-catalog-and-body-spec.md)） |
 | **[v2-ecommerce/interviews/merchant-interview-kit.md](v2-ecommerce/interviews/merchant-interview-kit.md)** | `2026-12-23` | **L-3/L-4 实证验证工具包（空白待填，零虚构数据）**：店主 15 分钟访谈提纲与 3 份空白记录表 + [网购试衣交叉对照问卷](v2-ecommerce/user-study/crossover-study-protocol-and-survey.md) / [`responses-template.csv`](v2-ecommerce/user-study/responses-template.csv) / [`analyze_user_study.py`](v2-ecommerce/user-study/analyze_user_study.py)（含 [`catalog-v2-8products.json`](v2-ecommerce/catalog-v2-8products.json) · [`body-presets-v2.json`](v2-ecommerce/body-presets-v2.json)） |

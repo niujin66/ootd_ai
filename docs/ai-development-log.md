@@ -137,3 +137,16 @@
   - Android：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-configuration-cache`（**33 suites / 176 tests / 0 failures / 0 errors**，7 项既有需远端服务跳过；Kotlin 编译 **0 警告**）；
   - 静态卫生扫描：`PRIVATE_PATH_HITS=0`、`PLAIN_MFA_RETURN_HITS=0`、`BAT_EXISTS=False`。
 - 对应提交：由 Git 历史定位（分支 `feat/v2-auth-privacy-system`）。
+
+## 2027-01-02 晚：V2.3.4 封板合入与 V2.4 四分支拆合上主干（`main @ 640721a`）
+
+- 任务：设置默认商家入驻邀请码为 `OOTD_AI_MERCHANT`（支持环境变量覆盖或设空关闭），按 [`V234_AUTH_PRIVACY_REVIEW.md`](v2-ecommerce/V234_AUTH_PRIVACY_REVIEW.md) 拆分支建议将 V2.3.4（PR #95 + PR #94）与 V2.4 全部模块按 PR-A / PR-B / PR-C / PR-D 顺序逐一独立验收并以 `--no-ff` 合入 `origin/main`，同步补齐总报告与交接索引。
+- 本轮合入拓扑（`origin/main`：`21a17b8 → 640721a`）：
+  1. V2.3.4 封板：`PR #95`（`541a39d`）+ `PR #94`（`b34a39c`）；
+  2. `PR-A`（`feat/v24-auth-server-core` → `9ecbf81`）：纯后端认证/隐私/安全核心与 `OOTD_AI_MERCHANT` 默认邀请码（独立验证 `23/23` 通过）；
+  3. `PR-B`（`feat/v24-auth-client-ui` → `0a7bd74`）：纯 Web + Android 认证/隐私/设置/盲人无障碍 UI（独立验证 Web `7/7` + 打包、Android 全量单测 + Debug 构建通过）；
+  4. `PR-C`（`feat/v24-spatial-gallery-ui` → `b419630`）：空间画廊、60% 液态玻璃、数字衣架 48 PNG、5 档天气窗与破框真 3D 悬浮（独立验证 Web `7/7` + 打包、Android `33` 组 `176` 例 0 失败 + Debug 0 警告）；
+  5. `PR-D`（`feat/v24-download-portal` → `640721a`）：脱敏官网下载页（`download/`，0 个 `.glb`）、`floating-garment-demo.html` 与同源静态路由（与终验快照 `0` 字节差异；全路由冒烟 + 后端核心 `39/39` 通过）。
+- 最终全量复核（`main @ 640721a`）：后端全量 29 个测试文件 **`245` 例 = `244 PASS / 1 SKIP / 0 FAIL / 0 ERROR`**（1 项 Windows symlink 权限跳过），重建几何非 PIL 核心 6 模块 **`31 PASS / 1 SKIP / 0 FAIL`**，Web **`7/7`** + 生产构建 0 报错，Android **`33` 组 `176` 例 = `169 PASS / 7 SKIP / 0 FAIL / 0 ERROR`** + Debug 0 警告 + `test_android_device_acceptance.ps1` **`18/18 PASS`**，LFS/GLB 资产守卫 `19/19` & `16/16` 与 mock AI `54+20` 全过。
+- 报告产出：新增 [`docs/v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md`](v2-ecommerce/V24_INTEGRATION_AND_RELEASE_REPORT.md)，同步更新 `V234_RELEASE_READINESS.md`、`V234_FINAL_HANDOVER.md`、`README.md` 与 `docs/README.md`。
+- 对应提交：由 Git 历史定位（分支 `main`）。
